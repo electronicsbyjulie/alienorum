@@ -211,6 +211,13 @@ namespace alienorum
         public:
         double surface_pressure = oneatm;
         bool pressure_supplied = false;
+        struct SeasonalPressure
+        {
+            double period_days = 0;
+            std::vector<std::pair<double, double>> samples;
+            double fraction_at(double julian_date) const;
+            bool from_json(const json& record);
+        } seasonal_pressure;
         // Scenario inputs and diagnostic output for an inferred pressure; never an observation.
         json pressure_model = nullptr;
         double tau = 0;

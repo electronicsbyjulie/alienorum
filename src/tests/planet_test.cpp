@@ -19,6 +19,7 @@
 #include "../classes/cat.h"
 #include "../classes/chemistry.h"
 #include "../classes/shore.h"
+#include "../classes/displayunits.h"
 #include "../classes/savemodels.h"
 #include "../classes/thermalclimate.h"
 #include "../classes/tidalheat.h"
@@ -1414,6 +1415,71 @@ TEST_F(PlanetClassificationEvidenceTest, ColdVolatilesRecoverMoonPressuresWithou
         EXPECT_DOUBLE_EQ(CosmicShore::estimate_atmosphere(*host, *world).pressure, estimate.pressure);
         EXPECT_EQ(world->atm, nullptr);
     }
+}
+
+TEST(DisplayUnitsTest, PressureUsesBarStartingAtOneKilopascal)
+{
+    EXPECT_STREQ(pressure_display_unit(0).symbol, "Pa");
+    EXPECT_STREQ(pressure_display_unit(1.271).symbol, "Pa");
+    EXPECT_STREQ(pressure_display_unit(999.99).symbol, "Pa");
+    EXPECT_STREQ(pressure_display_unit(1000).symbol, "bar");
+    EXPECT_DOUBLE_EQ(pressure_display_unit(1000).from_base(1000), .01);
+    EXPECT_DOUBLE_EQ(pressure_display_unit(oneatm).from_base(oneatm), 1.01325);
+    EXPECT_DOUBLE_EQ(pressure_display_unit(1000).to_base(.02), 2000);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, CatalogPlutoSeasonalPressureScalesFromTheSavedPeak)
+{
+    auto* sun = make_star("Sun");
+    auto* pluto = make_planet(sun, "Pluto");
+    std::ifstream file("catalogs/asteroids.json");
+    ASSERT_TRUE(file);
+    const json asteroids = json::parse(file);
+    ASSERT_TRUE(pluto->from_json(asteroids.at("Pluto")));
+    pluto->orbit->center = sun;
+    pluto->cenobj = sun;
+    CatalogReader catalog;
+    catalog.read_local_planets(cels, MAX_CELOBJS, nullptr, sun);
+    ASSERT_TRUE(pluto->has_seasonal_pressure());
+    ASSERT_NE(pluto->atm->comp, nullptr);
+    EXPECT_GT(pluto->atm->comp->N2_portion, .99);
+
+    const double peak_date = 2457202.5, early_date = 2447321.5, dip_date = 2520210.5;
+    EXPECT_DOUBLE_EQ(pluto->get_surface_pressure(peak_date), 1.271);
+    EXPECT_NEAR(pluto->get_surface_pressure(early_date), .428, 1e-7);
+    EXPECT_NEAR(pluto->get_surface_pressure(2458731.5), 1.1478, 1e-7);
+    EXPECT_NEAR(pluto->get_surface_pressure(2459006.5), 1.223, 1e-7);
+    EXPECT_NEAR(pluto->get_surface_pressure(dip_date), .031, 1e-7);
+    EXPECT_DOUBLE_EQ(pluto->get_surface_pressure(peak_date - 90560), pluto->get_surface_pressure(peak_date));
+    EXPECT_NEAR(pluto->get_surface_pressure((early_date + 2452507.5) / 2), .618, 1e-7);
+    EXPECT_GT(pluto->local_climate(peak_date).redistribution, pluto->local_climate(dip_date).redistribution);
+    struct RestoreDate
+    {
+        double date = JDnow;
+        ~RestoreDate() { JDnow = date; }
+    } restore_date;
+    JDnow = peak_date;
+    EXPECT_DOUBLE_EQ(pluto->get_surface_pressure(), 1.271);
+    JDnow = dip_date;
+    EXPECT_NEAR(pluto->get_surface_pressure(), .031, 1e-7);
+
+    ASSERT_TRUE(pluto->set_surface_pressure_reference(2.542));
+    EXPECT_FALSE(pluto->set_surface_pressure_reference(-1));
+    EXPECT_DOUBLE_EQ(pluto->get_surface_pressure(peak_date), 2.542);
+    EXPECT_NEAR(pluto->get_surface_pressure(early_date), .856, 1e-7);
+    CatalogReader::apply_local_catalog_metadata(cels);
+    EXPECT_DOUBLE_EQ(pluto->get_surface_pressure(peak_date), 2.542);
+
+    Serialization::SaveContext context;
+    const auto record = Serialization::compact_record(pluto->to_json(), context);
+    Planet restored;
+    ASSERT_TRUE(restored.from_json(Serialization::expand_record(record, context.header)));
+    ASSERT_TRUE(restored.has_seasonal_pressure());
+    EXPECT_DOUBLE_EQ(restored.get_surface_pressure(peak_date), 2.542);
+    EXPECT_NEAR(restored.get_surface_pressure(early_date), .856, 1e-7);
+    ASSERT_TRUE(restored.set_surface_pressure_reference(0));
+    EXPECT_DOUBLE_EQ(restored.get_surface_pressure(peak_date), 0);
+    EXPECT_DOUBLE_EQ(restored.get_surface_pressure(early_date), 0);
 }
 
 TEST_F(PlanetClassificationEvidenceTest, ColdBudgetSeparatesWaterIceFromBulkAtmosphere)

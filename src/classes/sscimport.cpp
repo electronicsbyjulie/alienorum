@@ -20,6 +20,7 @@
 //                                                       apart and the value is passed through)
 
 #include "sscimport.h"
+#include "displayunits.h"
 #include "numeric.h"
 #include <algorithm>
 #include <cctype>
@@ -2230,9 +2231,11 @@ bool SSCImport::read(const std::string &ssc_path)
                     pl->ensure_atmosphere()->ensure_composition()->generate_fictitious_habitable();
                 else
                     pl->ensure_atmosphere()->ensure_composition()->generate_fictitious_for_planet(pl->type);
-                report.note(std::string(pl->name) + ": the file states no air pressure, so "
-                    + std::to_string((int)(pl->get_surface_pressure() / oneatm * 1000) / 1000.0)
-                    + " atm was estimated for it.");
+                const double pressure = pl->get_surface_pressure();
+                const auto unit = pressure_display_unit(pressure);
+                char displayed_pressure[48];
+                std::snprintf(displayed_pressure, sizeof(displayed_pressure), "%.6g %s", unit.from_base(pressure), unit.symbol);
+                report.note(std::string(pl->name) + " uses an estimated pressure of " + displayed_pressure + ".");
 
                 // How much of the sky is dust and how much is air. The file states the two
                 // scattering coefficients in the same units, so the share between them is exactly

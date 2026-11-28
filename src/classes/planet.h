@@ -90,7 +90,13 @@ namespace alienorum
         // want the number, so they do not each have to null-check.
         Atmosphere *atm = nullptr;
 
-        double get_surface_pressure() const { return atm ? atm->surface_pressure : 0; }   // Pa. For gas giants, at the top of the cloud deck if known.
+        bool has_seasonal_pressure() const { return atm && !atm->seasonal_pressure.samples.empty(); }
+        double get_surface_pressure(double julian_date = NAN) const
+        {
+            return has_seasonal_pressure() ? seasonal_surface_pressure(julian_date) : atm ? atm->surface_pressure : 0;
+        }
+        double seasonal_surface_pressure(double julian_date) const;
+        bool set_surface_pressure_reference(double pressure_pa);
         double get_atmospheric_tau();                                                     // How well the atmosphere absorbs thermal infrared. Thickness dependent.
         double get_particulates() const { return atm ? atm->particulates : 0; }           // Colorimetric: how much of the sky color repeats the surface color vs. Rayleigh scattering.
 
@@ -140,7 +146,7 @@ namespace alienorum
         void classify();
         void classify(bool HZ, bool mass_and_rad_known = false, bool color_known = false);
                                                             // set the type, e.g. for exoplanets
-        LocalClimate local_climate();
+        LocalClimate local_climate(double julian_date = NAN);
         double est_local_temp(double lat, double lon);
         bool has_supplied_mean_temperature() const;
         LocalClimate current_local_climate(bool include_supplied = false, double sample_epoch = NAN);

@@ -895,10 +895,9 @@ void draw_status_window(ImGuiIO& io)            // the S panel
             sssg << "Est. temp.:   " << std::fixed << std::setprecision(1) << kelvin << " K / "
                 << local_temperature_display(kelvin) << (use_imperial_units ? " F" : " C");
             ImGui::Text("%s", sssg.str().c_str());
-            sssg.str("");
-            double bar = ((Planet*)cels[whereami])->get_surface_pressure() / 1e5;
-            sssg << "Pressure:     " << (bar < 0.001 ? std::scientific : std::fixed) << std::setprecision(bar<1 ? 5 : 2) << bar << " bar";
-            ImGui::Text("%s", sssg.str().c_str());
+            const double pressure = static_cast<Planet*>(cels[whereami])->get_surface_pressure();
+            const auto pressure_unit = pressure_display_unit(pressure);
+            ImGui::Text("Pressure:     %.6g %s", pressure_unit.from_base(pressure), pressure_unit.symbol);
 
             CelestialObject *lcen = cels[whereami]->get_light_center();
             double lightalt = lcen ? lcen->Decl_as_radians(here)*fiftyseven : -90;
@@ -1227,9 +1226,9 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
             if ((cls == class_planet || cls == class_moon)
                 && uses_rocky_map(cels[i]->type))
             {
-                double bar = ((Planet*)cels[i])->get_surface_pressure() / 1e5;
-                ImGui::Text(bar < 0.001 ? "Atmosph.  %.6e bar" : "Atmosph.  %.6f bar",
-                    bar);
+                const double pressure = static_cast<Planet*>(cels[i])->get_surface_pressure();
+                const auto unit = pressure_display_unit(pressure);
+                ImGui::Text("Atmosph.  %.6g %s", unit.from_base(pressure), unit.symbol);
             }
             ImGui::Text("Gravity:  %.3f G", cels[i]->estimate_surface_gravity());
             ImGui::Separator();
@@ -2825,33 +2824,37 @@ void draw_objedit_window(ImGuiIO& io)
             {
                 Planet* p = (Planet*)cel;
 
-                double edit_surf_presh = p->get_surface_pressure() / oneatm;
+                const bool seasonal_pressure = p->has_seasonal_pressure();
+                double edit_surf_presh = seasonal_pressure ? p->atm->surface_pressure : p->get_surface_pressure();
                 if (isinf(edit_surf_presh)) edit_surf_presh = 0;
-                ImGui::Text("%s", "Pressure, atm");
-                ImGui::SameLine(col1);
+                ImGui::TextUnformatted(seasonal_pressure ? "Peak pressure, Pa" : "Pressure, Pa");
+                ImGui::SameLine(seasonal_pressure ? col1 + 30 : col1);
                 ImGui::SetNextItemWidth(txtwid);
                 bool update_taucalc = false;
-                if (ImGui::InputDouble("##edtpresh", &edit_surf_presh, 0, 0, "%.3f"))
+                if (ImGui::InputDouble("##edtpresh", &edit_surf_presh, 0, 0, "%.8g")
+                    && p->set_surface_pressure_reference(edit_surf_presh))
                 {
-                    p->ensure_atmosphere()->surface_pressure = edit_surf_presh * oneatm;
-                    p->atm->pressure_supplied = true;
-                    p->temperature = 0;
+                    if (!seasonal_pressure || !p->has_supplied_mean_temperature()) p->temperature = 0;
                     update_taucalc = true;
                     cel->user_edited = true;
+                    viewchanged = true;
                     if (cel->typeclass() == class_planet
                         || cel->typeclass() == class_moon               // See Kepler-1625b.
                         ) ((Planet*)cel)->classify(((Planet*)cel)->is_in_con_HZ(), true);
                 }
-                ImGui::SameLine();
-                if (ImGui::Button("Estimate##edtpresh"))
+                if (!seasonal_pressure)
                 {
-                    p->ensure_atmosphere()->pressure_supplied = false;
-                    p->apply_cosmic_shoreline();
-                    cel->user_edited = true;
+                    ImGui::SameLine();
+                    if (ImGui::Button("Estimate##edtpresh"))
+                    {
+                        p->ensure_atmosphere()->pressure_supplied = false;
+                        p->apply_cosmic_shoreline();
+                        cel->user_edited = true;
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Estimate pressure from volatile supply, escape, weathering, and condensation.\n"
+                            "Gas giants use a 100000 Pa reference level.");
                 }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Estimate pressure from volatile supply, escape, weathering, and condensation.\n"
-                        "Gas giants use a 1 bar reference level.");
                 ImGui::SameLine(col2);
                 ImGui::Text("%s", "Total tau");
                 ImGui::SameLine(col3);
@@ -2871,6 +2874,7 @@ void draw_objedit_window(ImGuiIO& io)
                 {
                     show_taucalc = !show_taucalc;
                 }
+                if (seasonal_pressure) ImGui::Text("Current pressure %.6g Pa", p->get_surface_pressure());
 
                 double edit_particulates = p->get_particulates();
                 ImGui::Text("%s", "Particulates");

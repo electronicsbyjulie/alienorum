@@ -6118,6 +6118,24 @@ static void apply_body_metadata(CelestialObject* body, const json& record)
     if (body->typeclass() == class_planet || body->typeclass() == class_moon)
     {
         auto* planet = static_cast<Planet*>(body);
+        const auto season = record.find("SeasonalPressure");
+        const auto pressure = record.find("SurfacePressure");
+        if (season != record.end() && pressure != record.end() && pressure->is_number()
+            && !planet->has_seasonal_pressure() && !planet->user_added
+            && record.value("AsteroidNumber", planet->asteroid_no) == planet->asteroid_no)
+        {
+            Atmosphere::SeasonalPressure curve;
+            const double peak = pressure->get<double>();
+            if (std::isfinite(peak) && peak >= 0 && curve.from_json(*season))
+            {
+                if (!planet->atm || !planet->atm->pressure_supplied) planet->set_surface_pressure_reference(peak);
+                auto* atmosphere = planet->ensure_atmosphere();
+                atmosphere->seasonal_pressure = std::move(curve);
+                const auto gases = record.find("AtmosphereComposition");
+                if (!atmosphere->comp && gases != record.end() && gases->is_object())
+                    atmosphere->ensure_composition()->from_json(*gases);
+            }
+        }
         planet->surface_map_url = record.value("DeferredSurfMap", planet->surface_map_url);
         const auto water_reference = record.find("WaterCoverageReference");
         if (water_reference != record.end() && water_reference->is_string())

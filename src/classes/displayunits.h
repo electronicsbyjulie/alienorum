@@ -20,6 +20,12 @@ namespace alienorum
     inline constexpr DisplayUnit metres_per_second{1, "m/s"};
     inline constexpr DisplayUnit kilometres_per_hour{1000.0 / 3600, "km/h"};
     inline constexpr DisplayUnit miles_per_hour{METRES_PER_SECOND_PER_MPH, "mph"};
+    inline constexpr DisplayUnit pascals{1, "Pa"}, bars{100000, "bar"};
+
+    inline DisplayUnit pressure_display_unit(double pressure_pa)
+    {
+        return pressure_pa >= .01 * bars.base_per_unit ? bars : pascals;
+    }
 
     inline DisplayUnit length_display_unit(double metres_value, DisplayUnit metric)
     {

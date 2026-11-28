@@ -483,7 +483,7 @@ void alienorum::Planet::apply_cosmic_shoreline()
 
 void alienorum::Planet::apply_cosmic_shoreline(bool refresh_inferred_rotation)
 {
-    if (atm && (atm->pressure_supplied ||
+    if (atm && (atm->pressure_supplied || has_seasonal_pressure() ||
         (atm->pressure_model.is_object() &&
             (atm->pressure_model.value("lock_pressure", json()) == true ||
              atm->pressure_model.value("basis", "") == "airless_surface_observation_scenario")))) return;
@@ -952,6 +952,22 @@ void Planet::set_color_from_type(bool HZ)
     }
 }
 
+double Planet::seasonal_surface_pressure(double julian_date) const
+{
+    if (!std::isfinite(julian_date))
+        julian_date = std::isfinite(cloud_epoch) ? J2000 + (cloud_epoch - J2000_TIME_T) / oneday : JDnow;
+    return atm->surface_pressure * atm->seasonal_pressure.fraction_at(julian_date);
+}
+
+bool Planet::set_surface_pressure_reference(double pressure_pa)
+{
+    if (!std::isfinite(pressure_pa) || pressure_pa < 0) return false;
+    auto* atmosphere = ensure_atmosphere();
+    atmosphere->surface_pressure = pressure_pa;
+    atmosphere->pressure_supplied = true;
+    return true;
+}
+
 double alienorum::Planet::get_atmospheric_tau()
 {
     if (!atm) return 0;
@@ -968,7 +984,7 @@ double alienorum::Planet::get_atmospheric_tau()
         atm->ensure_composition()->generate_fictitious_for_planet(type);
         if (press) atm->surface_pressure = press;
     }
-    atm->calculate_tau(atm->surface_pressure);
+    atm->calculate_tau(get_surface_pressure());
     return atm->tau;
 }
 
@@ -1251,7 +1267,7 @@ double LocalClimate::regional_temperature(double x, double y, double z) const
     return regional_k * polar_taper * std::clamp(1.35 * (2 * noise - 1), -1.0, 1.0);
 }
 
-LocalClimate Planet::local_climate()
+LocalClimate Planet::local_climate(double julian_date)
 {
     LocalClimate climate;
     climate.vegetation_min_k = veg_min_temp;
@@ -1261,7 +1277,7 @@ LocalClimate Planet::local_climate()
     const double tidal = tidal_heat_flux();
     const double absorbed = STEFAN_BOLTZMANN * std::pow(equilibrium_temperature(), 4);
     climate.internal_flux_fraction = tidal > 0 ? tidal / (std::max(0.0, absorbed) + tidal) : 0;
-    const double pressure = std::max(0.0, get_surface_pressure()) / oneatm;
+    const double pressure = std::max(0.0, get_surface_pressure(julian_date)) / oneatm;
     climate.contrast_k = climate.mean_k * (0.04 + 0.25 / (1.0 + pressure));
     climate.redistribution = pressure / (pressure + 0.1);
     const double gravity = estimate_surface_gravity();
@@ -1415,7 +1431,9 @@ LocalClimate Planet::current_local_climate(bool include_supplied, double sample_
     static std::mutex preparation_mutex;
     std::lock_guard<std::mutex> guard(preparation_mutex);
     const bool supplied = has_supplied_mean_temperature();
-    LocalClimate climate = local_climate();
+    const double now = sampling ? sample_epoch : std::isfinite(cloud_epoch) ? cloud_epoch : simnow;
+    const double jd = J2000 + (now - J2000_TIME_T) / oneday;
+    LocalClimate climate = local_climate(sampling ? jd : NAN);
     if (supplied && !include_supplied) return climate;
     CelestialObject* source = get_light_center();
     if (!source || source->typeclass() != class_star) return climate;
@@ -1425,8 +1443,6 @@ LocalClimate Planet::current_local_climate(bool include_supplied, double sample_
         annual = annual->orbit->center;
     }
     if (!annual || !annual->orbit || annual->orbit->center != source) return climate;
-    const double now = sampling ? sample_epoch : std::isfinite(cloud_epoch) ? cloud_epoch : simnow;
-    const double jd = J2000 + (now - J2000_TIME_T) / oneday;
     double node, inclination, argument, axis, eccentricity, anomaly, period, node_rate, peri_rate, epoch;
     annual->orbit->interpolate_osculating_e(jd, node, inclination, argument, axis, eccentricity,
         anomaly, period, node_rate, peri_rate, epoch);
@@ -1516,7 +1532,7 @@ LocalClimate Planet::current_local_climate(bool include_supplied, double sample_
         gas(c.NH3_portion, .017031, 35.1); gas(c.SO2_portion, .064066, 39.9);
     }
     const double cp = mixture_mass > 0 ? cp_molar / mixture_mass : 1005;
-    const double pressure = std::max(0.0, get_surface_pressure());
+    const double pressure = std::max(0.0, get_surface_pressure(sampling ? jd : NAN));
     const double atmosphere_column = pressure / gravity;
     const double atmosphere_capacity = atmosphere_column * cp;
     // Sensible heat only: the separate enthalpy columns carry freezing/melting
@@ -2839,11 +2855,53 @@ bool AtmosphereComposition::from_json(json j)
     return true;
 }
 
+double Atmosphere::SeasonalPressure::fraction_at(double julian_date) const
+{
+    if (samples.empty() || !std::isfinite(julian_date)) return 1;
+    const double first_date = samples.front().first;
+    double elapsed = std::fmod(julian_date - first_date, period_days);
+    if (!std::isfinite(elapsed)) return 1;
+    if (elapsed < 0) elapsed += period_days;
+    const double date = first_date + elapsed;
+    const auto upper = std::upper_bound(samples.begin(), samples.end(), date,
+        [](double value, const auto& sample) { return value < sample.first; });
+    const auto [earlier, low] = *std::prev(upper);
+    const auto [later, high] = upper == samples.end()
+        ? std::make_pair(first_date + period_days, samples.front().second) : *upper;
+    return low + (high - low) * ((date - earlier) / (later - earlier));
+}
+
+bool Atmosphere::SeasonalPressure::from_json(const json& record)
+{
+    if (!record.is_object() || !record.contains("period_days") || !record["period_days"].is_number()
+        || !record.contains("samples") || !record["samples"].is_array() || record["samples"].size() < 2) return false;
+    const double period = record["period_days"].get<double>();
+    if (!std::isfinite(period) || period <= 0) return false;
+    std::vector<std::pair<double, double>> curve;
+    bool has_peak = false;
+    for (const auto& row : record["samples"])
+    {
+        if (!row.is_array() || row.size() != 2 || !row[0].is_number() || !row[1].is_number()) return false;
+        const double date = row[0].get<double>(), fraction = row[1].get<double>();
+        if (!std::isfinite(date) || !std::isfinite(fraction) || fraction < 0 || fraction > 1
+            || (!curve.empty() && date <= curve.back().first)) return false;
+        curve.emplace_back(date, fraction);
+        has_peak = has_peak || fraction == 1;
+    }
+    const double end = curve.front().first + period;
+    if (!has_peak || !std::isfinite(end) || curve.back().first >= end) return false;
+    period_days = period;
+    samples = std::move(curve);
+    return true;
+}
+
 json Atmosphere::to_json()
 {
     json towrite;
     towrite["surface_pressure"] = surface_pressure;
     towrite["pressure_supplied"] = pressure_supplied;
+    if (!seasonal_pressure.samples.empty())
+        towrite["seasonal_pressure"] = {{"period_days", seasonal_pressure.period_days}, {"samples", seasonal_pressure.samples}};
     if (pressure_model.is_object()) towrite["pressure_model"] = pressure_model;
     if (tau) towrite["tau"] = tau;
     if (particulates) towrite["particulates"] = particulates;
@@ -2857,8 +2915,10 @@ json Atmosphere::to_json()
 // that have to be kept in step.
 bool Atmosphere::from_json(json j)
 {
+    seasonal_pressure = {};
     pressure_model = j.contains("pressure_model") && j["pressure_model"].is_object()
         ? j["pressure_model"] : json(nullptr);
+    bool valid_reference = false;
     for (const char* key : {"surface_pressure", "SurfacePressure"})
     {
         if (j.contains(key) && j[key].is_number())
@@ -2868,8 +2928,14 @@ bool Atmosphere::from_json(json j)
             {
                 surface_pressure = pressure;
                 pressure_supplied = j.value("pressure_supplied", true);
+                valid_reference = true;
             }
         }
+    }
+    if (valid_reference)
+    {
+        for (const char* key : {"seasonal_pressure", "SeasonalPressure"})
+            if (j.contains(key)) seasonal_pressure.from_json(j[key]);
     }
     try { j.at("tau").get_to(tau); } catch (...) { ; }
     try { j.at("AtmosphericTau").get_to(tau); } catch (...) { ; }
