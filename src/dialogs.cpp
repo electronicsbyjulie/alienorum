@@ -411,13 +411,22 @@ void draw_sky_worlds_dialog()
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
     {
         ImGui::BeginGroup();
-        ImGui::Text("For stargazing, we recommend\n"
-                    "turning off clouds and terrain."
+        ImGui::Text("We recommend turning clouds and\n"
+                    "terrain OFF for stargazing and\n"
+                    "ON for exploring. The system view\n"
+                    "shows all the local planets;\n"
+                    "click selects, O teleports."
                    );
 
-        if (ImGui::Button("Tonight (Shift+F9)")) process_key_shift_F9();
+        if (ImGui::Button("Tonight at Home (Shift+F9)")) process_key_shift_F9();
         // ImGui::SameLine();
         if (ImGui::Button("Return to Present (@)")) process_key_cmd_char('@');
+        if (ImGui::Button("system view (Ctrl+V)"))
+        {
+            show_clouds = true;
+            show_terrain = true;
+            process_key_cmd_ctrl_char('v');
+        }
 
         bool splore = explorer;
         bool neighb = neighborhood;

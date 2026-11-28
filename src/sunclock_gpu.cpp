@@ -293,7 +293,7 @@ namespace alienorum
         {
             char log[1024];
             glGetShaderInfoLog(sh, sizeof(log), nullptr, log);
-            std::cerr << "Sun clock shader compile error: " << log << std::endl;
+            std::cerr << "sun clock shader compile error: " << log << std::endl;
         }
         return sh;
     }
@@ -318,7 +318,7 @@ namespace alienorum
         {
             char log[1024];
             glGetProgramInfoLog(s_program, sizeof(log), nullptr, log);
-            std::cerr << "Sun clock shader link error: " << log << std::endl;
+            std::cerr << "sun clock shader link error: " << log << std::endl;
         }
         glDeleteShader(vs);
         glDeleteShader(fs);

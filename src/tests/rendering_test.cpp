@@ -85,6 +85,8 @@ struct CloudTestView
     bool isolated = false;
     bool sample_overhead = false;
     bool dark = false;
+    bool resolve_edges = false;
+    float resolution_scale = 1;
     double warmth = 0;
     double cloud_latitude = 0;
     double cloud_longitude = 0;
@@ -649,6 +651,8 @@ class RenderingRegressionTest : public UniverseFixture
         input.refraction = refraction;
         input.geometry_mode = view.mode;
         input.sample_overhead = view.sample_overhead;
+        input.resolve_edges = view.resolve_edges;
+        input.resolution_scale = view.resolution_scale;
         EXPECT_TRUE(queue_cloud_sky_gpu(input));
         if (pop_clips)
         {
@@ -7885,6 +7889,49 @@ TEST_F(RenderingRegressionTest, CloudOpacityEdgesResolveAtOutputResolution)
     EXPECT_GT(resampled_pixels, 0);
     EXPECT_EQ(paint(.5f, true), refined);
     EXPECT_EQ(cloud_sky_gpu_stats().edge_builds, prior_builds + 1);
+}
+
+TEST_F(RenderingRegressionTest, OpaqueCloudOverlapEdgesResolveAtOutputResolution)
+{
+    CloudTestView view;
+    view.resolution_scale = 2.5f;
+    const auto native = clouds(255, .31, .35, view);
+    view.resolution_scale = .5f;
+    const auto scaled = clouds(255, .31, .35, view);
+    view.resolve_edges = true;
+    const auto edges = cloud_sky_gpu_stats().edge_builds;
+    const auto refined = clouds(255, .31, .35, view);
+    ASSERT_EQ(cloud_sky_gpu_stats().edge_builds, edges + 1);
+    EXPECT_LT(cloud_sky_gpu_stats().layer_width, render_width / 3);
+
+    int recovered_edges = 0, scaled_interior_pixels = 0;
+    for (int y = 0; y < render_height; ++y)
+    {
+        for (int x = 0; x < render_width - 1; ++x)
+        {
+            const int left = (y * render_width + x) * 4;
+            const int right = left + 4;
+            // The cloud bank covers the entire image, so alpha cannot locate
+            // the boundaries between foreground cumulus and clouds behind it.
+            ASSERT_EQ(native[left + 3], 255);
+            ASSERT_EQ(scaled[left + 3], 255);
+            ASSERT_EQ(refined[left + 3], 255);
+            const int native_step = std::abs(int(native[left]) - native[right]);
+            const int scaled_step = std::abs(int(scaled[left]) - scaled[right]);
+            if (native_step >= 16 && scaled_step < native_step / 2
+                && std::abs(int(refined[left]) - native[left]) <= 1
+                && std::abs(int(refined[right]) - native[right]) <= 1)
+            {
+                ++recovered_edges;
+            }
+            if (refined[left] == scaled[left] && std::abs(int(scaled[left]) - native[left]) > 1)
+            {
+                ++scaled_interior_pixels;
+            }
+        }
+    }
+    EXPECT_GT(recovered_edges, 10);
+    EXPECT_GT(scaled_interior_pixels, 100);
 }
 
 TEST_F(RenderingRegressionTest, CloudyCoastFirstPaintRefinesToTheReferenceImage)

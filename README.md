@@ -31,7 +31,7 @@ MSYS2 (Run in MINGW64 environment):
 ## Features
 
 * OpenGL rendering;
-* Spaceship mode with pan and zoom, RA/dec grid, and constellation lines;
+* spaceship mode with pan and zoom, RA/dec grid, and constellation lines;
 * Uses star data from professional astronomical catalogs;
 * Multiple viewing modes: spaceship, planetary surface, sun clock, sky atlas, and system view;
 * Red light mode for preserving night vision;
@@ -135,14 +135,14 @@ Then speed up to approach the object, watching its distance in the right pane. T
 
 ## View Modes
 
-### Spaceship
+### spaceship
 
 The default mode. Simulates a view from space as if looking out from inside a spaceship. If located at a star, planet, moon, etc., it will look as if you were at the center of the object with the object itself invisible.
 
 
-### Planetfall
+### planetfall
 
-Planetfall mode allows seeing the sky and horizon from the surface of any planet, moon, or asteroid. This mode can be accessed by selecting it from the dropdown in the status window, pressing `_` (underscore), or "crashing" into an object during spaceflight. (Crashing into a star will not have the same effect.)
+The planetfall view allows seeing the sky and horizon from the surface of any planet, moon, or asteroid. This mode can be accessed by selecting it from the dropdown in the status window, pressing `_` (underscore), or "crashing" into an object during spaceflight. (Crashing into a star will not have the same effect.)
 
 While in planetfall mode, there are controls to edit the current latitude and longitude. These will be saved to your `user.json` file, along with your current theme selection, if you press Shift+U. Next to the latitude button is an `...` button that produces a list of locales if any locales are known for your current location. On Earth this includes cities and a handful of observatories. Clicking `Set Home` will set your home latitude and longitude to the selection and update `user.json`. You may also set these by editing `user.json` in a text editor.
 
@@ -161,14 +161,14 @@ On Earth, there is a live satellite cloud map; elsewhere, clouds are generated b
 What might it be like to visit an exoplanet? Alienorum combines what astronomers have discovered with estimates to fill in the gaps. The clouds, oceans, and ice you see show possibilities to explore, but we don't yet know whether those worlds really look that way. Any vegetation is an imaginative touch: we haven't discovered life beyond Earth, and Alienorum can't tell us how likely it is to be there.
 
 
-### Sun Clock
+### sun clock
 
-Sun clock mode shows the entire surface of the planet or moon as a cylindrical projection lit up in areas that are in daylight. It is pannable and zoomable. Resolution is limited for performance reasons, but you can zoom in much closer than the resolution of most texture maps.
+The sun clock mode shows the entire surface of the planet or moon as a cylindrical projection lit up in areas that are in daylight. It is pannable and zoomable. Resolution is limited for performance reasons, but you can zoom in much closer than the resolution of most texture maps.
 
 There is also a bump map (i.e. contour relief) mode and a thermal mode.
 
 
-### Sky Map
+### sky map
 
 A pannable, zoomable atlas of the full sky and all objects in it, arranged by right ascension (X axis) and
 declination (Y axis).

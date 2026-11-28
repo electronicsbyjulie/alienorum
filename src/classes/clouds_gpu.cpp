@@ -30,6 +30,9 @@ void main()
 #version 130
 in vec2 vXY;
 out vec4 FragColor;
+#ifndef CLOUD_REFERENCE
+out float CloudId;
+#endif
 uniform mat4 uCamera;
 uniform mat4 uWorld;
 uniform mat4 uLight;
@@ -38,6 +41,7 @@ uniform sampler2D uRefraction;
 uniform sampler2D uGeometry;
 uniform sampler2D uTiles;
 uniform sampler2D uLayer;
+uniform sampler2D uCloudIds;
 uniform bool uResolveEdges;
 uniform int uTileColumns;
 const float PI = 3.141592653589793;
@@ -245,18 +249,24 @@ void main()
     vec2 layer_uv = vXY * 0.5 + 0.5;
     if (uResolveEdges)
     {
-        // Examine the four texels contributing to the upscaled layer. Resolve
-        // strong changes in opacity with the native pixel's own ray.
+        // Upscale only within the same cloud or the same background layer.
+        // Equal opacity can hide a boundary between two opaque clouds.
         ivec2 size = textureSize(uLayer, 0);
         ivec2 low = ivec2(floor(layer_uv * vec2(size) - 0.5));
         ivec2 last = size - 1;
-        float a = texelFetch(uLayer, clamp(low, ivec2(0), last), 0).a;
-        float b = texelFetch(uLayer, clamp(low + ivec2(1, 0), ivec2(0), last), 0).a;
-        float c = texelFetch(uLayer, clamp(low + ivec2(0, 1), ivec2(0), last), 0).a;
-        float d = texelFetch(uLayer, clamp(low + ivec2(1, 1), ivec2(0), last), 0).a;
+        ivec2 p00 = clamp(low, ivec2(0), last);
+        ivec2 p10 = clamp(low + ivec2(1, 0), ivec2(0), last);
+        ivec2 p01 = clamp(low + ivec2(0, 1), ivec2(0), last);
+        ivec2 p11 = clamp(low + ivec2(1, 1), ivec2(0), last);
+        float a = texelFetch(uLayer, p00, 0).a;
+        float b = texelFetch(uLayer, p10, 0).a;
+        float c = texelFetch(uLayer, p01, 0).a;
+        float d = texelFetch(uLayer, p11, 0).a;
         float least = min(min(a, b), min(c, d));
         float most = max(max(a, b), max(c, d));
-        if (most - least < 0.20)
+        float id = texelFetch(uCloudIds, p00, 0).r;
+        if (most - least < 0.20 && id == texelFetch(uCloudIds, p10, 0).r
+            && id == texelFetch(uCloudIds, p01, 0).r && id == texelFetch(uCloudIds, p11, 0).r)
         {
             FragColor = texture(uLayer, layer_uv);
             return;
@@ -274,6 +284,9 @@ void main()
     float haze_distance = distance;
     float warm_weight = 1.0;
     float rain_cumulus = 0.0;
+#ifndef CLOUD_REFERENCE
+    CloudId = 0.0;
+#endif
     // Even a fully blended cloud-map pixel may have a nearer cumulus lobe.
     // Overcast is deliberately exempt: it is a continuous opaque deck.
     if (blend < 0.999 || uLight[0].z < 0.5)
@@ -381,6 +394,7 @@ void main()
                     }
                 }
             }
+            if (local_nearest < nearest) CloudId = float(cluster + 1);
             cloud_finish(r, base, local_solid, local_nearest, surface_sum,
                 solid, nearest, shade, underside);
         }
@@ -592,16 +606,21 @@ void main()
     using BindFramebufferFn = void (APIENTRY *)(GLenum, GLuint);
     using FramebufferTextureFn = void (APIENTRY *)(GLenum, GLenum, GLenum, GLuint, GLint);
     using CheckFramebufferFn = GLenum (APIENTRY *)(GLenum);
+    using DrawBuffersFn = void (APIENTRY *)(GLsizei, const GLenum*);
     static GenFramebuffersFn s_gen_framebuffers = nullptr;
     static BindFramebufferFn s_bind_framebuffer = nullptr;
     static FramebufferTextureFn s_framebuffer_texture = nullptr;
     static CheckFramebufferFn s_check_framebuffer = nullptr;
+    static DrawBuffersFn s_draw_buffers = nullptr;
     static constexpr GLenum kFramebuffer = 0x8D40;
     static constexpr GLenum kFramebufferBinding = 0x8CA6;
     static constexpr GLenum kColorAttachment = 0x8CE0;
+    static constexpr GLenum kCloudIdAttachment = kColorAttachment + 1;
     static constexpr GLenum kFramebufferComplete = 0x8CD5;
     static GLuint s_composite = 0, s_cache_texture = 0, s_cache_framebuffer = 0;
     static GLuint s_edge_texture = 0;
+    static GLuint s_cloud_ids = 0;
+    static int s_cloud_id_width = 0, s_cloud_id_height = 0;
     static int s_edge_width = 0, s_edge_height = 0;
     static bool s_edges_cached = false;
     static GLint s_composite_pos = -1, s_composite_xy = -1;
@@ -763,9 +782,19 @@ void main()
             }
             return;
         }
+        using BindFragDataLocationFn = void (APIENTRY *)(GLuint, GLuint, const char*);
+        const auto bind_frag_data = reinterpret_cast<BindFragDataLocationFn>(SDL_GL_GetProcAddress("glBindFragDataLocation"));
+        if (!bind_frag_data)
+        {
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            return;
+        }
         s_program = glCreateProgram();
         glAttachShader(s_program, vs);
         glAttachShader(s_program, fs);
+        bind_frag_data(s_program, 0, "FragColor");
+        bind_frag_data(s_program, 1, "CloudId");
         glLinkProgram(s_program);
         GLint ok = 0;
         glGetProgramiv(s_program, GL_LINK_STATUS, &ok);
@@ -849,6 +878,7 @@ void main()
         glUniform1i(glGetUniformLocation(s_program, "uGeometry"), 2);
         glUniform1i(glGetUniformLocation(s_program, "uTiles"), 3);
         glUniform1i(glGetUniformLocation(s_program, "uLayer"), 4);
+        glUniform1i(glGetUniformLocation(s_program, "uCloudIds"), 5);
 
         glGenVertexArrays(1, &s_vao);
         glGenBuffers(1, &s_vbo);
@@ -907,6 +937,7 @@ void main()
         s_bind_framebuffer = (BindFramebufferFn)SDL_GL_GetProcAddress("glBindFramebuffer");
         s_framebuffer_texture = (FramebufferTextureFn)SDL_GL_GetProcAddress("glFramebufferTexture2D");
         s_check_framebuffer = (CheckFramebufferFn)SDL_GL_GetProcAddress("glCheckFramebufferStatus");
+        s_draw_buffers = reinterpret_cast<DrawBuffersFn>(SDL_GL_GetProcAddress("glDrawBuffers"));
         if (s_gen_framebuffers && s_bind_framebuffer && s_framebuffer_texture && s_check_framebuffer)
         {
             // Generate the exact GLSL shapes once per local patch. Keeping the
@@ -1397,9 +1428,36 @@ void main()
         return s_check_framebuffer(kFramebuffer) == kFramebufferComplete;
     }
 
+    static void detach_cloud_ids()
+    {
+        s_draw_buffers(1, &kColorAttachment);
+        s_framebuffer_texture(kFramebuffer, kCloudIdAttachment, GL_TEXTURE_2D, 0, 0);
+    }
+
+    static bool attach_cloud_ids(int width, int height)
+    {
+        if (!s_draw_buffers) return false;
+        if (s_cloud_id_width != width || s_cloud_id_height != height)
+        {
+            glActiveTexture(GL_TEXTURE0 + 5);
+            float_texture(s_cloud_ids, width, height, nullptr, true);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            s_cloud_id_width = width;
+            s_cloud_id_height = height;
+        }
+        s_framebuffer_texture(kFramebuffer, kCloudIdAttachment, GL_TEXTURE_2D, s_cloud_ids, 0);
+        constexpr GLenum attachments[] = {kColorAttachment, kCloudIdAttachment};
+        s_draw_buffers(2, attachments);
+        if (s_check_framebuffer(kFramebuffer) == kFramebufferComplete) return true;
+        detach_cloud_ids();
+        return false;
+    }
+
     static bool resolve_cloud_edges(const CloudSkyGpuParams& p, int width, int height, float* world)
     {
         if (!s_edge_texture) glGenTextures(1, &s_edge_texture);
+        glActiveTexture(GL_TEXTURE0 + 5);
+        glBindTexture(GL_TEXTURE_2D, s_cloud_ids);
         glActiveTexture(GL_TEXTURE0 + 4);
         if (s_edge_width != width || s_edge_height != height)
         {
@@ -1451,6 +1509,7 @@ void main()
             s_stats.layer_width = render_width;
             s_stats.layer_height = render_height;
             const bool geometry = prepare_geometry(p) && prepare_tiles(p, render_width, render_height);
+            bool resolve_edges = false;
             s_stats.geometry_cached = geometry;
             ++s_stats.image_builds;
             float world[16];
@@ -1462,6 +1521,9 @@ void main()
             if (cached)
             {
                 s_bind_framebuffer(kFramebuffer, s_cache_framebuffer);
+                resolve_edges = geometry && p.resolve_edges && p.light[2] < .5f
+                    && (render_width < viewport[2] || render_height < viewport[3])
+                    && attach_cloud_ids(render_width, render_height);
                 glViewport(0, 0, s_cache_width, s_cache_height);
                 glDisable(GL_BLEND);
                 // Discarded ground pixels must replace any previous cloud layer.
@@ -1501,9 +1563,8 @@ void main()
             CloudTimer *timer = begin_cloud_timer(1);
             draw_quad(p, geometry ? s_aPosLoc : s_reference_locations.position,
                 geometry ? s_aXYLoc : s_reference_locations.xy);
-            s_edges_cached = cached && geometry && p.resolve_edges && p.light[2] < .5f
-                && (render_width < viewport[2] || render_height < viewport[3])
-                && resolve_cloud_edges(p, viewport[2], viewport[3], world);
+            if (resolve_edges) detach_cloud_ids();
+            s_edges_cached = resolve_edges && resolve_cloud_edges(p, viewport[2], viewport[3], world);
             end_cloud_timer(timer);
             if (cached)
             {
@@ -1539,6 +1600,8 @@ void main()
         glActiveTexture(GL_TEXTURE0 + 3);
         glBindTexture(GL_TEXTURE_2D, 0);
         glActiveTexture(GL_TEXTURE0 + 4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GL_TEXTURE0 + 5);
         glBindTexture(GL_TEXTURE_2D, 0);
         glActiveTexture(GL_TEXTURE0);
         glBindVertexArray(0);

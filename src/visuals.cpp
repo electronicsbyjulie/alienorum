@@ -5734,7 +5734,7 @@ void draw_sunclock()
     {
         if (view_mode == vm_bumpmap) draw_bump_map_surface(cel->surf_map);
         else draw_thermal_map_surface(cel);
-        const std::string title = std::string(view_mode == vm_bumpmap ? "Bump map for " : "Thermal map for ") + cel->name;
+        const std::string title = std::string(view_mode == vm_bumpmap ? "bump map for " : "thermal map for ") + cel->name;
         auto* draw = ImGui::GetBackgroundDrawList();
         draw->AddText(ImVec2(6, 6), IM_COL32_BLACK, title.c_str());
         draw->AddText(ImVec2(5, 5), IM_COL32_WHITE, title.c_str());

@@ -734,7 +734,7 @@ int main (int argc, char** argv)
             if (whtbkgd) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0), ImVec2(dispcx*2,dispcy*2), rgba_apply_redlight(IM_COL32(255,255,255,255)));
             if (view_mode == vm_skymap && whereami >= 0)
             {
-                std::string toplbl = std::string("Sky map for ") + std::string(cels[whereami]->name);
+                std::string toplbl = std::string("sky map for ") + std::string(cels[whereami]->name);
                 ImGui::GetBackgroundDrawList()->AddText(ImVec2(5,5),
                         rgba_apply_redlight(whtbkgd
                             ? IM_COL32(0,0,0,255)
@@ -743,7 +743,7 @@ int main (int argc, char** argv)
             }
             else if (view_mode == vm_sunclock && whereami >= 0)
             {
-                std::string toplbl = std::string("Sun clock for ") + std::string(cels[whereami]->name);
+                std::string toplbl = std::string("sun clock for ") + std::string(cels[whereami]->name);
                 ImGui::GetBackgroundDrawList()->AddText(ImVec2(5,5),
                         rgba_apply_redlight(whtbkgd
                             ? IM_COL32(0,0,0,255)
@@ -807,7 +807,7 @@ int main (int argc, char** argv)
                 draw_cached_labels();
                 if (view_mode == vm_system && mycenobj)
                 {
-                    const std::string title = std::string("System view for ") + mycenobj->name;
+                    const std::string title = std::string("system view for ") + mycenobj->name;
                     ImDrawList* draw = ImGui::GetBackgroundDrawList();
                     const ImU32 background = whtbkgd ? IM_COL32_WHITE : IM_COL32_BLACK;
                     const ImU32 foreground = whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE;

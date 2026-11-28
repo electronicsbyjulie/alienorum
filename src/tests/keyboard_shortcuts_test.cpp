@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -11,6 +12,7 @@
 #include "imgui_internal.h"
 #include "universe_fixture.h"
 #include "../classes/satellite.h"
+#include "../dialogs.h"
 #include "../housekeeping.h"
 #include "../inputs.h"
 
@@ -299,6 +301,105 @@ protected:
         frame(false);
     }
 };
+
+TEST(ViewModeLabels, InterfaceCopyKeepsViewNamesLowercase)
+{
+    const std::regex mode_name(
+        R"(\b(spaceship|planetfall|sun[ -]?clock|celestial atlas|sky[ -]map|sky atlas|system[ -]view|solar system|bump map|thermal map|3d model|model view|horizon view)\b)",
+        std::regex::icase);
+    for (const auto* file : {"alienorum.cpp", "dialogs.cpp", "inputs.cpp", "visuals.cpp", "sunclock_gpu.cpp", "classes/misc.cpp"})
+    {
+        const auto code = read_code(source_root / file);
+        for (auto match = std::sregex_iterator(code.begin(), code.end(), mode_name);
+             match != std::sregex_iterator(); ++match)
+        {
+            EXPECT_EQ(match->str().find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), std::string::npos) << file;
+        }
+    }
+}
+
+TEST(ViewModeLabels, DocumentationKeepsPlanetfallLowercase)
+{
+    const std::regex mode_name(R"(\bplanetfall\b)", std::regex::icase);
+    const auto check_document = [&](const fs::directory_entry& entry)
+    {
+        const auto extension = entry.path().extension();
+        if (!entry.is_regular_file() || (extension != ".md" && extension != ".txt"
+            && extension != ".rst" && extension != ".adoc" && extension != ".html" && extension != ".org")) return;
+        std::ifstream input(entry.path());
+        ASSERT_TRUE(input.is_open()) << entry.path();
+        const std::string text{std::istreambuf_iterator<char>(input), {}};
+        for (auto match = std::sregex_iterator(text.begin(), text.end(), mode_name);
+             match != std::sregex_iterator(); ++match)
+        {
+            EXPECT_TRUE(match->str() == "planetfall") << entry.path();
+        }
+    };
+    const auto root = fs::absolute(source_root).parent_path();
+    for (const auto& file : fs::directory_iterator(root)) check_document(file);
+    for (const auto& file : fs::recursive_directory_iterator(root / "docs")) check_document(file);
+}
+
+TEST_F(KeyboardShortcutEvents, ViewMenuAndStatusPickerDisplayAllModeNamesInLowercase)
+{
+    constexpr const char* labels[] =
+    {
+        "spaceship", "planetfall", "sun clock", "celestial atlas",
+        "solar system", "bump map", "thermal", "3d model"
+    };
+    static_assert(std::size(labels) == NUM_VIEWMODES);
+    const auto menu_flags = std::make_tuple(mouse_over_menu, menu_clicked);
+    ImGui::NewFrame();
+    if (ImGui::BeginMainMenuBar())
+    {
+        ImGui::OpenPopup("View");
+        ImGui::EndMainMenuBar();
+    }
+    show_menu();
+    ImGui::EndFrame();
+
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    show_menu();
+    const std::string menu_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::EndFrame();
+    ImGui::ClosePopupToLevel(0, false);
+    std::tie(mouse_over_menu, menu_clicked) = menu_flags;
+
+    const auto status_state = std::make_tuple(whereami, view_mode, statuswnd, themes_selected_idx);
+    const auto saved_themes = themes;
+    whereami = make_planet(make_star())->seqno;
+    view_mode = vm_spaceship;
+    statuswnd = true;
+    themes = {default_theme};
+    themes_selected_idx = 0;
+    auto& io = ImGui::GetIO();
+    ImGui::NewFrame();
+    draw_status_window(io);
+    ImGui::EndFrame();
+
+    ImGui::NewFrame();
+    ImGui::Begin("Status (S)");
+    ImGui::OpenPopupEx(ImHashStr("##ComboPopup", 0, ImGui::GetID("##cbovm")));
+    ImGui::End();
+    ImGui::LogToBuffer();
+    draw_status_window(io);
+    const std::string status_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::EndFrame();
+    themes = saved_themes;
+    std::tie(whereami, view_mode, statuswnd, themes_selected_idx) = status_state;
+
+    std::string picker_text = "View Mode: { spaceship } ";
+    for (const auto* label : labels)
+    {
+        EXPECT_NE(menu_text.find(label), std::string::npos) << label << '\n' << menu_text;
+        picker_text += label;
+        picker_text += '\n';
+    }
+    EXPECT_NE(status_text.find(picker_text), std::string::npos) << status_text;
+}
 
 TEST_F(KeyboardShortcutEvents, ImperialUnitsShortcutRequiresAllThreeModifiers)
 {
