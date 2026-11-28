@@ -191,6 +191,7 @@ TEST(KeyboardShortcutCompatibility, PreservesPublishedMenuLabelsAndKeys)
 "Loosen Threshold","<"
 "Nearest Stars","Shift+N"
 "Next Theme","3"
+"Open Scene…","Ctrl+Shift+O"
 "Orbits","Shift+O"
 "Populate Region...","Ctrl+P"
 "Pretty Star Colors","Ctrl+J"
@@ -212,6 +213,7 @@ TEST(KeyboardShortcutCompatibility, PreservesPublishedMenuLabelsAndKeys)
 "Rewind One Month","Shift+M"
 "Rewind One Year","Shift+Y"
 "Satellites","J"
+"Save Scene…","Ctrl+Shift+S"
 "Save Snapshot Without Interface","Shift+F12"
 "Save Snapshot","F12"
 "Save Vantage Constellations","Shift+F5"
@@ -445,6 +447,40 @@ TEST_F(KeyboardShortcutEvents, SnapshotShortcutsRequireTheirExactModifiers)
     EXPECT_FALSE(snapshot_without_interface);
 
     std::tie(take_snapshot, snapshot_without_interface) = saved;
+}
+
+TEST_F(KeyboardShortcutEvents, SceneShortcutsOpenTheirFileDialogs)
+{
+    make_star();
+    make_star("Second star");
+    const auto prior_flags = std::make_tuple(fdlg_shown, shortnames, local_tmstep, viewchanged);
+    auto* picker = ImGuiFileDialog::Instance();
+    fdlg_shown = false;
+
+    press(ImGuiKey_S, true);
+    press(ImGuiKey_O, true);
+    EXPECT_FALSE(picker->IsOpened());
+
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Alt, true);
+    press(ImGuiKey_S, true, true);
+    press(ImGuiKey_O, true, true);
+    io.AddKeyEvent(ImGuiMod_Alt, false);
+    EXPECT_FALSE(picker->IsOpened());
+
+    press(ImGuiKey_S, true, true);
+    EXPECT_TRUE(fdlg_shown);
+    EXPECT_TRUE(picker->IsOpened("SaveScene"));
+    press(ImGuiKey_O, true, true);
+    EXPECT_TRUE(picker->IsOpened("SaveScene"));
+    picker->Close();
+    fdlg_shown = false;
+
+    press(ImGuiKey_O, true, true);
+    EXPECT_TRUE(fdlg_shown);
+    EXPECT_TRUE(picker->IsOpened("OpenScene"));
+    picker->Close();
+    std::tie(fdlg_shown, shortnames, local_tmstep, viewchanged) = prior_flags;
 }
 
 TEST_F(KeyboardShortcutEvents, ModifiedFunctionKeysLeaveUnmodifiedCommandsIdle)

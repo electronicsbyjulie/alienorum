@@ -25,6 +25,8 @@ namespace
 {
     bool pending_default_universe = false;
     constexpr ImGuiKeyChord imperial_units_shortcut = ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_M;
+    constexpr ImGuiKeyChord save_scene_shortcut = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S;
+    constexpr ImGuiKeyChord open_scene_shortcut = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O;
 
     void draw_imperial_units_menu_item()
     {
@@ -438,8 +440,8 @@ void show_menu()
             if (ImGui::MenuItem("Save Snapshot", "F12")) { process_key_F12(); menu_clicked = true; }
             if (ImGui::MenuItem("Save Snapshot Without Interface", "Shift+F12")) { process_key_shift_F12(); menu_clicked = true; }
             if (ImGui::MenuItem("Save universe files", "U")) { process_key_cmd_char('u'); menu_clicked = true; }
-            if (ImGui::MenuItem("Save Scene…", nullptr)) { open_view_file_dialog(ViewFileDialog::save_scene); menu_clicked = true; }
-            if (ImGui::MenuItem("Open Scene…", nullptr)) { open_view_file_dialog(ViewFileDialog::open_scene); menu_clicked = true; }
+            if (ImGui::MenuItem("Save Scene…", "Ctrl+Shift+S")) { open_view_file_dialog(ViewFileDialog::save_scene); menu_clicked = true; }
+            if (ImGui::MenuItem("Open Scene…", "Ctrl+Shift+O")) { open_view_file_dialog(ViewFileDialog::open_scene); menu_clicked = true; }
             if (ImGui::MenuItem("Save Universe As…", nullptr)) { open_view_file_dialog(ViewFileDialog::save_universe_as); menu_clicked = true; }
             if (ImGui::MenuItem("Load Default Universe", "F2")) { process_key_F2(); menu_clicked = true; }
             if (ImGui::MenuItem("Load Universe...", "F4")) { process_key_F4(); menu_clicked = true; }
@@ -1401,6 +1403,20 @@ void process_keyboard_commands(ImGuiIO& io)
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) process_key_shift_F12();
     }
     if (editing || object_search_list_focused()) return;
+
+    if (!fdlg_shown)
+    {
+        if (ImGui::IsKeyChordPressed(save_scene_shortcut))
+        {
+            open_view_file_dialog(ViewFileDialog::save_scene);
+            return;
+        }
+        if (ImGui::IsKeyChordPressed(open_scene_shortcut))
+        {
+            open_view_file_dialog(ViewFileDialog::open_scene);
+            return;
+        }
+    }
 
     if (ImGui::IsKeyChordPressed(imperial_units_shortcut))
     {
