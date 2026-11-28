@@ -528,6 +528,7 @@ int main (int argc, char** argv)
     bool is_mouse_down = false, was_mouse_down = false;
     double last_click = 0;
     ImVec2 last_click_pos;
+    int last_system_click_target = -1;
     bool resumed_from_minimize = false;
     const auto advance_clock = [](double elapsed)
     {
@@ -853,6 +854,7 @@ int main (int argc, char** argv)
             draw_ssc_import_window(io);
             draw_universe_save_progress(io);
 
+            int system_click_target = -1;
             if (just_clicked_menu)
             {
                 is_click = false;
@@ -875,8 +877,20 @@ int main (int argc, char** argv)
                 {
                     draw_mouse_cursor(io);
                 }
-                identify_object_under_cursor(io);
+                const int clicked_object = identify_object_under_cursor(io);
+                if (view_mode == vm_system) system_click_target = clicked_object;
             }
+
+            if (io.MouseReleased[ImGuiMouseButton_Left])
+            {
+                if (system_click_target >= 0 && system_click_target == last_system_click_target
+                    && io.MouseClickedLastCount[ImGuiMouseButton_Left] == 2)
+                {
+                    process_key_cmd_char('o');
+                }
+                last_system_click_target = system_click_target;
+            }
+            else if (view_mode != vm_system) last_system_click_target = -1;
 
             if (is_dbl_click && is_surface_map_view(view_mode) && whereami >= 0)
             {

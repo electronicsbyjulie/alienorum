@@ -148,7 +148,7 @@ static void toggle_tentative_exoplanets()
     viewchanged = true;
 }
 
-void identify_object_under_cursor(ImGuiIO& io)
+int identify_object_under_cursor(ImGuiIO& io)
 {
     if (view_mode != vm_system && trackidx >= 0 && trackidx == whereami) trackidx = -1;
     int i;
@@ -162,7 +162,6 @@ void identify_object_under_cursor(ImGuiIO& io)
     is_a_locale_under_cursor = nullptr;
     obj_magn_under_cursor = 1e9;
     int threshold = circle_size*1.3;
-    bool selected_this_turn = false;
     bool lsysonly = (view_mode == vm_system);
     int cursor_source = -1;
     double cursor_distance_squared = 0;
@@ -240,8 +239,8 @@ void identify_object_under_cursor(ImGuiIO& io)
     if (cursor_source >= 0 && is_click && !dragged)
     {
         selected = is_an_obj_under_cursor;
-        selected_this_turn = true;
         selected_locale = nullptr;
+        return selected;
     }
 
     if (is_an_obj_under_cursor < 0)
@@ -273,14 +272,15 @@ void identify_object_under_cursor(ImGuiIO& io)
             if (is_click && !dragged)
             {
                 selected_locale = is_a_locale_under_cursor;
-                if (!selected_this_turn) selected = -1;
+                selected = -1;
             }
         }
         else if (is_click && !dragged)
         {
-            if (!selected_this_turn) selected = -1;
+            selected = -1;
         }
     }
+    return -1;
 }
 
 void pan_with_crosshairs(ImGuiIO& io)
