@@ -423,10 +423,10 @@ void draw_sky_worlds_dialog()
         bool neighb = neighborhood;
         bool clouds = show_clouds;
         bool terrain = show_terrain;
-        if (ImGui::Checkbox("System Explorer", &splore)) process_key_cmd_char('e');
-        if (ImGui::Checkbox("Stellar Neighborhood", &neighb)) process_key_cmd_char('0');
-        if (ImGui::Checkbox("Show Clouds    ", &clouds)) process_key_cmd_ctrl_char('c');
-        if (ImGui::Checkbox("Show Terrain", &terrain)) process_key_cmd_ctrl_char('t');
+        if (ImGui::Checkbox("System Explorer (E)", &splore)) process_key_cmd_char('e');
+        if (ImGui::Checkbox("Stellar Neighborhood (0)", &neighb)) process_key_cmd_char('0');
+        if (ImGui::Checkbox("Show Clouds (Ctrl+C)", &clouds)) process_key_cmd_ctrl_char('c');
+        if (ImGui::Checkbox("Show Terrain (Ctrl+T)", &terrain)) process_key_cmd_ctrl_char('t');
 
         ImGui::EndGroup();
         const ImVec2 controls_min = ImGui::GetItemRectMin();
