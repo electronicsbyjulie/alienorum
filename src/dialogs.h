@@ -28,5 +28,17 @@ void draw_comet_window(ImGuiIO &io);
 void draw_sat_window(ImGuiIO &io);
 void draw_universe_save_progress(ImGuiIO &io);
 void draw_app_window_template(ImGuiIO &io);
+void draw_sky_worlds_dialog();
+
+enum class ViewFileDialog
+{
+    save_scene,
+    open_scene,
+    save_universe_as,
+    load_universe
+};
+
+void open_view_file_dialog(ViewFileDialog command);
+void draw_view_file_dialogs();
 
 #endif

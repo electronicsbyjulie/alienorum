@@ -1108,7 +1108,7 @@ int main (int argc, char** argv)
             // Keyboard commands
             process_keyboard_commands(io);
 
-            draw_scene_file_dialogs();
+            draw_view_file_dialogs();
 
             if (ImGuiFileDialog::Instance()->Display("ImportSscDlgKey", ImGuiWindowFlags_NoCollapse, ImVec2(720, 480)))
             {

@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cctype>
 #include <initializer_list>
+#include <iterator>
 #include <unordered_map>
 
 using namespace alienorum;
@@ -267,6 +268,196 @@ static int dst_offset_seconds(DST_Rule rule, time_t simnow, double viewer_tz)
     time_t std_local = simnow + (time_t)viewer_tz;
     struct tm std_local_tm = *std::gmtime(&std_local);
     return in_local_standard_dst_window(rule, std_local_tm) ? 3600 : 0;
+}
+
+namespace
+{
+    struct ViewFilePicker
+    {
+        const char* key;
+        const char* title;
+        const char* filter;
+        bool confirm_overwrite;
+    };
+
+    constexpr ViewFilePicker view_file_pickers[] =
+    {
+        {"SaveScene", "Save Scene", "Alienorum Scene{.scene}", true},
+        {"OpenScene", "Open Scene", "Alienorum Scene{.scene},.*", false},
+        {"SaveUniverseAs", "Save Universe As", "Universe files{.univ}", true},
+        {"ChooseFileDlgKey", "Load Universe", "Universe files{.univ,.json,.dat},.*", false}
+    };
+}
+
+void open_view_file_dialog(ViewFileDialog command)
+{
+    const auto& picker = view_file_pickers[static_cast<size_t>(command)];
+    IGFD::FileDialogConfig config;
+    config.path = ".";
+    config.flags = picker.confirm_overwrite ? ImGuiFileDialogFlags_ConfirmOverwrite : ImGuiFileDialogFlags_None;
+    ImGuiFileDialog::Instance()->OpenDialog(picker.key, picker.title, picker.filter, config);
+    fdlg_shown = true;
+}
+
+void draw_view_file_dialogs()
+{
+    auto* picker = ImGuiFileDialog::Instance();
+    for (size_t i = 0; i < std::size(view_file_pickers); ++i)
+    {
+        if (!picker->Display(view_file_pickers[i].key, ImGuiWindowFlags_NoCollapse, ImVec2(720, 480))) continue;
+        if (picker->IsOk())
+        {
+            const auto path = picker->GetFilePathName();
+            const auto command = static_cast<ViewFileDialog>(i);
+            if (command == ViewFileDialog::save_scene)
+            {
+                if (std::filesystem::u8path(path).extension() == ".scene") save_scene(path, file_command_error);
+                else file_command_error = "Use the .scene extension to save a scene.";
+            }
+            else if (command == ViewFileDialog::open_scene) open_scene(path, file_command_error);
+            else if (command == ViewFileDialog::save_universe_as)
+            {
+                if (std::filesystem::u8path(path).extension() != ".univ") file_command_error = "Use the .univ extension to save a universe.";
+                else if (!save_universe_as(path, false)) file_command_error = "Could not save the universe.";
+            }
+            else if (load_universe(path, &file_command_error))
+            {
+                load_univ = std::filesystem::u8path(path).filename().u8string();
+                if (window) SDL_SetWindowTitle(window, (load_univ + " - Alienorum").c_str());
+            }
+        }
+        picker->Close();
+        fdlg_shown = false;
+    }
+    if (!file_command_error.empty()) ImGui::OpenPopup("File operation");
+    if (ImGui::BeginPopupModal("File operation", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440);
+        ImGui::TextUnformatted(file_command_error.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("OK"))
+        {
+            file_command_error.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+static void draw_direction_compass()
+{
+    ImGui::BeginGroup();
+    ImGui::TextUnformatted("Face direction:");
+    ImGui::TextUnformatted("");
+
+    const auto& style = ImGui::GetStyle();
+    const float button_size = ImGui::GetFrameHeight();
+    const float step = button_size + style.ItemSpacing.x;
+    const float label_step = step + button_size * 0.5f + ImGui::GetTextLineHeight() * 0.5f + style.ItemInnerSpacing.x;
+    const float radius = label_step + ImGui::GetTextLineHeight() * 0.5f;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 middle = origin + ImVec2(radius, radius);
+    auto* draw = ImGui::GetWindowDrawList();
+    const ImU32 label_color = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 rose_color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const float point = button_size * 0.36f;
+    draw->AddQuadFilled(middle + ImVec2(0, -point), middle + ImVec2(point, 0),
+        middle + ImVec2(0, point), middle + ImVec2(-point, 0), rose_color);
+
+    struct Direction
+    {
+        const char* label;
+        const char* shortcut;
+        const char* tooltip;
+        ImVec2 axis;
+    };
+    const Direction directions[] =
+    {
+        {"N", "5", "Look north", {0, -1}},
+        {"W", "4", "Look west", {-1, 0}},
+        {"E", "6", "Look east", {1, 0}},
+        {"S", "8", "Look south", {0, 1}}
+    };
+
+    ImGui::Dummy(ImVec2(radius * 2, radius * 2));
+    ImGui::BeginDisabled(trackidx >= 0);
+    for (const auto& direction : directions)
+    {
+        const ImVec2 label_center = middle + direction.axis * label_step;
+        draw->AddText(label_center - ImGui::CalcTextSize(direction.label) * 0.5f, label_color, direction.label);
+        const ImVec2 button_center = middle + direction.axis * step;
+        ImGui::SetCursorScreenPos(button_center - ImVec2(button_size, button_size) * 0.5f);
+        if (ImGui::Button(direction.shortcut, ImVec2(button_size, button_size)))
+            process_key_cmd_char(direction.shortcut[0]);
+        ImGui::SetItemTooltip("%s", direction.tooltip);
+    }
+    ImGui::EndDisabled();
+    ImGui::EndGroup();
+}
+
+void draw_sky_worlds_dialog()
+{
+    static bool was_on_surface = false;
+    const bool on_surface = view_mode == vm_horizon;
+    if (on_surface && !was_on_surface && sky_worlds_on_planetfall) show_sky_worlds = true;
+    was_on_surface = on_surface;
+    if (!show_sky_worlds) return;
+
+    const auto* screen = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(screen->WorkPos.x + screen->WorkSize.x - 24,
+        screen->WorkPos.y + screen->WorkSize.y - 40), ImGuiCond_FirstUseEver, ImVec2(1, 1));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), screen->WorkSize);
+    if (ImGui::Begin("Sky & Worlds (F9)", &show_sky_worlds,
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
+    {
+        ImGui::BeginGroup();
+        ImGui::Text("For stargazing, we recommend\n"
+                    "turning off clouds and terrain."
+                   );
+
+        if (ImGui::Button("Tonight (Shift+F9)")) process_key_shift_F9();
+        // ImGui::SameLine();
+        if (ImGui::Button("Return to Present (@)")) process_key_cmd_char('@');
+
+        bool splore = explorer;
+        bool neighb = neighborhood;
+        bool clouds = show_clouds;
+        bool terrain = show_terrain;
+        if (ImGui::Checkbox("System Explorer", &splore)) process_key_cmd_char('e');
+        if (ImGui::Checkbox("Stellar Neighborhood", &neighb)) process_key_cmd_char('0');
+        if (ImGui::Checkbox("Show Clouds    ", &clouds)) process_key_cmd_ctrl_char('c');
+        if (ImGui::Checkbox("Show Terrain", &terrain)) process_key_cmd_ctrl_char('t');
+
+        ImGui::EndGroup();
+        const ImVec2 controls_min = ImGui::GetItemRectMin();
+        const ImVec2 controls_max = ImGui::GetItemRectMax();
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+        draw_direction_compass();
+        const ImVec2 compass_min = ImGui::GetItemRectMin();
+        const ImVec2 compass_max = ImGui::GetItemRectMax();
+        const float divider_x = (controls_max.x + compass_min.x) * 0.5f;
+        ImGui::GetWindowDrawList()->AddLine(
+            ImVec2(divider_x, std::min(controls_min.y, compass_min.y)),
+            ImVec2(divider_x, std::max(controls_max.y, compass_max.y)),
+            ImGui::GetColorU32(ImGuiCol_Separator));
+    }
+    is_mouse_over_window |= ImGui::IsWindowHovered();
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+        const ImVec2 position = ImGui::GetWindowPos();
+        const ImVec2 last_position = screen->WorkPos + screen->WorkSize - ImGui::GetWindowSize();
+        const ImVec2 visible_position(
+            std::clamp(position.x, screen->WorkPos.x, std::max(screen->WorkPos.x, last_position.x)),
+            std::clamp(position.y, screen->WorkPos.y, std::max(screen->WorkPos.y, last_position.y)));
+        if (visible_position.x != position.x || visible_position.y != position.y)
+            ImGui::SetWindowPos(visible_position);
+    }
+    ImGui::End();
+    if (!show_sky_worlds && sky_worlds_on_planetfall)
+    {
+        sky_worlds_on_planetfall = false;
+        if (!save_sky_worlds_preference()) file_command_error = "Could not save the Sky & Worlds preference.";
+    }
 }
 
 void draw_status_window(ImGuiIO& io)            // the S panel

@@ -5,6 +5,7 @@
 #include "dialogs.h"
 #include "visuals.h"        // eclipse_obscuration(): an eclipse dims the daylight computed here
 #include "classes/browncatalog.h"
+#include "classes/tonight.h"
 #include <cstdint>
 #include <unordered_set>
 #include <unordered_map>
@@ -186,6 +187,58 @@ bool go_to_celestial_object(int index)
     whereami = index;
     reset_closed_object_editor();
     return true;
+}
+
+void go_to_tonight()
+{
+    int earth = 0;
+    while (earth < ncelobjs && (!cels[earth] || cels[earth]->deleted || cels[earth]->typeclass() != class_planet
+        || (strcmp(cels[earth]->name, "Earth") && cels[earth]->origname != "Earth")))
+    {
+        ++earth;
+    }
+    if (!go_to_celestial_object(earth)) return;
+
+    auto* body = static_cast<Planet*>(cels[earth]);
+    const auto* light = body->get_light_center();
+    const double initial = JDnow;
+    const double initial_seconds = simnow;
+    double target = initial;
+    if (light && light != body)
+    {
+        target = tonight_jd(initial, [&](double jd)
+        {
+            simnow = initial_seconds + (jd - initial) * oneday;
+            body->update_location(simnow);
+            CelestialLocation relative = CelestialLocation(light->location) - body->location;
+            const Point sun(relative);
+            const auto& plane = body->location.equatorial_plane;
+            const Point equatorial = rotate3D(sun, center, plane.v, plane.a);
+            const double declination = std::atan2(equatorial.y, std::hypot(equatorial.x, equatorial.z));
+            const double phase = body->local_solar_time(viewer_home_lon);
+            const double sine = sin(viewer_home_lat) * sin(declination)
+                - cos(viewer_home_lat) * cos(declination) * cos(phase);
+            return SolarSample{asin(std::clamp(sine, -1.0, 1.0)) * fiftyseven, phase * 12 / _pi};
+        });
+        simnow = initial_seconds;
+        body->update_location(simnow);
+    }
+
+    velocity = center;
+    spin = 0;
+    selected = trackidx = -1;
+    viewer_lat = viewer_home_lat;
+    viewer_lon = viewer_home_lon;
+    viewer_tz = viewer_home_tz;
+    viewer_dst = viewer_home_dst;
+    viewer_locale.clear();
+    save_viewer_latlon = false;
+    view_mode = vm_horizon;
+    vplane_mode = vplane_local;
+    show_localsys = true;
+    set_viewer_location_and_plane();
+    if (target > initial) step_simulation_time(target - initial, false);
+    else compute_object_draw_coordinates();
 }
 
 void set_viewer_location_and_plane()

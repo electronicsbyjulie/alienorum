@@ -6,7 +6,6 @@
 #include "background_file.h"
 
 #include "loaders.h"
-#include "inputs.h"
 #include "housekeeping.h"
 #include "classes/cons.h"
 #include "classes/surfacephase.h"
@@ -2089,7 +2088,8 @@ bool save_sky_worlds_preference()
 
 namespace
 {
-    const std::pair<const char*, bool*> scene_flags[] = {
+    const std::pair<const char*, bool*> scene_flags[] =
+    {
         {"grid", &show_grid}, {"constellations", &show_consln}, {"local_constellations", &show_xonsm},
         {"labels", &show_labels}, {"orbits", &show_orbits}, {"local_labels", &lbl_localsys},
         {"satellites", &show_sats}, {"axes", &show_axes}, {"local_system", &show_localsys},
@@ -2103,7 +2103,8 @@ namespace
         {"stellar_neighborhood", &neighborhood}, {"favorite_stars", &show_favestars},
         {"imperial_units", &use_imperial_units}
     };
-    const std::pair<const char*, double*> scene_values[] = {
+    const std::pair<const char*, double*> scene_values[] =
+    {
         {"azimuth", &azimuth}, {"altitude", &altitude}, {"zoom", &zoom},
         {"system_yaw", &system_view_yaw}, {"system_pitch", &system_view_pitch}, {"map_scale", &sclk_scale},
         {"latitude", &viewer_lat}, {"longitude", &viewer_lon}, {"timezone", &viewer_tz},
@@ -2222,7 +2223,8 @@ bool save_scene(const std::string& path, std::string& error)
     error.clear();
     try
     {
-        json document = {
+        json document =
+        {
             {"type", "scene"}, {"version", 1}, {"jd", JDnow}, {"location", here.to_json()},
             {"observer", scene_reference(whereami)}, {"selection", scene_reference(selected)},
             {"tracking", scene_reference(trackidx)}, {"system_center", scene_reference(mycenobj ? mycenobj->seqno : -1)},

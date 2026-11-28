@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include "../classes/cat.h"
 #include "../classes/star.h"
+#include "../classes/tonight.h"
 #include "../housekeeping.h"
 #include "../inputs.h"
 #include "universe_fixture.h"
@@ -22,6 +23,27 @@ extern double celmasslim;
 // indices are this function's doing, not append_cel()'s" were taking that on trust.
 
 class HousekeepingTest : public UniverseFixture {};
+
+TEST(TonightTime, AdvancesOnlyToTheAppropriateEveningEvent)
+{
+    const auto sample = [](double minimum, double maximum)
+    {
+        return [=](double day)
+        {
+            const double hours = (day - std::floor(day)) * 24;
+            const double altitude = (maximum + minimum) / 2
+                - (maximum - minimum) / 2 * std::cos(hours * _pi / 12);
+            return SolarSample{altitude, hours};
+        };
+    };
+    EXPECT_NEAR(tonight_jd(0.5, sample(-20, 20)), 1 - std::acos(0.9) / (2 * _pi), 1e-8);
+    EXPECT_NEAR(tonight_jd(0.78, sample(-20, 20)), 1 - std::acos(0.9) / (2 * _pi), 1e-8);
+    EXPECT_DOUBLE_EQ(tonight_jd(0.85, sample(-20, 20)), 0.85);
+    EXPECT_DOUBLE_EQ(tonight_jd(0.22, sample(-20, 20)), 0.22);
+    EXPECT_NEAR(tonight_jd(0.5, sample(-15, 15)), 1 - std::acos(0.8) / (2 * _pi), 1e-8);
+    EXPECT_NEAR(tonight_jd(0.5, sample(-8, 8)), 1.0, 1e-8);
+    EXPECT_NEAR(tonight_jd(0.5, sample(2, 30)), 1.0, 1e-8);
+}
 
 namespace
 {

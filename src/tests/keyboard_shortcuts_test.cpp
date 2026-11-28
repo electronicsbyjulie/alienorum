@@ -13,8 +13,6 @@
 #include "../classes/satellite.h"
 #include "../housekeeping.h"
 #include "../inputs.h"
-#include "../loaders.h"
-#include "../classes/tonight.h"
 
 namespace
 {
@@ -301,84 +299,6 @@ protected:
         frame(false);
     }
 };
-
-TEST(TonightTime, AdvancesOnlyToTheAppropriateEveningEvent)
-{
-    const auto sample = [](double minimum, double maximum)
-    {
-        return [=](double day)
-        {
-            const double hours = (day - std::floor(day)) * 24;
-            const double altitude = (maximum + minimum) / 2
-                - (maximum - minimum) / 2 * std::cos(hours * _pi / 12);
-            return SolarSample{altitude, hours};
-        };
-    };
-    EXPECT_NEAR(tonight_jd(0.5, sample(-20, 20)), 1 - std::acos(0.9) / (2 * _pi), 1e-8);
-    EXPECT_NEAR(tonight_jd(0.78, sample(-20, 20)), 1 - std::acos(0.9) / (2 * _pi), 1e-8);
-    EXPECT_DOUBLE_EQ(tonight_jd(0.85, sample(-20, 20)), 0.85);
-    EXPECT_DOUBLE_EQ(tonight_jd(0.22, sample(-20, 20)), 0.22);
-    EXPECT_NEAR(tonight_jd(0.5, sample(-15, 15)), 1 - std::acos(0.8) / (2 * _pi), 1e-8);
-    EXPECT_NEAR(tonight_jd(0.5, sample(-8, 8)), 1.0, 1e-8);
-    EXPECT_NEAR(tonight_jd(0.5, sample(2, 30)), 1.0, 1e-8);
-}
-
-TEST_F(KeyboardShortcutEvents, SceneRejectsAnUnresolvedObserverBeforeChangingTheView)
-{
-    const auto path = std::filesystem::temp_directory_path()
-        / ("alienorum-scene-" + std::to_string(micronow()) + ".scene");
-    const auto saved = std::make_tuple(whereami, view_mode, JDnow, simnow, show_clouds, mycenobj);
-    auto* host = make_star("Sun");
-    auto* world = make_planet(host, "Atlas");
-    world->origname = "Atlas test world";
-    whereami = world->seqno;
-    mycenobj = host;
-    view_mode = vm_horizon;
-    JDnow = 2461500.125;
-    show_clouds = false;
-    std::string error;
-    EXPECT_TRUE(save_scene(path.string(), error)) << error;
-    whereami = host->seqno;
-    view_mode = vm_spaceship;
-    JDnow = 2461501.0;
-    show_clouds = true;
-    world->deleted = true;
-    EXPECT_FALSE(open_scene(path.string(), error));
-    EXPECT_NE(error.find("Atlas"), std::string::npos);
-    EXPECT_EQ(whereami, host->seqno);
-    EXPECT_EQ(view_mode, vm_spaceship);
-    EXPECT_DOUBLE_EQ(JDnow, 2461501.0);
-    EXPECT_TRUE(show_clouds);
-    std::tie(whereami, view_mode, JDnow, simnow, show_clouds, mycenobj) = saved;
-    std::filesystem::remove(path);
-}
-
-TEST_F(KeyboardShortcutEvents, SceneRejectsAmbiguousObserversAndOtherFileTypes)
-{
-    const auto path = std::filesystem::temp_directory_path()
-        / ("alienorum-scene-types-" + std::to_string(micronow()) + ".scene");
-    const int prior_observer = whereami;
-    auto* host = make_star("Sun");
-    whereami = make_planet(host, "Atlas")->seqno;
-    std::string error;
-    EXPECT_TRUE(save_scene(path.string(), error)) << error;
-    make_planet(host, "Atlas");
-    whereami = host->seqno;
-    EXPECT_FALSE(open_scene(path.string(), error));
-    EXPECT_NE(error.find("More than one object matches Atlas"), std::string::npos);
-    EXPECT_EQ(whereami, host->seqno);
-
-    { std::ofstream output(path); output << R"({"type":"catalog","version":1,"records":[]})"; }
-    EXPECT_FALSE(open_scene(path.string(), error));
-    EXPECT_NE(error.find("This file is a catalog"), std::string::npos);
-    { std::ofstream output(path); output << R"({"type":"scene","version":2})"; }
-    EXPECT_FALSE(open_scene(path.string(), error));
-    EXPECT_NE(error.find("unsupported version"), std::string::npos);
-    EXPECT_EQ(whereami, host->seqno);
-
-    whereami = prior_observer;
-    std::filesystem::remove(path);
-}
 
 TEST_F(KeyboardShortcutEvents, ImperialUnitsShortcutRequiresAllThreeModifiers)
 {

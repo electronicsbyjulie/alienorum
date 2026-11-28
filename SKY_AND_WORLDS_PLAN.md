@@ -15,6 +15,7 @@ Developer note: a panel is fixed to a designated spot on the screen. A movable i
 ## 2. Tonight
 
 - Go to Earth at the saved home latitude/longitude location from `user.json` in planetfall view. Use the simulation's current Julian date (JD) as the starting time and evaluate sunlight at the observing location.
+- Turn off **Show Clouds** and **Show Terrain** when running **Tonight** to clear clouds and trees from the observing view and skip their rendering work. The display controls let observers turn either layer back on.
 - Keep the current time if between midnight and dawn and after evening civil twilight has ended. During daylight or evening civil twilight, advance to the evening's end of astronomical twilight, when the center of the Sun reaches 18° below the horizon. Never skip backward in time; write a regression test to ensure this. [U.S. Naval Observatory twilight definitions](https://aa.usno.navy.mil/faq/RST_defs)
 - If a jump is called for and there is no astronomical darkness that night, advance to the start of astronomical twilight, or if that is also absent, advance to local solar midnight. This covers nights with twilight throughout and the midnight Sun. Apply a time jump only if its target JD is later than the starting JD. Leave the cod ein place that keeps `simnow` continuing at the normal clock rate.
 
