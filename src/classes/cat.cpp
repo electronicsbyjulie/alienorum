@@ -10633,7 +10633,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
         })
     {
         std::ifstream input(source.first);
-        json statuses = input ? json::parse(input, nullptr, false) : json();
+        json statuses = input ? catalog_records(json::parse(input, nullptr, false)) : json();
         const auto valid_statuses = [](const json& rows)
         {
             return rows.is_array() && std::all_of(rows.begin(), rows.end(), [](const json& row)
@@ -10654,7 +10654,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
                 statuses = std::move(fresh);
                 const std::string temporary = source.first + ".tmp";
                 std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-                output << statuses.dump();
+                write_catalog_json(output, statuses);
                 output.close();
                 if (output && !abort_load) replace_exoplanet_cache(temporary, source.first);
                 fs::remove(temporary, error);
@@ -10892,7 +10892,9 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
             {
                 const std::string temporary = std::string(path) + ".tmp";
                 std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-                output << buffer;
+                const json rows = json::parse(buffer, nullptr, false);
+                if (rows.is_array()) write_catalog_json(output, rows);
+                else output.setstate(std::ios::failbit);
                 output.close();
                 if (output && !abort_load)
                 {
@@ -10904,7 +10906,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
                 return;
             }
             std::ifstream input(path);
-            json saved = input ? json::parse(input, nullptr, false) : json();
+            json saved = input ? catalog_records(json::parse(input, nullptr, false)) : json();
             if (!valid_source(saved))
             {
                 saved = json::array();
@@ -11264,7 +11266,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
             if (!planets_array.empty() && !abort_load)
             {
                 std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-                output << planets_array.dump(4);
+                write_catalog_json(output, planets_array, 4);
                 output.close();
                 if (output && !abort_load)
                 {
@@ -11283,7 +11285,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
     if (planets_array.empty())
     {
         std::ifstream combined(exocache);
-        if (combined) planets_array = json::parse(combined, nullptr, false);
+        if (combined) planets_array = catalog_records(json::parse(combined, nullptr, false));
         if (!planets_array.is_array() || planets_array.empty())
         {
             planets_array = std::move(eu_candidates);
@@ -11291,7 +11293,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
             {
                 std::ifstream input(path);
                 if (!input) continue;
-                json provider = json::parse(input, nullptr, false);
+                json provider = catalog_records(json::parse(input, nullptr, false));
                 if (!valid_source(provider)) continue;
                 for (auto& row : provider)
                     if (accept_exoplanet_source(row, path == nasa_cache)) planets_array.push_back(std::move(row));
@@ -11309,7 +11311,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
             std::fstream out_fs(exocache, std::ios::out);
             if (out_fs)
             {
-                out_fs << planets_array.dump(4);
+                write_catalog_json(out_fs, planets_array, 4);
                 out_fs.close();
             }
         }
@@ -11326,7 +11328,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
     {
         const std::string temporary = std::string(exocache) + ".tmp";
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        output << planets_array.dump(4);
+        write_catalog_json(output, planets_array, 4);
         output.close();
         if (output && !abort_load) replace_exoplanet_cache(temporary, exocache);
         std::error_code error;

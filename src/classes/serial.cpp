@@ -1755,7 +1755,8 @@ bool Serialization::load_all(std::fstream& fs, CelestialObject **cels, unsigned 
     }
 }
 
-bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned int max, bool aua, bool use_published_orbits)
+bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned int max, bool aua,
+    bool use_published_orbits, const std::string& source)
 {
     try
     {
@@ -2036,6 +2037,7 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
             }
             else read_universe_record(entry.target, entry.data);
             CelestialObject* object = entry.target;
+            if (object->source_universe.empty() && object->user_added) object->source_universe = source;
             object->deleted = false;
             object->user_edited = aua;
             object->estimated_poles = true;

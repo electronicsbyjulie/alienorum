@@ -1459,8 +1459,7 @@ void SSCImport::attach_locations(std::map<std::string, std::vector<Locale>> &pen
         cel->nlocales = have + (int)entry.second.size();
 
         report.note(std::to_string(entry.second.size()) + " place(s) on \"" + std::string(cel->name)
-            + "\" were read. Their time zones are local mean solar time, the file stating none, and "
-            "places are not written to universe.json -- they last as long as this session.");
+            + "\" were read for this session. Their time zones use local mean solar time.");
     }
 }
 
@@ -2335,7 +2334,7 @@ void draw_ssc_import_window(ImGuiIO &io)
     }
 
     ImGui::Separator();
-    ImGui::TextUnformatted("Press U to write what was imported into universe.json.");
+    ImGui::TextUnformatted("Press U to save imported objects to default.univ.");
 
     ImGui::SetWindowSize(ImVec2(0,0));
     ImVec2 pos = ImGui::GetWindowPos(), siz = ImGui::GetWindowSize();

@@ -1,5 +1,6 @@
 #include "catalog_lock_trace.h"
 #include <random>
+#include <string_view>
 #define IMGUI_DEFINE_MATH_OPERATORS
 
 #include "globals.h"
@@ -14,6 +15,7 @@
 #include "classes/sscimport.h"
 #include "classes/exocons.h"
 #include "classes/timesteps.h"
+#include "classes/tonight.h"
 #include "classes/satellite.h"
 #include "classes/surfacenavigation.h"
 #include "classes/surfacephase.h"
@@ -21,9 +23,13 @@
 
 using namespace alienorum;
 
+bool sky_worlds_on_planetfall = true;
+
 namespace
 {
     bool pending_default_universe = false;
+    bool show_sky_worlds = false;
+    std::string file_command_error;
     constexpr ImGuiKeyChord imperial_units_shortcut = ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_M;
 
     void draw_imperial_units_menu_item()
@@ -33,6 +39,93 @@ namespace
             process_key_cmd_ctrl_alt_char('M');
             menu_clicked = true;
         }
+    }
+}
+
+static void show_file_picker(const char* key, const char* title, const char* filter, bool writing)
+{
+    IGFD::FileDialogConfig config;
+    config.path = ".";
+    config.flags = writing ? ImGuiFileDialogFlags_ConfirmOverwrite : ImGuiFileDialogFlags_None;
+    ImGuiFileDialog::Instance()->OpenDialog(key, title, filter, config);
+    fdlg_shown = true;
+}
+
+void draw_scene_file_dialogs()
+{
+    auto* picker = ImGuiFileDialog::Instance();
+    for (const char* key : {"SaveScene", "OpenScene", "SaveUniverseAs", "ChooseFileDlgKey"})
+    {
+        if (!picker->Display(key, ImGuiWindowFlags_NoCollapse, ImVec2(720, 480))) continue;
+        if (picker->IsOk())
+        {
+            const auto path = picker->GetFilePathName();
+            const std::string_view command(key);
+            if (command == "SaveScene")
+            {
+                if (std::filesystem::u8path(path).extension() == ".scene") save_scene(path, file_command_error);
+                else file_command_error = "Use the .scene extension to save a scene.";
+            }
+            else if (command == "OpenScene") open_scene(path, file_command_error);
+            else if (command == "SaveUniverseAs")
+            {
+                if (std::filesystem::u8path(path).extension() != ".univ") file_command_error = "Use the .univ extension to save a universe.";
+                else if (!save_universe_as(path, false)) file_command_error = "Could not save the universe.";
+            }
+            else if (load_universe(path, &file_command_error))
+            {
+                load_univ = std::filesystem::u8path(path).filename().u8string();
+                if (window) SDL_SetWindowTitle(window, (load_univ + " - Alienorum").c_str());
+            }
+        }
+        picker->Close();
+        fdlg_shown = false;
+    }
+    if (!file_command_error.empty()) ImGui::OpenPopup("File operation");
+    if (ImGui::BeginPopupModal("File operation", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440);
+        ImGui::TextUnformatted(file_command_error.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("OK"))
+        {
+            file_command_error.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void draw_sky_worlds_dialog()
+{
+    static bool was_on_surface = false;
+    const bool on_surface = view_mode == vm_horizon;
+    if (on_surface && !was_on_surface && sky_worlds_on_planetfall) show_sky_worlds = true;
+    was_on_surface = on_surface;
+    if (!show_sky_worlds) return;
+
+    const auto* screen = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(screen->WorkPos.x + screen->WorkSize.x - 24,
+        screen->WorkPos.y + screen->WorkSize.y - 40), ImGuiCond_FirstUseEver, ImVec2(1, 1));
+    if (ImGui::Begin("Sky & Worlds (F9)", &show_sky_worlds,
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
+    {
+        if (ImGui::Button("Tonight (Shift+F9)")) process_key_shift_F9();
+        ImGui::SameLine();
+        if (ImGui::Button("Return to Present (@)")) process_key_cmd_char('@');
+        if (ImGui::Button("System Explorer")) process_key_cmd_char('e');
+        if (ImGui::Button("Stellar Neighborhood")) process_key_cmd_char('0');
+        bool clouds = show_clouds;
+        bool terrain = show_terrain;
+        if (ImGui::Checkbox("Show Clouds", &clouds)) process_key_cmd_ctrl_char('c');
+        if (ImGui::Checkbox("Show Terrain", &terrain)) process_key_cmd_ctrl_char('t');
+    }
+    is_mouse_over_window |= ImGui::IsWindowHovered();
+    ImGui::End();
+    if (!show_sky_worlds && sky_worlds_on_planetfall)
+    {
+        sky_worlds_on_planetfall = false;
+        if (!save_sky_worlds_preference()) file_command_error = "Could not save the Sky & Worlds preference.";
     }
 }
 
@@ -438,7 +531,10 @@ void show_menu()
             if (ImGui::MenuItem("Save Snapshot", "F12")) { process_key_F12(); menu_clicked = true; }
             if (ImGui::MenuItem("Save Snapshot Without Interface", "Shift+F12")) { process_key_shift_F12(); menu_clicked = true; }
             if (ImGui::MenuItem("Save universe files", "U")) { process_key_cmd_char('u'); menu_clicked = true; }
-            if (ImGui::MenuItem("Load universe.json", "F2")) { process_key_F2(); menu_clicked = true; }
+            if (ImGui::MenuItem("Save Scene…", nullptr)) { show_file_picker("SaveScene", "Save Scene", "Alienorum Scene{.scene}", true); menu_clicked = true; }
+            if (ImGui::MenuItem("Open Scene…", nullptr)) { show_file_picker("OpenScene", "Open Scene", "Alienorum Scene{.scene},.*", false); menu_clicked = true; }
+            if (ImGui::MenuItem("Save Universe As…", nullptr)) { show_file_picker("SaveUniverseAs", "Save Universe As", "Universe files{.univ}", true); menu_clicked = true; }
+            if (ImGui::MenuItem("Load Default Universe", "F2")) { process_key_F2(); menu_clicked = true; }
             if (ImGui::MenuItem("Load Universe...", "F4")) { process_key_F4(); menu_clicked = true; }
             if (ImGui::MenuItem("Import SSC Add-On...", "F6")) { process_key_F6(); menu_clicked = true; }
             if (ImGui::MenuItem("Overwrite Map Files On Import", nullptr, &last_ssc_import.overwrite_maps)) menu_clicked = true;
@@ -616,6 +712,12 @@ void show_menu()
             mouse_over_menu = true;
             if (ImGui::MenuItem("Info Panel", "N", objinfwnd)) { process_key_cmd_char('n'); menu_clicked = true; }
             if (ImGui::MenuItem("Status Panel", "S", statuswnd)) { process_key_cmd_char('s'); menu_clicked = true; }
+            if (ImGui::MenuItem("Sky & Worlds", "F9", show_sky_worlds)) { process_key_F9(); menu_clicked = true; }
+            if (ImGui::MenuItem("Show Sky & Worlds dialog on entering planetfall view", nullptr, &sky_worlds_on_planetfall))
+            {
+                if (!save_sky_worlds_preference()) file_command_error = "Could not save the Sky & Worlds preference.";
+                menu_clicked = true;
+            }
             if (ImGui::MenuItem("System Explorer", "E", explorer)) { process_key_cmd_char('e'); menu_clicked = true; }
             if (ImGui::MenuItem("Stellar Neighborhood", "0", neighborhood)) { process_key_cmd_char('0'); menu_clicked = true; }
             if (ImGui::MenuItem("Favorite Stars", "F7", show_favestars))
@@ -1381,13 +1483,14 @@ void process_keyboard_commands(ImGuiIO& io)
         if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) process_key_F6();
         if (ImGui::IsKeyPressed(ImGuiKey_F7)) process_key_F7();
         if (ImGui::IsKeyPressed(ImGuiKey_F8)) process_key_F8();
-        if (ImGui::IsKeyPressed(ImGuiKey_F9)) process_key_F9();
+        if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) process_key_F9();
         if (ImGui::IsKeyPressed(ImGuiKey_F10)) process_key_F10();
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) process_key_F12();
     }
     else if (modifiers == ImGuiMod_Shift)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) process_key_shift_F5();
+        if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) process_key_shift_F9();
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) process_key_shift_F12();
     }
     if (editing || object_search_list_focused()) return;
@@ -1677,10 +1780,11 @@ void process_pending_universe_load()
     }
     if (!pending_default_universe || !load_completed.load() || is_reloading.load() || splash) return;
     pending_default_universe = false;
-    if (load_universe())
+    const auto path = default_universe_path();
+    if (load_universe(path, &file_command_error))
     {
-        load_univ = "universe.json";
-        if (window) SDL_SetWindowTitle(window, "universe.json - Alienorum");
+        load_univ = path;
+        if (window) SDL_SetWindowTitle(window, (path + " - Alienorum").c_str());
     }
 }
 
@@ -1695,7 +1799,7 @@ void process_key_F4()
 {
     IGFD::FileDialogConfig config;
     config.path = ".";
-    ImGuiFileDialog::Instance()->OpenDialog("ChooseFileDlgKey", "Choose File", "Universe files{.json,.dat}", config);
+    ImGuiFileDialog::Instance()->OpenDialog("ChooseFileDlgKey", "Load Universe", "Universe files{.univ,.json,.dat},.*", config);
     fdlg_shown = true;
 }
 
@@ -1739,7 +1843,59 @@ void process_key_F8()
 
 void process_key_F9()
 {
-    ;
+    show_sky_worlds = !show_sky_worlds;
+}
+
+void process_key_shift_F9()
+{
+    int earth = 0;
+    while (earth < ncelobjs && (!cels[earth] || cels[earth]->deleted || cels[earth]->typeclass() != class_planet
+        || (strcmp(cels[earth]->name, "Earth") && cels[earth]->origname != "Earth")))
+    {
+        ++earth;
+    }
+    if (!go_to_celestial_object(earth)) return;
+
+    auto* body = static_cast<Planet*>(cels[earth]);
+    const auto* light = body->get_light_center();
+    const double initial = JDnow;
+    const double initial_seconds = simnow;
+    double target = initial;
+    if (light && light != body)
+    {
+        target = tonight_jd(initial, [&](double jd)
+        {
+            simnow = initial_seconds + (jd - initial) * oneday;
+            body->update_location(simnow);
+            CelestialLocation relative = CelestialLocation(light->location) - body->location;
+            const Point sun(relative);
+            const auto& plane = body->location.equatorial_plane;
+            const Point equatorial = rotate3D(sun, center, plane.v, plane.a);
+            const double declination = std::atan2(equatorial.y, std::hypot(equatorial.x, equatorial.z));
+            const double phase = body->local_solar_time(viewer_home_lon);
+            const double sine = sin(viewer_home_lat) * sin(declination)
+                - cos(viewer_home_lat) * cos(declination) * cos(phase);
+            return SolarSample{asin(std::clamp(sine, -1.0, 1.0)) * fiftyseven, phase * 12 / _pi};
+        });
+        simnow = initial_seconds;
+        body->update_location(simnow);
+    }
+
+    velocity = center;
+    spin = 0;
+    selected = trackidx = -1;
+    viewer_lat = viewer_home_lat;
+    viewer_lon = viewer_home_lon;
+    viewer_tz = viewer_home_tz;
+    viewer_dst = viewer_home_dst;
+    viewer_locale.clear();
+    save_viewer_latlon = false;
+    view_mode = vm_horizon;
+    vplane_mode = vplane_local;
+    show_localsys = true;
+    set_viewer_location_and_plane();
+    if (target > initial) step_simulation_time(target - initial, false);
+    else compute_object_draw_coordinates();
 }
 
 void process_select_rise_sound()

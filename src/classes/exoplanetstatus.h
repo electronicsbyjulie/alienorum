@@ -11,23 +11,25 @@
 #include <vector>
 #include "nlohmann/json.hpp"
 #include "numeric.h"
+#include "catalogjson.h"
 
 namespace alienorum
 {
     // Keep only fields used for identity and classification, including nested originals.
     inline nlohmann::json read_exoplanet_status_catalog(std::istream& input, bool include_orbits = false)
     {
-        return nlohmann::json::parse(input, [include_orbits](int, nlohmann::json::parse_event_t event, nlohmann::json& value)
+        return catalog_records(nlohmann::json::parse(input, [include_orbits](int depth, nlohmann::json::parse_event_t event, nlohmann::json& value)
         {
             if (event != nlohmann::json::parse_event_t::key) return true;
             const auto& key = value.get_ref<const std::string&>();
-            return key == "pl_name" || key == "hostname" || key == "alt_target_name"
+            return (depth == 1 && (key == "type" || key == "version" || key == "records"))
+                || key == "pl_name" || key == "hostname" || key == "alt_target_name"
                 || key == "alternate_names" || key == "catalog_aliases" || key == "source_measurements"
                 || key == "planet_status" || key == "koi_disposition" || key == "disposition"
                 || key == "tfopwg_disp" || key == "k2c_disp" || key == "pl_controv_flag"
                 || (include_orbits && (key == "source_catalog" || key == "pl_orbper"
                     || key == "ra" || key == "dec" || key == "sy_dist"));
-        }, false);
+        }, false));
     }
 
     inline std::string exoplanet_status_key(const std::string& value)

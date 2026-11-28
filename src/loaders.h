@@ -18,9 +18,11 @@ void save_textures(CelestialObject *cel);
 bool establish_project_root();
 bool look_for_catalogs();
 bool save_universe(bool show_progress = false);
+bool save_universe_as(const std::string& path, bool show_progress);
+std::string default_universe_path();
 // The default belongs here rather than on the definition in loaders.cpp: put there, it is only
 // visible to code below that point in that one file, so alienorum.cpp could not use it.
-bool load_universe(std::string universe_fname = "universe.json");
+bool load_universe(std::string universe_fname = {}, std::string* error = nullptr);
 void load_catalogs();
 void read_cons_lines();
 void cache_cons_lines();
@@ -28,6 +30,9 @@ void add_batch_satellites(std::vector<std::string> listlines);
 void load_stuff();
 void reload_stuff();
 bool save_user_json();
+bool save_sky_worlds_preference();
+bool save_scene(const std::string& path, std::string& error);
+bool open_scene(const std::string& path, std::string& error);
 void start_astorb_background_load();
 void link_astorb_with_cels();
 

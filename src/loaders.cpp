@@ -6,8 +6,10 @@
 #include "background_file.h"
 
 #include "loaders.h"
+#include "inputs.h"
 #include "housekeeping.h"
 #include "classes/cons.h"
+#include "classes/surfacephase.h"
 #include <cstdlib>
 #include <unordered_map>
 #include <string_view>
@@ -976,14 +978,37 @@ bool look_for_catalogs()
 
 bool save_universe(bool show_progress)
 {
+    return save_universe_as("default.univ", show_progress);
+}
+
+std::string default_universe_path()
+{
+    return file_exists("default.univ") || !file_exists("universe.json") ? "default.univ" : "universe.json";
+}
+
+bool save_universe_as(const std::string& path, bool show_progress)
+{
     alienorum::CatalogLock lock(catalog_mutex);
-    const bool ok = Serialization::save_region_files("universe.json", cels, true, performance_enabled(94), show_progress);
+    const bool background = path == "default.univ" && performance_enabled(94);
+    const bool ok = Serialization::save_region_files(path, cels, true, background, show_progress);
     if (!ok) std::cerr << "FAILED to save universe file." << std::endl;
+    else if (!background)
+    {
+        const auto source = std::filesystem::u8path(path).filename().u8string();
+        for (int i = 0; i < ncelobjs; ++i)
+        {
+            auto* object = cels[i];
+            if (object && object->user_added && !object->deleted && object->source_universe.empty())
+                object->source_universe = source;
+        }
+    }
     return ok;
 }
 
-bool load_universe(std::string universe_fname)          // default is on the declaration, in loaders.h
+bool load_universe(std::string universe_fname, std::string* error)
 {
+    if (error) error->clear();
+    if (universe_fname.empty()) universe_fname = default_universe_path();
     Serialization::finish_file_saves();
     int i;
     if (file_exists(universe_fname.c_str()))
@@ -991,7 +1016,7 @@ bool load_universe(std::string universe_fname)          // default is on the dec
         mtx.lock();
         loading_msg = "Loading Universe file...";
         mtx.unlock();
-        if (Serialization::load_file(universe_fname, cels, MAX_CELOBJS, true, true))
+        if (Serialization::load_file(universe_fname, cels, MAX_CELOBJS, true, true, error))
         {
             CatalogReader::apply_local_catalog_metadata(cels);
             for (i=0; cels[i]; i++) if (cels[i]->home_world)
@@ -1024,7 +1049,11 @@ bool load_universe(std::string universe_fname)          // default is on the dec
             return false;
         }
     }
-    else return false;
+    else
+    {
+        if (error) *error = "Universe file not found: " + universe_fname;
+        return false;
+    }
 }
 
 // Shutdown checkpoint for the loading thread. The catalog readers below each run for anywhere
@@ -1718,6 +1747,8 @@ void load_stuff()
         viewer_locale = "";
         json j;
         fs >> j;
+        if (j.contains("ShowSkyWorldsOnPlanetfall") && j.at("ShowSkyWorldsOnPlanetfall").is_boolean())
+            sky_worlds_on_planetfall = j.at("ShowSkyWorldsOnPlanetfall").get<bool>();
         double dbl;
         // if (!noexo) try { j.at("ExosOnDemand").get_to(noexo); } catch(...) { noexo = true; }
         try { j.at("Latitude").get_to(dbl); viewer_lat = viewer_home_lat = dbl * fiftyseventh; } catch(...) { ; }
@@ -2007,6 +2038,7 @@ bool save_user_json()
         j["PrettyStarColors"] = fancy_star_col;
         j["UseImperialUnits"] = use_imperial_units;
         j["EyeHeight"] = viewer_eye_height * 100.0;
+        j["ShowSkyWorldsOnPlanetfall"] = sky_worlds_on_planetfall;
 
         std::vector<std::string> favenames;
         for (const Star *s : favestars) if (!s->user_added) favenames.push_back(s->name);
@@ -2030,6 +2062,286 @@ bool save_user_json()
     }
     catch (...)
     {
+        return false;
+    }
+}
+
+bool save_sky_worlds_preference()
+{
+    try
+    {
+        json settings = json::object();
+        std::ifstream input("user.json");
+        if (input) input >> settings;
+        input.close();
+        settings["ShowSkyWorldsOnPlanetfall"] = sky_worlds_on_planetfall;
+        return publish_file("user.json", [&](std::ostream& output)
+        {
+            output << settings.dump(4);
+            return output.good();
+        });
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
+
+namespace
+{
+    const std::pair<const char*, bool*> scene_flags[] = {
+        {"grid", &show_grid}, {"constellations", &show_consln}, {"local_constellations", &show_xonsm},
+        {"labels", &show_labels}, {"orbits", &show_orbits}, {"local_labels", &lbl_localsys},
+        {"satellites", &show_sats}, {"axes", &show_axes}, {"local_system", &show_localsys},
+        {"galaxy_labels", &label_galaxies}, {"galaxy_band", &show_galaxy_band},
+        {"terrain", &show_terrain}, {"clouds", &show_clouds}, {"dynamic_ice", &dynamic_surface_ice},
+        {"short_labels", &shortnames}, {"favorite_labels", &label_favestars},
+        {"actual_constellations", &draw_actual_conslines}, {"pretty_star_colors", &fancy_star_col},
+        {"white_background", &whtbkgd}, {"red_light", &redlight_mode}, {"earth_up", &satview_upsidedown},
+        {"local_timestep", &local_tmstep}, {"tentative_exoplanets", &show_tentative_exoplanets},
+        {"status_panel", &statuswnd}, {"info_panel", &objinfwnd}, {"system_explorer", &explorer},
+        {"stellar_neighborhood", &neighborhood}, {"favorite_stars", &show_favestars},
+        {"imperial_units", &use_imperial_units}
+    };
+    const std::pair<const char*, double*> scene_values[] = {
+        {"azimuth", &azimuth}, {"altitude", &altitude}, {"zoom", &zoom},
+        {"system_yaw", &system_view_yaw}, {"system_pitch", &system_view_pitch}, {"map_scale", &sclk_scale},
+        {"latitude", &viewer_lat}, {"longitude", &viewer_lon}, {"timezone", &viewer_tz},
+        {"eye_height", &viewer_eye_height}, {"brightness", &global_brightness}, {"gamma", &global_gamma},
+        {"apparent_label_limit", &appmagn_lblcut}, {"absolute_label_limit", &absmagn_lblcut},
+        {"label_distance", &distance_lblcut}, {"local_label_mass", &lbllsys_mass_lim},
+        {"neighborhood_radius", &neighb_rthresh}
+    };
+
+    json scene_reference(int index)
+    {
+        if (index < 0 || index >= ncelobjs || !cels[index] || cels[index]->deleted) return nullptr;
+        const CelestialObject& object = *cels[index];
+        json ref = {{"name", object.name}, {"origname", object.origname}, {"class", int(object.typeclass())}};
+        if (!object.source_universe.empty()) ref["universe"] = object.source_universe;
+        if (object.orbit)
+        {
+            const auto* parent = object.orbit->center;
+            ref["orbit_center"] = parent ? std::string(parent->name) : object.orbit->center_name;
+            if (parent && !parent->origname.empty()) ref["orbit_center_origname"] = parent->origname;
+            if (std::isfinite(object.orbit->period) && object.orbit->period > 0)
+                ref["orbit_period"] = object.orbit->period;
+        }
+        return ref;
+    }
+
+    double scene_number(const json& value)
+    {
+        if (!value.is_number()) throw std::runtime_error("Expected a scene number.");
+        const double number = value.get<double>();
+        if (!std::isfinite(number)) throw std::runtime_error("Nonfinite scene number.");
+        return number;
+    }
+
+    int scene_integer(const json& value, int low, int high)
+    {
+        if (!value.is_number_integer()) throw std::runtime_error("Expected a scene integer.");
+        const double number = scene_number(value);
+        if (number < low || number > high) throw std::runtime_error("Scene integer out of range.");
+        return value.get<int>();
+    }
+
+    int resolve_scene_reference(const json& ref)
+    {
+        if (ref.is_null()) return -1;
+        const auto name = ref.at("name").get<std::string>();
+        const auto original = ref.at("origname").get<std::string>();
+        const auto parent = ref.value("orbit_center", std::string());
+        const auto parent_original = ref.value("orbit_center_origname", std::string());
+        const auto source = ref.value("universe", std::string());
+        const int cls = scene_integer(ref.at("class"), 0, class_unknown);
+        const double period = ref.contains("orbit_period") ? scene_number(ref.at("orbit_period")) : 0;
+        if (name.empty() || period < 0) throw std::runtime_error("Invalid scene object reference.");
+
+        std::vector<int> exact, fallback;
+        const auto matches_period = [&](int index)
+        {
+            const auto* orbit = cels[index]->orbit;
+            return !period || (orbit && std::abs(orbit->period - period) <= std::max(1.0, period * 0.01));
+        };
+        for (int i = 0; i < ncelobjs; ++i)
+        {
+            const auto* object = cels[i];
+            if (!object || object->deleted || object->typeclass() != cls) continue;
+            if (!parent.empty() || !parent_original.empty())
+            {
+                if (!object->orbit) continue;
+                const auto* current = object->orbit->center;
+                const auto matches_parent = [&](const std::string& key)
+                {
+                    return !key.empty() && (key == object->orbit->center_name || key == object->origcenname
+                        || (current && (key == current->name || key == current->origname)));
+                };
+                if (!matches_parent(parent) && !matches_parent(parent_original)) continue;
+            }
+            if (name == object->name) exact.push_back(i);
+            if (matches_period(i) && ((!original.empty() && (original == object->origname || original == object->name))
+                || name == object->origname))
+            {
+                fallback.push_back(i);
+            }
+        }
+        auto& matches = exact.empty() ? fallback : exact;
+        const auto prefer = [&](auto matches_field)
+        {
+            if (matches.size() < 2 || std::none_of(matches.begin(), matches.end(), matches_field)) return;
+            matches.erase(std::remove_if(matches.begin(), matches.end(),
+                [&](int index) { return !matches_field(index); }), matches.end());
+        };
+        if (!original.empty()) prefer([&](int index) { return cels[index]->origname == original; });
+        prefer(matches_period);
+        if (!source.empty()) prefer([&](int index) { return cels[index]->source_universe == source; });
+        if (matches.size() == 1) return matches.front();
+
+        std::string description = name;
+        if (!source.empty()) description += " (universe " + source + ")";
+        throw std::runtime_error((matches.empty() ? "Could not find " : "More than one object matches ") + description + ".");
+    }
+
+    Point scene_point(const json& value)
+    {
+        return Point(scene_number(value.at("x")), scene_number(value.at("y")), scene_number(value.at("z")));
+    }
+
+    Rotation scene_rotation(const json& value)
+    {
+        Rotation rotation;
+        rotation.v = scene_point(value.at("v"));
+        rotation.a = scene_number(value.at("a")) * fiftyseventh;
+        return rotation;
+    }
+}
+
+bool save_scene(const std::string& path, std::string& error)
+{
+    error.clear();
+    try
+    {
+        json document = {
+            {"type", "scene"}, {"version", 1}, {"jd", JDnow}, {"location", here.to_json()},
+            {"observer", scene_reference(whereami)}, {"selection", scene_reference(selected)},
+            {"tracking", scene_reference(trackidx)}, {"system_center", scene_reference(mycenobj ? mycenobj->seqno : -1)},
+            {"view_mode", int(view_mode)}, {"viewer_plane", int(vplane_mode)},
+            {"locale", viewer_locale}, {"dst", int(viewer_dst)}, {"style", viewer_theme},
+            {"label_mode", cbolbls_selected_idx}, {"planet_label_limit", planets_lblcut}
+        };
+        for (const auto& [name, value] : scene_flags) document["visibility"][name] = *value;
+        for (const auto& [name, value] : scene_values) document["view"][name] = *value;
+        if (publish_file(std::filesystem::u8path(path), [&](std::ostream& output)
+        {
+            output << document.dump(2) << '\n';
+            return output.good();
+        })) return true;
+        error = "Could not write the scene.";
+    }
+    catch (const std::exception& e)
+    {
+        error = e.what();
+    }
+    return false;
+}
+
+bool open_scene(const std::string& path, std::string& error)
+{
+    error.clear();
+    try
+    {
+        std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
+        if (!input) throw std::runtime_error("Could not read the scene.");
+        const json document = json::parse(input);
+        const auto type = document.is_object() ? document.value("type", std::string()) : std::string();
+        if (type == "catalog" || document.is_array() || document.contains("$stellar_catalog")
+            || (document.contains("systems") && document.at("systems").is_array()))
+            throw std::runtime_error("This file is a catalog. Choose an Alienorum scene.");
+        const bool legacy_universe = document.is_object() && std::any_of(document.begin(), document.end(),
+            [](const json& entry) { return entry.contains("!name") && entry.contains("typeclass"); });
+        if (document.contains("$universe") || document.contains("$region") || document.contains("o") || legacy_universe)
+            throw std::runtime_error("This file belongs to a universe. Choose an Alienorum scene.");
+        if (type != "scene") throw std::runtime_error("This file has no Alienorum scene header.");
+        if (scene_integer(document.at("version"), 0, INT_MAX) != 1)
+            throw std::runtime_error("This scene file uses an unsupported version.");
+
+        const auto mode = static_cast<ViewMode>(scene_integer(document.at("view_mode"), vm_spaceship, vm_model));
+        const auto plane = static_cast<ViewerPlaneMode>(scene_integer(document.at("viewer_plane"), 0, NUM_VPLANES - 1));
+        const auto dst = static_cast<DST_Rule>(scene_integer(document.at("dst"), dst_none, dst_nz));
+        const auto locale = document.at("locale").get<std::string>();
+        const auto theme = document.at("style").get<std::string>();
+        const auto label_mode = scene_integer(document.at("label_mode"), 0, nlbltyp - 1);
+        const auto planet_limit = scene_integer(document.at("planet_label_limit"), 0, INT_MAX);
+        const double jd = scene_number(document.at("jd"));
+        const double seconds = (jd - J2000) * oneday + J2000_TIME_T;
+        if (!std::isfinite(seconds) || seconds <= double(std::numeric_limits<std::time_t>::lowest())
+            || seconds >= double(std::numeric_limits<std::time_t>::max()))
+            throw std::runtime_error("The scene time is out of range.");
+        const auto& location = document.at("location");
+        CelestialLocation position;
+        position.galactic_center = scene_point(location.at("galactic_center"));
+        position.system_center = scene_point(location.at("system_center"));
+        position.local_position = scene_point(location.at("local_position"));
+        position.local_system_plane = scene_rotation(location.at("local_system_plane"));
+        position.orbital_plane = scene_rotation(location.at("orbital_plane"));
+        position.equatorial_plane = scene_rotation(location.at("equatorial_plane"));
+        std::array<bool, std::size(scene_flags)> flags;
+        std::array<double, std::size(scene_values)> values;
+        for (size_t i = 0; i < flags.size(); ++i)
+            flags[i] = document.at("visibility").at(scene_flags[i].first).get<bool>();
+        for (size_t i = 0; i < values.size(); ++i)
+            values[i] = scene_number(document.at("view").at(scene_values[i].first));
+        if (document.at("view").at("zoom").get<double>() <= 0
+            || document.at("view").at("gamma").get<double>() <= 0
+            || std::abs(document.at("view").at("latitude").get<double>()) > half_pi)
+            throw std::runtime_error("The scene camera is out of range.");
+
+        const int observer = resolve_scene_reference(document.at("observer"));
+        const int selection = resolve_scene_reference(document.at("selection"));
+        const int tracking = resolve_scene_reference(document.at("tracking"));
+        const int system = resolve_scene_reference(document.at("system_center"));
+        if (observer < 0 && mode != vm_spaceship)
+            throw std::runtime_error("This view mode requires an observer object.");
+        if (mode == vm_system && system < 0) throw std::runtime_error("The scene is missing its system center.");
+
+        if (observer >= 0) go_to_celestial_object(observer);
+        else whereami = -1;
+        selected = selection;
+        trackidx = tracking;
+        mycenobj = system >= 0 ? cels[system] : nullptr;
+        velocity = center;
+        spin = 0;
+        dragging = dragged = false;
+        view_mode = mode;
+        vplane_mode = plane;
+        viewer_dst = dst;
+        viewer_locale = locale;
+        cbolbls_selected_idx = label_mode;
+        planets_lblcut = planet_limit;
+        for (size_t i = 0; i < flags.size(); ++i) *scene_flags[i].second = flags[i];
+        for (size_t i = 0; i < values.size(); ++i) *scene_values[i].second = values[i];
+        const auto theme_index = std::find(themes.begin(), themes.end(), theme);
+        if (theme_index != themes.end())
+        {
+            viewer_theme = theme;
+            themes_selected_idx = theme_index - themes.begin();
+            global_style.load(theme);
+        }
+        set_gamma(global_gamma);
+        apply_default_style();
+        here = position;
+        save_viewer_latlon = false;
+        JDnow = jd;
+        simnow = seconds;
+        redo_proper_motions = viewchanged = true;
+        surface_phase_clock.fetch_add(1, std::memory_order_release);
+        compute_object_draw_coordinates();
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        error = e.what();
         return false;
     }
 }

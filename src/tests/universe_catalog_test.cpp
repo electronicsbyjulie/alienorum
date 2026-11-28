@@ -1,5 +1,6 @@
 #include <filesystem>
 #include "../catalog_capture.h"
+#include "../loaders.h"
 #include "../universe_save_progress.h"
 #include <chrono>
 #include <fstream>
@@ -234,6 +235,39 @@ TEST_F(UniverseCatalogTest, LocalEditsStayInIndependentRenamedUniverses)
     EXPECT_DOUBLE_EQ(restored->mass, 5.68317e26);
     save();
     EXPECT_EQ(read_bytes("StarTrek.json"), preserved);
+}
+
+TEST_F(UniverseCatalogTest, NamedUniverseFilesKeepCompanionsIndependent)
+{
+    populate();
+    ASSERT_TRUE(Serialization::save_region_files((directory / "default.univ").string(), cels, true, false));
+    ASSERT_TRUE(Serialization::save_region_files((directory / "other.univ").string(), cels, true, false));
+    const auto first = read_json("default.univ").at("$universe");
+    const auto second = read_json("other.univ").at("$universe");
+    EXPECT_EQ(first.at("version"), 2);
+    ASSERT_EQ(first.at("parts").size(), 1);
+    ASSERT_EQ(second.at("parts").size(), 1);
+    EXPECT_NE(first.at("parts"), second.at("parts"));
+    delete_the_universe();
+    make_star("Sun");
+    ASSERT_TRUE(Serialization::load_file((directory / "default.univ").string(), cels, MAX_CELOBJS));
+    EXPECT_NE(find("FIC-100001"), nullptr);
+}
+
+TEST_F(UniverseCatalogTest, DefaultUniversePrefersUnivAndPreservesTheLegacyFile)
+{
+    struct RestoreDirectory
+    {
+        fs::path original = fs::current_path();
+        ~RestoreDirectory() { fs::current_path(original); }
+    } restore;
+    fs::current_path(directory);
+    { std::ofstream legacy("universe.json"); legacy << "{}"; }
+    EXPECT_EQ(default_universe_path(), "universe.json");
+    ASSERT_TRUE(Serialization::save_region_files("default.univ", cels, true, false));
+    EXPECT_EQ(default_universe_path(), "default.univ");
+    EXPECT_EQ(read_bytes("universe.json"), "{}");
+    EXPECT_TRUE(read_json("default.univ").contains("$universe"));
 }
 
 TEST_F(UniverseCatalogTest, LegacySplitLocalEditsLoadAndSaveInline)

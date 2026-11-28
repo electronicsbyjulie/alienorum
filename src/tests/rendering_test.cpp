@@ -8980,6 +8980,73 @@ TEST_F(RenderingRegressionTest, ScreenshotFunctionKeyWorksDuringDialogEditing)
     ImGui::NewFrame();
 }
 
+TEST_F(RenderingRegressionTest, SceneRoundTripResolvesAnObserverByClassAndOrbitParent)
+{
+    auto* sun = make_star("Sun");
+    auto* other_host = make_star("Other host");
+    make_star("Atlas");
+    make_planet(other_host, "Atlas");
+    auto* observer = make_planet(sun, "Atlas");
+    observer->origname = "Atlas survey designation";
+    observer->sidereal_rotational_period = oneday;
+    std::vector<double> magnitudes(ncelobjs), sizes(ncelobjs), bloom(ncelobjs);
+    set(vmag_cache, magnitudes.data());
+    set(angular_radius, sizes.data());
+    set(bloomrad_cache, bloom.data());
+    set(whereami, observer->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(view_mode, vm_horizon);
+    set(vplane_mode, vplane_local);
+    set(selected, -1);
+    set(trackidx, -1);
+    set(viewer_lat, .3);
+    set(viewer_lon, -.7);
+    set(azimuth, .6);
+    set(altitude, .2);
+    set(JDnow, 2460419.25);
+    set(simnow, (JDnow - J2000) * oneday + J2000_TIME_T);
+    set(show_clouds, false);
+    set(show_terrain, true);
+    set(redo_proper_motions, true);
+
+    const auto path = std::filesystem::temp_directory_path()
+        / ("alienorum-scene-render-" + std::to_string(micronow()) + ".scene");
+    std::string error;
+    ASSERT_TRUE(save_scene(path.string(), error)) << error;
+    strcpy(observer->name, "Renamed Atlas");
+    whereami = other_host->seqno;
+    view_mode = vm_skymap;
+    JDnow += 2;
+    viewer_lat = viewer_lon = azimuth = altitude = 0;
+    show_clouds = true;
+    show_terrain = false;
+
+    const bool opened = open_scene(path.string(), error);
+    std::filesystem::remove(path);
+    ASSERT_TRUE(opened) << error;
+    EXPECT_EQ(whereami, observer->seqno);
+    EXPECT_EQ(view_mode, vm_horizon);
+    EXPECT_DOUBLE_EQ(JDnow, 2460419.25);
+    EXPECT_DOUBLE_EQ(viewer_lat, .3);
+    EXPECT_DOUBLE_EQ(viewer_lon, -.7);
+    EXPECT_DOUBLE_EQ(azimuth, .6);
+    EXPECT_DOUBLE_EQ(altitude, .2);
+    EXPECT_FALSE(show_clouds);
+    EXPECT_TRUE(show_terrain);
+
+    view_mode = vm_skymap;
+    set(trackidx, sun->seqno);
+    const bool atlas_saved = save_scene(path.string(), error);
+    EXPECT_TRUE(atlas_saved) << error;
+    view_mode = vm_spaceship;
+    trackidx = -1;
+    const bool atlas_opened = atlas_saved && open_scene(path.string(), error);
+    std::filesystem::remove(path);
+    ASSERT_TRUE(atlas_opened) << error;
+    EXPECT_EQ(view_mode, vm_skymap);
+    EXPECT_EQ(trackidx, sun->seqno);
+}
+
 TEST_F(RenderingRegressionTest, GalaxyCropsPreserveSkyCoordinatesForMagellanicCloudsAndM31)
 {
     for (const std::string name : {"LMC", "SMC", "M31", "M101"})

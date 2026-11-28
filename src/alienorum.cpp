@@ -277,7 +277,7 @@ int main (int argc, char** argv)
         {
             setjd = &argv[l][2];
         }
-        else if (!strcmp(argv[l], "hz") || !strcmp(argv[l], "horizon"))
+        else if (!strcmp(argv[l], "hz") || !strcmp(argv[l], "horizon") || !strcmp(argv[l], "planetfall"))
         {
             push_str(CliCmd::k_mode, "hz");
         }
@@ -400,7 +400,7 @@ int main (int argc, char** argv)
 
     std::string wtitle = "Alienorum";
     wtitle += " | F1 menu";
-    if (file_exists("universe.json"))
+    if (file_exists(default_universe_path().c_str()))
     {
         wtitle += " | F2 resume previous universe";
     }
@@ -692,7 +692,7 @@ int main (int argc, char** argv)
                     ImGui::TextUnformatted("First launch. Catalog downloads may take a while.");
                 }
                 ImGui::Text("%s", lloadmsg);
-                if (default_universe_load_pending()) ImGui::TextUnformatted("universe.json queued for loading...");
+                if (default_universe_load_pending()) ImGui::TextUnformatted("Default universe queued for loading...");
                 ImDrawList* draw_list = ImGui::GetWindowDrawList();
                 ImVec2 canvas_p0 = ImGui::GetCursorScreenPos(), canvas_p1(canvas_p0.x+aspect_width, canvas_p0.y+splash_height);
                 draw_list->AddRectFilled(canvas_p0, canvas_p1, alien_color);
@@ -847,6 +847,7 @@ int main (int argc, char** argv)
             if (cometwnd) draw_comet_window(io);
             if (satwnd) draw_sat_window(io);
             if (neighborhood) draw_stellar_neighborhood(io);
+            draw_sky_worlds_dialog();
             if (locwnd) draw_loc_window(io);
             if (show_favestars) draw_favestars_window(io);
             draw_ssc_import_window(io);
@@ -1107,29 +1108,7 @@ int main (int argc, char** argv)
             // Keyboard commands
             process_keyboard_commands(io);
 
-            if (ImGuiFileDialog::Instance()->Display("ChooseFileDlgKey", ImGuiWindowFlags_NoCollapse, ImVec2(720, 480)))
-            {
-                if (ImGuiFileDialog::Instance()->IsOk())
-                {
-                    // action if OK
-                    std::string filePathName = ImGuiFileDialog::Instance()->GetFilePathName();
-                    std::string filePath = ImGuiFileDialog::Instance()->GetCurrentPath();
-                    // action
-
-                    if (load_universe(filePathName))
-                    {
-                        const char* slash = strrchr(filePathName.c_str(), '/');
-                        if (!slash) slash = strrchr(filePathName.c_str(), '\\');
-                        if (slash) load_univ = &slash[1];
-                        else load_univ = filePathName;
-                        SDL_SetWindowTitle(window, (load_univ + std::string(" - Alienorum")).c_str());
-                    }
-                }
-
-                // close
-                ImGuiFileDialog::Instance()->Close();
-                fdlg_shown = false;
-            }
+            draw_scene_file_dialogs();
 
             if (ImGuiFileDialog::Instance()->Display("ImportSscDlgKey", ImGuiWindowFlags_NoCollapse, ImVec2(720, 480)))
             {

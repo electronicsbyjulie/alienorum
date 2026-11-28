@@ -460,6 +460,7 @@ namespace alienorum
         char name[name_max_len];
         int namelen = 0;                            // cached for find_object performance.
         std::string origname = "", origcenname = "";
+        std::string source_universe;
 
         Map *surf_map = nullptr, *cloud_map = nullptr, *night_map = nullptr,
             *ring_map = nullptr, *ringx_map = nullptr;

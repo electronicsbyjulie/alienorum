@@ -358,6 +358,8 @@ namespace
             region.basename = Serialization::filename_part(region.galaxy.at("name").get<std::string>()) + "."
                 + Serialization::filename_part(region.prefix) + "."
                 + Serialization::filename_part(region.stars.front().record.at("!name").get<std::string>());
+            if (batch.index.extension() == ".univ")
+                region.basename = "U" + digest(batch.index.filename().u8string()).substr(0, 12) + "." + region.basename;
             std::string folded = region.basename;
             std::transform(folded.begin(), folded.end(), folded.begin(), [](unsigned char c) { return std::tolower(c); });
             if (!filenames.insert(folded).second) throw std::runtime_error("Two regions have the same output filename");
@@ -610,7 +612,7 @@ namespace
                 stage(directory / name, [&](std::ostream& output) { write_json_progress(output, region.objects); });
                 parts.push_back(name);
             }
-            if (!parts.empty())
+            if (!parts.empty() || batch.index.extension() == ".univ")
             {
                 // Version 2 stores local edits beside the generated-region references.
                 index["$universe"] = {{"version", 2}, {"generation", batch.generation}, {"parts", std::move(parts)}};
@@ -955,7 +957,7 @@ bool Serialization::finish_region_saves()
 }
 
 bool Serialization::load_file(const std::string& filename, CelestialObject** objects, unsigned int max,
-    bool as_user_added, bool use_published_orbits)
+    bool as_user_added, bool use_published_orbits, std::string* out_error)
 {
     finish_file_saves();
     fs::path path = fs::absolute(fs::u8path(filename));
@@ -970,6 +972,20 @@ bool Serialization::load_file(const std::string& filename, CelestialObject** obj
         {
             Repairs selected;
             json document = json::parse(read_bytes(path.string() + suffix));
+            if (document.is_array() || (document.contains("systems") && document.at("systems").is_array()))
+            {
+                if (out_error) *out_error = "This file is a catalog. Choose a universe file.";
+                return false;
+            }
+            if (document.is_object() && document.contains("type") && document.at("type").is_string())
+            {
+                const auto type = document.at("type").get<std::string>();
+                if (type == "scene" || type == "catalog")
+                {
+                    if (out_error) *out_error = "This file is a " + type + ". Choose a universe file.";
+                    return false;
+                }
+            }
             normalize_uncertain_numbers(document);
             if (document.contains("$universe"))
             {
@@ -997,10 +1013,15 @@ bool Serialization::load_file(const std::string& filename, CelestialObject** obj
     }
     if (!complete)
     {
+        if (out_error) *out_error = "Could not open the universe. " + failure;
         std::cerr << "Universe import failed: " << failure << std::endl;
         return false;
     }
-    if (!load_document(std::move(records), objects, max, as_user_added, use_published_orbits)) return false;
+    if (!load_document(std::move(records), objects, max, as_user_added, use_published_orbits, path.filename().u8string()))
+    {
+        if (out_error) *out_error = "The file could not be loaded as a universe.";
+        return false;
+    }
     std::lock_guard<std::mutex> lock(repair_mutex);
     if (path.extension() != ".bak")
         for (const auto& [destination, source] : chosen_repairs) recovered_files[path.parent_path()][destination] = source;

@@ -25,6 +25,19 @@
 
 using namespace alienorum;
 
+TEST(CatalogDocumentTest, NewCatalogsHaveHeadersAndStillProjectStatusRows)
+{
+    const json rows = json::array({{{"pl_name", "Test host b"}, {"planet_status", "Retracted"}}});
+    std::ostringstream encoded;
+    write_catalog_json(encoded, rows);
+    const auto document = json::parse(encoded.str());
+    EXPECT_EQ(document.at("type"), "catalog");
+    EXPECT_EQ(document.at("version"), 1);
+    EXPECT_EQ(catalog_records(document), rows);
+    std::istringstream input(encoded.str());
+    EXPECT_EQ(read_exoplanet_status_catalog(input), rows);
+}
+
 // The catalog readers are column-oriented: every field is a fixed range of characters in a line of
 // a file, transcribed from a ReadMe, and a range that is off by one silently reads the neighbouring
 // field's digits. Nothing else in the program can tell you that has happened -- an asteroid with
@@ -3252,7 +3265,7 @@ TEST_F(StellarDownloadTest, ProviderRowsRecoverThe82EridaniOrbits)
 
     const double periods[] = {18.314, 89.68, 647.6};
     std::ifstream input("catalogs/exoplanets.json");
-    const auto merged = json::parse(input, nullptr, false);
+    const auto merged = catalog_records(json::parse(input, nullptr, false));
     ASSERT_TRUE(merged.is_array());
     for (double period : periods)
     {
@@ -3462,6 +3475,7 @@ TEST_F(StellarDownloadTest, StatusRefreshRetainsFailedProviderAndVetoesFreshPlan
     reader.load_exoplanets_from_tap(true);
     json persisted, statuses;
     std::ifstream("catalogs/exoplanets.json") >> persisted;
+    persisted = catalog_records(std::move(persisted));
     ASSERT_EQ(persisted.size(), 2u);
     std::set<std::string> names;
     for (const auto& row : persisted) names.insert(row.at("pl_name"));
@@ -4955,6 +4969,7 @@ TEST_F(StellarDownloadTest, ExoplanetRefreshCombinesFreshAndSavedSources)
         if (scenario == 3) EXPECT_EQ(persisted, saved);
         else
         {
+            persisted = catalog_records(std::move(persisted));
             ASSERT_EQ(persisted.size(), scenario == 1 || scenario == 2 ? 1u : 2u);
             std::set<std::string> sources;
             for (const auto& row : persisted) sources.insert(row["source_catalog"]);
@@ -4975,6 +4990,7 @@ TEST_F(StellarDownloadTest, ExoplanetRefreshCombinesFreshAndSavedSources)
             EXPECT_EQ(recovery.requests, 0);
             json rebuilt;
             std::ifstream("catalogs/exoplanets.json") >> rebuilt;
+            rebuilt = catalog_records(std::move(rebuilt));
             EXPECT_EQ(rebuilt, persisted);
         }
         abort_load = false;
@@ -5027,6 +5043,7 @@ TEST_F(StellarDownloadTest, SourceRefreshUsesIndependentAgesAndRetainsOldMeasure
         reader.load_exoplanets_from_tap(true);
         json combined, retained;
         std::ifstream("catalogs/exoplanets.json") >> combined;
+        combined = catalog_records(std::move(combined));
         ASSERT_EQ(combined.size(), 2u);
         std::set<std::string> names;
         for (const auto& row : combined) names.insert(row.at("pl_name"));
@@ -5115,6 +5132,7 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
     EXPECT_GT(nexo, 5000u);
     json unified;
     std::ifstream("catalogs/exoplanets.json") >> unified;
+    unified = catalog_records(std::move(unified));
     for (const auto& row : unified)
     {
         if (row.value("hostname", "") == "KOI-5")
