@@ -3692,6 +3692,19 @@ public:
     }
 };
 
+static constexpr double sky_map_min_disc_radius = .75;
+static constexpr double sky_map_mesh_radius = 4;
+
+static double sky_map_ring_angle(CelestialObject* object)
+{
+    const auto cls = object->typeclass();
+    if (cls != class_planet && cls != class_moon) return 0;
+    const double radius = static_cast<Planet*>(object)->ring_radius;
+    if (!(radius > 0)) return 0;
+    const double distance = object->tmprel.magnitude();
+    return distance > radius ? std::asin(radius / distance) : half_pi;
+}
+
 static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neighbors)
 {
     if (exclude_observing_object(cels[i])) return false;
@@ -3709,7 +3722,8 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
     double brght = pow(magnbase, -appmag);
     bloomrad = fabs(pow(brght, 0.5)*global_brightness);
     double f_ang = angular_radius[i]*zoom*dispcx;
-    if (view_mode == vm_skymap) f_ang /= _pi;
+    if (sky_map) f_ang /= _pi;
+    const double ring_pixels = sky_map && planetary ? sky_map_ring_angle(cels[i]) * zoom * dispcx / _pi : 0;
     flare = fmin(max_flare, fmax(0, bloomrad - max_bloomrad) * 15 / fmax(1, f_ang));
     bool gasball = view_mode == vm_horizon && whereami > 0 && uses_gaseous_map(cels[whereami]->type);
     double cutoff_alt = gasball ? -25*fiftyseventh : 0;
@@ -3806,8 +3820,11 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         }
         goto dot_instead;
     }
-    else if (!(sky_map && planetary) && (angular_radius[i]*zoom > sphere_rad_threshold
-        || (planetary && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius())))
+    else if (sky_map ? ((cls == class_star || planetary) && f_ang >= sky_map_min_disc_radius)
+            || (cls == class_star && angular_radius[i]*zoom > sphere_rad_threshold)
+            || ring_pixels > sky_map_mesh_radius
+        : angular_radius[i]*zoom > sphere_rad_threshold
+            || (planetary && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius()))
     {
         // An eclipsed star loses its glare along with its light: the flare drawn here is the
         // scatter of an overwhelming photosphere in the eye and in the air, and as the moon
@@ -3824,11 +3841,13 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         if (obsc > 0) draw_corona(xycoord, f_ang, obsc, cels[i]->BV_color);
 
         CelestialObject *cel = cels[i];
-        if (sky_map && cls == class_star && f_ang <= 4)
+        if (sky_map && std::max(f_ang, ring_pixels) <= sky_map_mesh_radius)
         {
-            // A single disc covers the pixels of a chart-scale star smoothly.
+            // A single disc covers a small projected body smoothly.
             bloomrad = std::max(0.9, f_ang);
-            const Color color = Color::color_from_star(4.2, static_cast<Star*>(cel), cel->BV_color);
+            const Color color = cls == class_star
+                ? Color::color_from_star(4.2, static_cast<Star*>(cel), cel->BV_color)
+                : Color::color_from_planet(appmag, cel, planet_bv_correction);
             const RGB3 rgb = Color::rgb_from_color(color, -1);
             ImGui::GetBackgroundDrawList()->AddCircleFilled(xycoord, bloomrad,
                 rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255)));
@@ -4707,9 +4726,25 @@ void draw_objects()
             }
             else
             {
-                double r_bound = max_bloomrad;
-                if (cels[i]->drawnx < -r_bound || cels[i]->drawnx >= dispw + r_bound
-                    || cels[i]->drawny < -r_bound || cels[i]->drawny >= disph + r_bound)
+                double x_margin = max_bloomrad, y_margin = max_bloomrad;
+                if (view_mode == vm_skymap)
+                {
+                    const double angle = std::max(angular_radius[i], sky_map_ring_angle(cels[i]));
+                    const double pixels_per_radian = dispcx * zoom / _pi;
+                    const double radius = angle * pixels_per_radian;
+                    if (radius >= sky_map_min_disc_radius)
+                    {
+                        const Point& direction = cels[i]->viewrel;
+                        const double distance = direction.magnitude();
+                        const double cos_latitude = distance > 0 ? hypot(direction.x, direction.z) / distance : 1;
+                        const double sine = std::sin(angle);
+                        const double longitude = sine < cos_latitude ? std::asin(sine / cos_latitude) : _pi;
+                        x_margin += longitude * pixels_per_radian;
+                        y_margin += radius;
+                    }
+                }
+                if (cels[i]->drawnx < -x_margin || cels[i]->drawnx >= dispw + x_margin
+                    || cels[i]->drawny < -y_margin || cels[i]->drawny >= disph + y_margin)
                 {
                     continue;
                 }

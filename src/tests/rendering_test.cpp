@@ -2888,6 +2888,161 @@ TEST_F(RenderingRegressionTest, SkyMapDrawsCompactLocalObjectsAcrossItsWidth)
     }
 }
 
+TEST_F(RenderingRegressionTest, SkyMapResolvesPlanetsByApparentSize)
+{
+    auto* sun = make_star("Sun");
+    sun->cenobj = sun;
+    sun->looked_for_maps = true;
+    auto* observer = make_planet(sun, "Observer");
+    auto* jupiter = make_planet(sun, "Jupiter");
+    jupiter->looked_for_maps = true;
+    jupiter->type = gas_giant;
+    jupiter->volumetric_mean_radius = jupiter_radius;
+    jupiter->surf_map = new SceneryTestMap();
+    set(view_mode, vm_skymap);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(whereami, observer->seqno);
+    set(myeq, 0.0);
+    set(here, CelestialLocation{});
+    set(selected, -1);
+    set(trackidx, -1);
+    set(show_localsys, true);
+    set(show_labels, false);
+    set(label_favestars, false);
+    set(lbl_localsys, false);
+    set(show_orbits, false);
+    set(show_clouds, false);
+    set(labels2draw, std::vector<DrawLabel>{});
+    set(global_brightness, 1.0);
+    set(sky_mag_shift, 0.0);
+    double magnitudes[] = {30, 0, 1};
+    double sizes[3]{}, bloom[3]{};
+    bool discs[3]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(sizes));
+    set(bloomrad_cache, static_cast<double*>(bloom));
+    set(discinstead, static_cast<bool*>(discs));
+
+    struct View
+    {
+        double distance, magnification, x;
+    };
+    for (const View view : {View{5e9, 1, 96}, View{5e9, 22, 96},
+             View{129000000, 1, 38}, View{5e9, 22, 197}})
+    {
+        SCOPED_TRACE(view.x);
+        SCOPED_TRACE(view.magnification);
+        zoom = view.magnification;
+        const double longitude = (1 - view.x / dispcx) * _pi / zoom;
+        jupiter->tmprel = jupiter->viewrel = Point::from_ra_dec(longitude, 0, view.distance);
+        jupiter->location.local_position = jupiter->tmprel;
+        sun->location.local_position = sun->tmprel = jupiter->tmprel * -10;
+        const Cartesian2D projected(jupiter->viewrel, azimuth, altitude, zoom);
+        jupiter->drawnx = dispcx + projected.x * dispcx;
+        jupiter->drawny = dispcy + projected.y * dispcx;
+        jupiter->onscreen = false;
+        sizes[jupiter->seqno] = std::asin(jupiter_radius / view.distance);
+        const double radius = sizes[jupiter->seqno] * zoom * dispcx / _pi;
+
+        impostor_begin_frame();
+        draw_objects();
+        const auto pixels = render();
+        ImGui::NewFrame();
+        const auto opacity = [&](int x, int y)
+        {
+            return pixels[((render_height - 1 - y) * render_width + x) * 4 + 3];
+        };
+
+        EXPECT_TRUE(jupiter->onscreen);
+        if (radius < 1)
+        {
+            EXPECT_GT(opacity(view.x, dispcy), 32);
+            EXPECT_EQ(opacity(view.x - 5, dispcy), 0);
+        }
+        else
+        {
+            const int inside = std::min(render_width - 1, int(view.x - radius * .5));
+            EXPECT_GT(opacity(inside, dispcy), 220);
+            EXPECT_EQ(opacity(view.x - radius - 3, dispcy), 0);
+        }
+    }
+}
+
+TEST_F(RenderingRegressionTest, SkyMapZoomRevealsSaturnsRingsAtResolvableSize)
+{
+    auto* sun = make_star("Sun");
+    sun->cenobj = sun;
+    sun->looked_for_maps = true;
+    auto* observer = make_planet(sun, "Earth");
+    auto* saturn = make_planet(sun, "Saturn");
+    saturn->type = gas_giant;
+    saturn->looked_for_maps = true;
+    saturn->volumetric_mean_radius = 58232000;
+    const double ring_radius = 140000000;
+    saturn->ring_radius = ring_radius;
+    saturn->ring_inner_radius = 74500000;
+    saturn->ring_map = new UniformCloudTestMap(255);
+    saturn->ringx_map = new UniformCloudTestMap(0);
+    saturn->amt_lit = 1;
+    saturn->location.equatorial_plane.v = xaxis;
+    saturn->location.equatorial_plane.a = half_pi;
+    const double distance = 9 * AU;
+    saturn->tmprel = saturn->viewrel = saturn->location.local_position = Point(0, 0, distance);
+    sun->tmprel = sun->location.local_position = Point(0, 0, -AU);
+    saturn->drawnx = dispcx;
+    saturn->drawny = dispcy;
+    set(view_mode, vm_skymap);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(whereami, observer->seqno);
+    set(myeq, 0.0);
+    set(here, CelestialLocation{});
+    set(selected, -1);
+    set(trackidx, -1);
+    set(show_localsys, true);
+    set(show_labels, false);
+    set(lbl_localsys, false);
+    set(label_favestars, false);
+    set(show_orbits, false);
+    set(labels2draw, std::vector<DrawLabel>{});
+    set(global_brightness, 1.0);
+    set(sky_mag_shift, 0.0);
+    double magnitudes[] = {30, 0, .5};
+    double sizes[] = {0, 0, std::asin(saturn->volumetric_mean_radius / distance)};
+    double bloom[3]{};
+    bool discs[3]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(sizes));
+    set(bloomrad_cache, static_cast<double*>(bloom));
+    set(discinstead, static_cast<bool*>(discs));
+
+    const double ring_pixels_per_zoom = std::asin(ring_radius / distance) * dispcx / _pi;
+    const auto capture = [&](double outer_radius, bool rings)
+    {
+        zoom = outer_radius / ring_pixels_per_zoom;
+        saturn->ring_radius = rings ? ring_radius : 0;
+        impostor_begin_frame();
+        draw_objects();
+        const auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+    for (double outer_radius : {ring_pixels_per_zoom, 3.75})
+    {
+        SCOPED_TRACE(outer_radius);
+        EXPECT_TRUE(capture(outer_radius, true) == capture(outer_radius, false));
+    }
+    for (double outer_radius : {6.0, 18.0})
+    {
+        SCOPED_TRACE(outer_radius);
+        const auto ringed = capture(outer_radius, true);
+        const auto bare = capture(outer_radius, false);
+        const size_t ring_pixel = ((render_height - 1 - int(dispcy)) * render_width
+            + int(dispcx + outer_radius * .8)) * 4 + 3;
+        EXPECT_GT(ringed[ring_pixel], 64);
+        EXPECT_EQ(bare[ring_pixel], 0);
+    }
+}
+
 TEST_F(RenderingRegressionTest, SkyMapDiscsUseBaseColorUntilTexturePixelsAreComplete)
 {
     extern double sphresolution;
