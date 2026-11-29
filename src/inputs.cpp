@@ -440,7 +440,7 @@ void show_menu()
             if (ImGui::MenuItem("Save universe files", "U")) { process_key_cmd_char('u'); menu_clicked = true; }
             if (ImGui::MenuItem("Save Scene…", "Ctrl+Shift+S")) { process_key_cmd_ctrl_char('S'); menu_clicked = true; }
             if (ImGui::MenuItem("Open Scene…", "Ctrl+Shift+O")) { process_key_cmd_ctrl_char('O'); menu_clicked = true; }
-            if (ImGui::MenuItem("Save Universe As…", nullptr)) { open_view_file_dialog(ViewFileDialog::save_universe_as); menu_clicked = true; }
+            if (ImGui::MenuItem("Save Universe As…", "Ctrl+U")) { process_key_cmd_ctrl_char('u'); menu_clicked = true; }
             if (ImGui::MenuItem("Load Default Universe", "F2")) { process_key_F2(); menu_clicked = true; }
             if (ImGui::MenuItem("Load Universe...", "F4")) { process_key_F4(); menu_clicked = true; }
             if (ImGui::MenuItem("Import SSC Add-On...", "F6")) { process_key_F6(); menu_clicked = true; }
@@ -1214,7 +1214,7 @@ void process_key_cmd_char(char c)
     }
 }
 
-void process_key_cmd_ctrl_char(char c, ImGuiKeyChord modifiers, bool repeated)
+void process_key_cmd_ctrl_char(char c)
 {
     find_time_steps();
 
@@ -1329,7 +1329,7 @@ void process_key_cmd_ctrl_char(char c, ImGuiKeyChord modifiers, bool repeated)
 
         case 'O':
         case 'S':
-        if (!repeated && !fdlg_shown && (modifiers & (ImGuiMod_Alt | ImGuiMod_Super)) == 0)
+        if (!fdlg_shown)
         {
             open_view_file_dialog(c == 'S' ? ViewFileDialog::save_scene : ViewFileDialog::open_scene);
         }
@@ -1337,6 +1337,8 @@ void process_key_cmd_ctrl_char(char c, ImGuiKeyChord modifiers, bool repeated)
 
         case 's': shortnames = !shortnames; viewchanged = true; break;
         case 't': show_terrain = !show_terrain; viewchanged = true; break;
+
+        case 'u': open_view_file_dialog(ViewFileDialog::save_universe_as); break;
     
         case 'v':
         if (!mycenobj) return;
@@ -1442,10 +1444,10 @@ void process_keyboard_commands(ImGuiIO& io)
         for (i = 0; i < 26; i++)
         {
             const auto key = static_cast<ImGuiKey>(ImGuiKey_A + i);
-            if (ImGui::IsKeyPressed(key))
-            {
-                process_key_cmd_ctrl_char((io.KeyShift ? 'A' : 'a') + i, io.KeyMods, !ImGui::IsKeyPressed(key, false));
-            }
+            const char command = (io.KeyShift ? 'A' : 'a') + i;
+            const bool opens_scene_dialog = command == 'O' || command == 'S';
+            if (opens_scene_dialog && io.KeyMods != (ImGuiMod_Ctrl | ImGuiMod_Shift)) continue;
+            if (ImGui::IsKeyPressed(key, !opens_scene_dialog)) process_key_cmd_ctrl_char(command);
         }
         for (i = 0; i < 10; i++)
         {

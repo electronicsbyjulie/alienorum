@@ -17,8 +17,7 @@ bool process_find_shore();
 void find_time_steps();
 void step_simulation_time(double days, bool preserve_solar_time = true);
 void process_key_cmd_char(char c);
-// Uppercase letters represent Shift. Keyboard callers also pass the physical modifiers and repeat state.
-void process_key_cmd_ctrl_char(char c, ImGuiKeyChord modifiers = 0, bool repeated = false);
+void process_key_cmd_ctrl_char(char c);
 void process_key_cmd_ctrl_alt_char(char c);
 bool keyboard_edit_field_active();
 ImGuiKeyChord function_key_modifiers(const ImGuiIO& io);

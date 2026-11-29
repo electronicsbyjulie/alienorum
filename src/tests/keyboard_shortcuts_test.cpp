@@ -489,9 +489,25 @@ TEST_F(KeyboardShortcutEvents, SceneActionsUseTheControlCommandHandler)
     auto* picker = ImGuiFileDialog::Instance();
     fdlg_shown = false;
 
-    process_key_cmd_ctrl_char('S', ImGuiMod_Ctrl | ImGuiMod_Shift, true);
-    process_key_cmd_ctrl_char('O', ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiMod_Super);
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Super, true);
+    press(ImGuiKey_O, true, true);
+    io.AddKeyEvent(ImGuiMod_Super, false);
     EXPECT_FALSE(picker->IsOpened());
+
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    io.AddKeyEvent(ImGuiKey_S, true);
+    frame(true);
+    EXPECT_TRUE(picker->IsOpened("SaveScene"));
+    picker->Close();
+    fdlg_shown = false;
+    for (int i = 0; i < 60; ++i) frame(true);
+    EXPECT_FALSE(picker->IsOpened());
+    io.AddKeyEvent(ImGuiKey_S, false);
+    io.AddKeyEvent(ImGuiMod_Shift, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    frame(false);
 
     process_key_cmd_ctrl_char('S');
     EXPECT_TRUE(picker->IsOpened("SaveScene"));
