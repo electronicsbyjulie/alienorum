@@ -4,6 +4,8 @@
 
 #include <string>
 #include <vector>
+#include <optional>
+#include <unordered_map>
 #include <map>
 #include <set>
 #include <fstream>
@@ -75,6 +77,23 @@ namespace alienorum
         int read_WD_catalog(CelestialObject** cels, int max, bool fetch_gaia = false);
         int read_GCVS_catalog(CelestialObject** cels);          // Variability only; adds no stars, so no max.
         int read_stellar_rotation_catalog(CelestialObject** objects);
+        struct PastelMeasurement
+        {
+            int kelvin = 0;
+            int error = 0;
+            std::string reference;
+        };
+        struct PastelEstimate
+        {
+            PastelMeasurement representative;
+            int lower = 0;
+            int upper = 0;
+            size_t publications = 0;
+        };
+        size_t read_PASTEL_catalog();
+        std::optional<PastelEstimate> find_pastel_temperature(const std::vector<std::string>& aliases) const;
+        static char spectral_catalog_color(char spectral_class);
+        static char stellar_catalog_color(char spectral_class, int lower, int upper, char fallback);
 
         // Galaxies. UNGC first, its distances being individually measured; RC3 has only radial
         // velocities, useless inside the Local Volume, and skips whatever the UNGC already placed.
@@ -106,6 +125,7 @@ namespace alienorum
 
         // Gaia Astrometry
         int apply_gaia_astrometry(CelestialObject** cels);
+        int apply_pastel_temperatures(CelestialObject** cels);
 
         // Condensed star catalog
         std::string get_condensed_starcat_name();
@@ -141,6 +161,7 @@ namespace alienorum
         bool add_exoplanet_from_row(const ExoRow& row, Star* host_star, std::map<int, std::vector<int>>& planet_celids, unsigned int& result, ExactStarSearchIndex* lookup = nullptr);
 
     private:
+        std::unordered_map<std::string, std::vector<PastelMeasurement>> pastel_entries;
         void apply_exoplanet_environment(Planet& planet, const std::string& designation);
         bool exoplanet_environments_loaded = false;
         std::map<std::string, json> exoplanet_environments;

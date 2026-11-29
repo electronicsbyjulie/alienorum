@@ -9,6 +9,7 @@ Hipparcos       h_dm_com.dat.gz             https://vizier.cfa.harvard.edu/ftp/c
 Hipparcos       hip_dm_o.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/I/239/hip_dm_o.dat.gz
 Hipparcos       hip_va_1.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/I/239/hip_va_1.dat.gz
 GAIA            catalog.dat.gz              http://vizier.nao.ac.jp/vizier/ftp/cats/J/ApJS/254/42/catalog.dat.gz
+PASTEL          pastel.dat.gz               https://vizier.cfa.harvard.edu/ftp/cats/B/pastel/pastel.dat.gz
 GCVS            gcvs_cat.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/B/gcvs/gcvs_cat.dat.gz
 GCVS            crossid.dat.gz              https://vizier.cfa.harvard.edu/ftp/cats/B/gcvs/crossid.dat
 # Wright et al. (2011), J/ApJ/743/48: rotation periods, with exact HD/HIP/GJ identities.

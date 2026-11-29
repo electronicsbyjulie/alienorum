@@ -261,6 +261,75 @@ TEST_F(StellarRotationTest, DurchmusterungZeroZonesHaveDistinctKeysAndRoundTrip)
     EXPECT_EQ(static_cast<Star*>(cels[1])->Bonn_survey_sign, '-');
 }
 
+TEST_F(StellarRotationTest, LongHashedCatalogIdsRoundTripWithTheirCompanion)
+{
+    auto* primary = target(12345);
+    primary->alienorumid = "5r Hya x4123456789";
+    primary->add_catalog_alias("Hashed primary alias");
+    auto* companion = target(12346);
+    companion->alienorumid = primary->alienorumid + " B";
+    companion->orbit = new Orbit();
+    companion->orbit->center = primary;
+    companion->orbit->period = 100 * oneday;
+    companion->orbit->semimajor_axis = AU;
+
+    std::ofstream file("catalogs/soles_alienorum.dat");
+    file << CatalogReader::format_condensed_star_line(static_cast<Star*>(cels[0]));
+    file << CatalogReader::format_condensed_star_line(primary);
+    file << CatalogReader::format_condensed_star_line(companion);
+    file.close();
+    delete_the_universe();
+
+    CatalogReader reader;
+    ASSERT_EQ(reader.read_condensed_star_cat(), 3);
+    const auto* restored = static_cast<const Star*>(cels[1]);
+    const auto* secondary = static_cast<const Star*>(cels[2]);
+    EXPECT_EQ(restored->alienorumid, "5r Hya x4123456789");
+    EXPECT_EQ(secondary->alienorumid, "5r Hya x4123456789 B");
+    EXPECT_EQ(find_object(restored->alienorumid.c_str(), true), restored->seqno);
+    ASSERT_TRUE(secondary->orbit);
+    EXPECT_EQ(secondary->orbit->center, restored);
+    EXPECT_EQ(restored->catalog_aliases, (std::vector<std::string>{"Hashed primary alias"}));
+}
+
+TEST_F(StellarRotationTest, PastelUsesPublishedMeasurementsForTheMatchedComponent)
+{
+    std::filesystem::create_directory("catalogs/PASTEL");
+    std::ofstream source("catalogs/PASTEL/pastel.dat");
+    const auto row = [&](const std::string& identity, const std::string& temperature,
+        const std::string& reference)
+    {
+        std::string record(223, ' ');
+        record.replace(0, identity.size(), identity);
+        record.replace(140, temperature.size(), temperature);
+        record.replace(146, 3, "100");
+        record.replace(204, reference.size(), reference);
+        source << record << '\n';
+    };
+    row("HD 12345", "4040", "2008A&A...483L..43T");
+    row("HD 12345", "3992", "2019A&A...625A.141L");
+    row("HD 12345 B", "3300", "2017A&A...598A.100J");
+    source.close();
+
+    auto* primary = target(12345);
+    auto* companion = make_star("HD 12345 B");
+    companion->HD = 12345;
+    auto* system = new StarMulti();
+    system->add_member(primary, 'A');
+    system->add_member(companion, 'B');
+
+    CatalogReader reader;
+    EXPECT_EQ(reader.apply_pastel_temperatures(cels), 2);
+    EXPECT_EQ(primary->temperature, 4040);
+    EXPECT_EQ(companion->temperature, 3300);
+    const auto& data = primary->stellar_parameters.at("pastel_temperature");
+    EXPECT_EQ(data.at("reference"), "2008A&A...483L..43T");
+    EXPECT_EQ(data.at("publications"), 2);
+    EXPECT_EQ(CatalogReader::stellar_catalog_color('K', 3940, 4140, 'r'), 'o');
+    EXPECT_EQ(CatalogReader::stellar_catalog_color('F', 5793, 6072, 'y'), 'w');
+    EXPECT_EQ(CatalogReader::stellar_catalog_color('L', 3940, 4140, 'r'), 'p');
+}
+
 TEST_F(StellarRotationTest, AuthoredBondAlbedoIncludesZeroAndSurvivesSave)
 {
     std::ofstream("catalogs/planets.json") << R"([
@@ -5859,6 +5928,26 @@ TEST_F(StellarDownloadTest, ApplyGaiaAstrometryUpdatesDistancesAndLuminosityClas
     delete s2;
 }
 
+static bool has_catalog_gaia_photometry(const Star& star)
+{
+    // Legacy SC2 rows use zero or the unknown-magnitude sentinel when G was absent.
+    return star.gaia_source_id && std::isfinite(star.gaia_g_magnitude) &&
+        star.gaia_g_magnitude != 0 && star.gaia_g_magnitude < 99;
+}
+
+static bool has_bright_gaia_companion(const Star& star)
+{
+    if (!star.multisys) return false;
+    for (char slot = 'B'; slot <= 'Z'; ++slot)
+    {
+        const auto* member = star.multisys->get_member(slot);
+        if (member && !member->deleted && has_catalog_gaia_photometry(*member) &&
+            member->gaia_g_magnitude < 10)
+            return true;
+    }
+    return false;
+}
+
 TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
 {
     CatalogReader cr;
@@ -5867,6 +5956,8 @@ TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
 
     int blank_count = 0;
     int populated_count = 0;
+    int brighter_in_gaia = 0;
+    int fainter_in_gaia = 0;
 
     for (int i = 1; cels[i]; i++)
     {
@@ -5880,25 +5971,24 @@ TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
                 EXPECT_TRUE(std::isfinite(s->absolute_magnitude)) << s->name;
                 continue;
             }
-            if (s->alienorumid.empty())
+            if (s->alienorumid.empty()) blank_count++;
+            else populated_count++;
+            if (!s->orbit && catalog_id_primary(*s) == s && !s->variability_period &&
+                has_catalog_gaia_photometry(*s))
             {
-                blank_count++;
-                if (!s->orbit && catalog_id_primary(*s) == s && !s->variability_period && s->apparent_magnitude > 0.0)
-                {
-                    EXPECT_GE(s->apparent_magnitude, 10.0 - 0.001) << s->name;
-                }
-            }
-            else
-            {
-                populated_count++;
-                if (!s->orbit && catalog_id_primary(*s) == s && !s->variability_period)
-                {
-                    EXPECT_LT(s->apparent_magnitude, 10.0 + 0.001)
-                        << s->name << " (Alienorum ID " << s->alienorumid << ")";
-                }
+                const bool within_gaia_cutoff = s->gaia_g_magnitude < 10;
+                const bool supports_companion = has_bright_gaia_companion(*s);
+                EXPECT_EQ(!s->alienorumid.empty(), within_gaia_cutoff || supports_companion)
+                    << s->name << " G=" << s->gaia_g_magnitude;
+                brighter_in_gaia += within_gaia_cutoff && s->apparent_magnitude >= 10;
+                fainter_in_gaia += !within_gaia_cutoff && s->apparent_magnitude < 10;
             }
         }
     }
+    EXPECT_GT(blank_count, 1000);
+    EXPECT_GT(populated_count, 100000);
+    EXPECT_GT(brighter_in_gaia, 0);
+    EXPECT_GT(fainter_in_gaia, 0);
 
     read_cons_lines();
     Star* atlas = nullptr;
@@ -5908,11 +5998,11 @@ TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
         if (cels[i]->type == star)
         {
             Star* s = (Star*)cels[i];
-            if (s->alienorumid == "3b Tau 2")
+            if (s->alienorumid == "3b Tau x4")
             {
                 atlas = s;
             }
-            if (s->alienorumid == "3b Tau 2 B")
+            if (s->alienorumid == "3b Tau x4 B")
             {
                 atlas_b = s;
             }
@@ -6021,9 +6111,9 @@ TEST_F(UniverseFixture, CondensedCatalogNumbersBrightPrimariesAndLinksComponents
                 EXPECT_EQ(static_cast<Star*>(star->orbit->center)->multisys, primary->multisys);
             EXPECT_EQ(star->alienorumid, primary->alienorumid.empty() ? "" : primary->alienorumid + " " + slot);
         }
-        else if (std::isfinite(star->apparent_magnitude) && star->apparent_magnitude < 10)
+        else if (has_catalog_gaia_photometry(*star) && star->gaia_g_magnitude < 10)
         {
-            EXPECT_FALSE(star->alienorumid.empty()) << star->apparent_magnitude;
+            EXPECT_FALSE(star->alienorumid.empty()) << star->gaia_g_magnitude;
         }
     }
     EXPECT_EQ(seen_siblings.size(), known_siblings.size());

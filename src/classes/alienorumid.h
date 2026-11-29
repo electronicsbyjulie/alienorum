@@ -6,6 +6,11 @@
 
 namespace alienorum
 {
+    inline bool has_catalog_hash(std::string_view id)
+    {
+        return id.find(" x") != std::string_view::npos;
+    }
+
     inline bool is_catalog_sun(const Star& star)
     {
         return star.seqno == 0 && (std::string_view(star.name) == "Sun" || std::string_view(star.name) == "Sol");
@@ -19,6 +24,7 @@ namespace alienorum
         const char color = id[first_space - 1];
         if (std::string_view("bcwyorp").find(color) == std::string_view::npos) return false;
         auto magnitude = id.substr(0, first_space - 1);
+        const bool faint_primary = magnitude.size() == 2 && digit(magnitude.front());
         if (magnitude == "V")
         {
             if (color == 'p') return false;
@@ -29,7 +35,8 @@ namespace alienorum
             if (magnitude.empty() || magnitude.size() > 2 || magnitude.front() == '0' ||
                 !digit(magnitude.front()) || !digit(magnitude.back())) return false;
         }
-        else if (magnitude.size() != 1 || !digit(magnitude.front())) return false;
+        else if (magnitude.size() > 2 || !digit(magnitude.front()) || !digit(magnitude.back()) ||
+            (faint_primary && (magnitude.front() == '0' || color == 'p'))) return false;
 
         auto tail = id.substr(first_space + 1);
         if (tail.size() < 3) return false;
@@ -43,8 +50,19 @@ namespace alienorum
         if (tail.empty()) return true;
         if (tail.front() != ' ') return false;
         tail.remove_prefix(1);
-        if (!tail.empty() && tail.front() >= '1' && tail.front() <= '9')
+        if (!tail.empty() && tail.front() == 'x')
         {
+            tail.remove_prefix(1);
+            const auto hex = [&](char c) { return digit(c) || (c >= 'a' && c <= 'f'); };
+            if (tail.empty() || !hex(tail.front())) return false;
+            do { tail.remove_prefix(1); } while (!tail.empty() && hex(tail.front()));
+            if (tail.empty()) return true;
+            if (tail.front() != ' ') return false;
+            tail.remove_prefix(1);
+        }
+        else if (!tail.empty() && tail.front() >= '1' && tail.front() <= '9')
+        {
+            if (faint_primary) return false;
             do { tail.remove_prefix(1); } while (!tail.empty() && digit(tail.front()));
             if (tail.empty()) return true;
             if (tail.front() != ' ') return false;

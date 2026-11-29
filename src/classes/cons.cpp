@@ -6,6 +6,7 @@
 #include <fstream>
 #include <mutex>
 #include "alienorumid.h"
+#include "cat.h"
 #include "cons.h"
 #include "serial.h"
 #include "browncatalog.h"
@@ -436,6 +437,8 @@ void assign_catalog_component_ids(Star& primary)
     {
         auto* member = primary.multisys->get_member(slot);
         if (!member || member->deleted || member->multisys != primary.multisys) continue;
+        if (has_catalog_hash(member->alienorumid) && valid_alienorum_id(member->alienorumid) &&
+            member->alienorumid[member->alienorumid.find_last_of(' ') + 1] == 'x') continue;
         member->alienorumid = primary.alienorumid.empty() ? "" : primary.alienorumid + " " + slot;
     }
 }
@@ -502,6 +505,15 @@ ConsBins fill_alienorum_ids()
 {
     ConsBins bins;
     finalize_brown_catalog();
+    // The standalone cross-reference generator owns allocation once hashed IDs are present.
+    for (int i = 0; cels[i]; ++i)
+    {
+        if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
+        const auto& id = static_cast<Star*>(cels[i])->alienorumid;
+        if (!has_catalog_hash(id) || !valid_alienorum_id(id)) continue;
+        restore_catalog_component_ids();
+        return bins;
+    }
     constexpr int variable_bin = -31;
     for (int i = 0; cels[i]; ++i)
     {
@@ -522,7 +534,13 @@ ConsBins fill_alienorum_ids()
         int bin = std::isfinite(magnitude) && magnitude > -31 && magnitude < 51
             ? static_cast<int>(magnitude) : 20;
         if (bin < alienorum_magnitude_limit && catalog_id_variable(*star)) bin = variable_bin;
-        bins[cons][bin][get_color_code_from_temp(star->estimate_temperature())].push_back(star);
+        const auto& parameters = star->stellar_parameters;
+        const auto measurement = parameters.find("pastel_temperature");
+        const int lower = measurement == parameters.end() ? 0 : measurement->value("lower_k", 0);
+        const int upper = measurement == parameters.end() ? 0 : measurement->value("upper_k", 0);
+        const char color = CatalogReader::stellar_catalog_color(star->spectral_type[0], lower, upper,
+            get_color_code_from_temp(star->estimate_temperature()));
+        bins[cons][bin][color].push_back(star);
     }
 
     for (auto& [cons, magnitudes] : bins)

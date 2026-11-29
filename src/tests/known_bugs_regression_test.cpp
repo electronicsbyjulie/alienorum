@@ -221,9 +221,9 @@ TEST_F(KnownCatalogRegression, SessionChecklistStarsResolveInUserSearch)
 {
     for (const char* query : {
         "Proxima Centauri", "Rigil Kentaurus", "Toliman", "TOI-3835", "WD0743-336",
-        "WD0512+326", "HIP 85605", "WISE J0855-0714", "Atlas", "3b Tau 2 B",
-        "Xi Ursae Majoris", "HD93359 D", "Proxima b", "8r Lep 12", "6w Pup 7",
-        "9r Com 7 C", "5o Lib 4 D", "9o Vir 204 B", "WD0204-306", "WD0325+263",
+        "WD0512+326", "HIP 85605", "WISE J0855-0714", "Atlas", "3b Tau x4 B",
+        "Xi Ursae Majoris", "HD93359 D", "Proxima b", "7r Lep x3", "6w Pup x4",
+        "8r Com x27 C", "5o Lib x0b D", "9o Vir x519 B", "WD0204-306", "WD0325+263",
         "WD0858-220", "WD0509+168", "WD2159-754", "HIP 86961", "HIP 86963",
         "Epsilon Ceti", "Kappa Fornacis", "HD 254229", "HD 198477", "GJ 3331 A",
         "GJ 3728 B", "G 123-45", "G 194-47", "VHS 1256-1257", "2MASS J0213+3648"})
@@ -463,7 +463,7 @@ TEST_F(KnownCatalogRegression, BakedCatalogKeepsOneStarPerVerifiedCrossIdentific
 
 TEST_F(KnownCatalogRegression, VisibleAlienorumIdsFollowTheDocumentedFormat)
 {
-    const std::regex format(R"((V|-[1-9][0-9]?|[0-9])[bcwyorp] [A-Z][A-Za-z]{2}( [1-9][0-9]*)?( [B-Z])?)");
+    const std::regex format(R"((V|-[1-9][0-9]?|[0-9]|[1-9][0-9])[bcwyorp] [A-Z][A-Za-z]{2}( x[0-9a-f]+)?( [B-Z])?)");
     size_t numbered = 0, blank = 0;
     for (int index = 0; cels[index]; ++index)
     {
@@ -492,51 +492,57 @@ TEST_F(KnownCatalogRegression, VisibleAlienorumIdsFollowTheDocumentedFormat)
     EXPECT_GT(blank, 1000u);
 
     Star sample;
-    for (const char* bad : {"p-deadbeef", "U2eb4935ee7abc", "-26", "10p Vel 1", "4r Qqq", "4r Ori 0"})
+    for (const char* bad : {"p-deadbeef", "U2eb4935ee7abc", "-26", "10p Vel 1", "4r Qqq", "4r Ori 0",
+        "4r Ori x", "4r Ori xg", "4r Ori x4 C D"})
     {
         sample.alienorumid = bad;
         EXPECT_TRUE(shown_alienorum_id(sample).empty()) << bad;
     }
     sample.alienorumid = "6c And 17 B";
     EXPECT_EQ(shown_alienorum_id(sample), sample.alienorumid);
+    sample.alienorumid = "6c And x0 B";
+    EXPECT_EQ(shown_alienorum_id(sample), sample.alienorumid);
     EXPECT_TRUE(shown_alienorum_id(Planet()).empty());
 }
 
-TEST_F(KnownCatalogRegression, CetusVariablesUseRightAscensionAndLeaveNumericRanksContiguous)
+TEST_F(KnownCatalogRegression, CetusVariableAndNumericBinsUseUniquePublishedHashes)
 {
     const int first = find_object("36 G. Cet", true, 9e29, 1);
     const int second = find_object("Mira", true, 9e29, 1);
     ASSERT_GE(first, 0);
     ASSERT_GE(second, 0);
     EXPECT_LT(static_cast<Star*>(cels[first])->right_ascension, static_cast<Star*>(cels[second])->right_ascension);
-    EXPECT_EQ(shown_alienorum_id(*cels[first]), "Vr Cet 1");
-    EXPECT_EQ(shown_alienorum_id(*cels[second]), "Vr Cet 2");
-    EXPECT_EQ(find_object("Vr Cet 1", true, 9e29, 1), first);
-    EXPECT_EQ(find_object("Vr Cet 2", true, 9e29, 1), second);
-    ASSERT_GE(find_object("6r Cet 3", true, 9e29, 1), 0);
+    EXPECT_EQ(shown_alienorum_id(*cels[first]), "Vr Cet x0");
+    EXPECT_EQ(shown_alienorum_id(*cels[second]), "Vr Cet xb");
+    EXPECT_EQ(find_object("Vr Cet x0", true, 9e29, 1), first);
+    EXPECT_EQ(find_object("Vr Cet xb", true, 9e29, 1), second);
+    const int separate_bin = find_object("74 G. Cet", true, 9e29, 1);
+    ASSERT_GE(separate_bin, 0);
+    EXPECT_EQ(shown_alienorum_id(*cels[separate_bin]), "5r Cet xfd");
+    EXPECT_EQ(find_object("5r Cet xfd", true, 9e29, 1), separate_bin);
 
     for (const std::string prefix : {"Vr Cet", "6r Cet"})
     {
-        std::vector<int> ranks;
+        std::set<std::string> suffixes;
         for (int index = 0; cels[index]; ++index)
         {
             const auto* object = cels[index];
             if (object->deleted || object->typeclass() != class_star) continue;
             const auto id = shown_alienorum_id(*object);
             if (id.compare(0, prefix.size() + 1, prefix + " ") != 0) continue;
-            const auto rank = id.substr(prefix.size() + 1);
-            if (rank.find(' ') == std::string_view::npos && rank.front() >= '1' && rank.front() <= '9')
-                ranks.push_back(std::stoi(std::string(rank)));
+            const auto suffix = id.substr(prefix.size() + 1);
+            if (suffix.find(' ') != std::string_view::npos) continue;
+            EXPECT_TRUE(suffix.size() > 1 && suffix.front() == 'x' &&
+                suffix.find_first_not_of("0123456789abcdef", 1) == std::string_view::npos) << id;
+            EXPECT_TRUE(suffixes.emplace(suffix).second) << id;
         }
-        std::sort(ranks.begin(), ranks.end());
-        ASSERT_GE(ranks.size(), 2u);
-        for (size_t index = 0; index < ranks.size(); ++index) EXPECT_EQ(ranks[index], index + 1) << prefix;
+        EXPECT_GE(suffixes.size(), 2u) << prefix;
     }
 }
 
 TEST_F(KnownCatalogRegression, SearchBoxFindsPublishedGouldNames)
 {
-    const int target = find_object("Vr Cet 1", true, 9e29, 1);
+    const int target = find_object("Vr Cet x0", true, 9e29, 1);
     ASSERT_GE(target, 0);
     for (const char* query : {"36 G. Ceti", "36 G. Cet", "36 G Cet", "36g cet", "36 cet"})
     {

@@ -7,9 +7,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
-RANKED = re.compile(r"^(?:-?\d+|V)[bcwyor] [A-Za-z]{3}(?: \d+)?$")
+RANKED = re.compile(r"^(?:-?\d+|V)[bcwyorp] [A-Za-z]{3}(?: (?:\d+|x[0-9a-f]+))?$")
 BAKED_IDS = (("HD", 113, 119), ("HIP", 120, 126), ("Gaia", 513, 533))
-REFERENCE_IDS = (("HD", 58, 66), ("HIP", 50, 58), ("Gaia", 15, 35))
 
 
 def fields(row, columns):
@@ -23,6 +22,18 @@ def records(path):
     with path.open("rb") as source:
         yield from (row for row in source if row.strip() and not row.startswith(b"#"))
 
+def cross_reference_columns(header):
+    headings = list(re.finditer(rb"\S+", header))
+    return {heading.group().lstrip(b"#"): (heading.start(), following.start())
+            for heading, following in zip(headings, headings[1:])}
+
+
+def cross_reference_id(row, columns):
+    start, end = columns[b"Alienorum_ID"]
+    # Older snapshots put overflowing IDs in a separate tab-delimited field.
+    legacy_extension = row.partition(b"\t")[2].partition(b"\t")[0]
+    return legacy_extension or row[start:end].strip()
+
 
 def audit(catalogs, crosswalk):
     counts = Counter()
@@ -30,7 +41,8 @@ def audit(catalogs, crosswalk):
     hipparcos_ids = defaultdict(set)
     henry_draper_ids = set()
     for row in records(catalogs / "soles_alienorum.dat"):
-        name = row[:14].decode("ascii", errors="replace").strip()
+        extra = row[655:].partition(b"\tAID1\t")[2].partition(b"\t")[0]
+        name = (extra or row[:14]).decode("ascii", errors="replace").strip()
         for _, identifier in fields(row, (("HIP", 120, 126),)):
             hipparcos_ids[identifier].add(name)
         henry_draper_ids.update(identifier for _, identifier in fields(row, (("HD", 113, 119),)))
@@ -42,12 +54,16 @@ def audit(catalogs, crosswalk):
             index[identifier].add(key)
 
     for path in sorted((catalogs / "cross_ref").glob("*.dat")):
+        with path.open("rb") as source:
+            columns = cross_reference_columns(source.readline())
+        reference_ids = [(label, *columns[heading]) for label, heading in
+                         (("HD", b"HD"), ("HIP", b"HIP"), ("Gaia", b"Gaia_Source_ID"))]
         for row in records(path):
-            name = row[:15].decode("ascii", errors="replace").strip()
+            name = cross_reference_id(row, columns).decode("ascii", errors="replace").strip()
             if not RANKED.fullmatch(name):
                 continue
             counts["Cross-reference ranked primaries"] += 1
-            identifiers = list(fields(row, REFERENCE_IDS))
+            identifiers = list(fields(row, reference_ids))
             matches = set().union(*(index.get(identifier, set()) for identifier in identifiers))
             if len(matches) != 1:
                 counts["Cross-reference ambiguous or unmatched"] += 1

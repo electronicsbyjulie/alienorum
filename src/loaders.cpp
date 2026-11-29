@@ -2018,6 +2018,11 @@ void load_stuff()
     }
 
     associate_wd_color_identifiers(cels);
+    if (!file_exists(ihcfn.c_str()))
+    {
+        const int pastel_stars = cr.apply_pastel_temperatures(cels);
+        if (pastel_stars) std::cout << "Applied PASTEL temperatures to " << pastel_stars << " stars.\n";
+    }
 
     for (const std::string& favename : lfaves)
     {

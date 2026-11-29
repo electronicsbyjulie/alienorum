@@ -151,6 +151,9 @@ $(BIN)/benchmark_stellar_ages: tools/benchmark_stellar_ages.cpp src/classes/stel
 $(BIN)/rebuild_brown_dwarf_catalog: tools/rebuild_brown_dwarf_catalog.cpp $(OBJS)
 	$(CPP) tools/rebuild_brown_dwarf_catalog.cpp $(OBJS) $(CPPFLAGS) $(LIBS) -o $@
 
+$(BIN)/generate_crossref: tools/generate_crossref.cpp $(OBJS) | $(BIN)
+	$(CPP) $< $(OBJS) $(CPPFLAGS) $(LIBS) -o $@
+
 $(BIN)/audit_planet_classification: tools/audit_planet_classification.cpp $(OBJS)
 	$(CPP) tools/audit_planet_classification.cpp $(OBJS) $(CPPFLAGS) $(LIBS) -o $@
 

@@ -1,5 +1,6 @@
 #include "browncatalog.h"
 #include "alienorumid.h"
+#include "catalog_id_fields.h"
 #include "../catalog_lock_trace.h"
 #include "numeric.h"
 #include "exoplanetstatus.h"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <limits>
 #include <string_view>
+#include <charconv>
 #include <set>
 #include <string.h>
 #ifdef _WIN32
@@ -122,6 +124,7 @@ std::vector<std::string> known_catalog_names =
 #endif
     "SB9",
     "GCVS",
+    "PASTEL",
     "StellarRotation",
     "2MASS",
     "REGALADE",
@@ -6673,7 +6676,9 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
             << std::fixed << std::setprecision(2) << value;
         return out.str();
     };
-    put(1, 14, s->alienorumid);
+    if (s->alienorumid.size() <= 14 || !has_catalog_hash(s->alienorumid) ||
+        !valid_alienorum_id(s->alienorumid))
+        put(1, 14, s->alienorumid);
     put(16, 54, s->name);
     put(56, 65, s->RA_as_hms(0));
     put(67, 75, s->Decl_as_degms());
@@ -6703,10 +6708,13 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
     if (s->volumetric_mean_radius) put(257, 267, number(s->volumetric_mean_radius / solar_radius));
     if (s->temperature) put(269, 274, std::to_string(static_cast<int>(s->temperature)));
     if (s->sidereal_rotational_period) put(276, 285, number(s->sidereal_rotational_period / oneday, 3, false));
+    std::string_view parent_id;
     if (s->orbit)
     {
         const Orbit &orbit = *s->orbit;
-        if (orbit.center) put(287, 300, static_cast<Star*>(orbit.center)->alienorumid);
+        if (orbit.center) parent_id = static_cast<Star*>(orbit.center)->alienorumid;
+        if (parent_id.size() <= 14 || !has_catalog_hash(parent_id) || !valid_alienorum_id(parent_id))
+            put(287, 300, std::string(parent_id));
         if (orbit.period) put(302, 313, number(orbit.period / oneday, 5));
         if (orbit.semimajor_axis) put(315, 326, number(orbit.semimajor_axis / AU, 5));
         if (orbit.eccentricity) put(328, 339, number(orbit.eccentricity, 5, false));
@@ -6755,6 +6763,7 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
     put(570, 601, provenance_column(s->wd_color_source));
     put(603, 634, provenance_column(s->wd_temperature_source));
     put(636, 655, std::to_string(s->wd_color_revision));
+    append_extended_catalog_ids(line, s->alienorumid, parent_id);
     if (!extensions) return line;
     const auto link_key = [](const Star* object)
     {
@@ -7139,6 +7148,129 @@ bool alienorum::CatalogReader::bake_condensed_star_orbits()
     if (error) return false;
     condensed_star_orbits_loaded = true;
     return true;
+}
+
+static std::string pastel_identity(std::string name)
+{
+    name = trim(name);
+    if (name.compare(0, 3, "V* ") == 0) name.erase(0, 3);
+    else if (name.compare(0, 2, "* ") == 0) name.erase(0, 2);
+    std::string key;
+    for (unsigned char ch : name)
+        if (std::isalnum(ch) || ch == '+' || ch == '-') key += static_cast<char>(std::tolower(ch));
+    if (key.compare(0, 3, "alp") == 0 && key.size() == 6) key.replace(0, 3, "alf");
+    if (key.compare(0, 2, "gl") == 0 && key.size() > 2 && std::isdigit(static_cast<unsigned char>(key[2])))
+        key[1] = 'j';
+    return key;
+}
+
+size_t alienorum::CatalogReader::read_PASTEL_catalog()
+{
+    std::ifstream input("catalogs/PASTEL/pastel.dat");
+    pastel_entries.clear();
+    size_t count = 0;
+    for (std::string row; std::getline(input, row);)
+    {
+        if (row.size() < 205 || row.front() == '#') continue;
+        const auto key = pastel_identity(row.substr(0, 33));
+        const auto reference = trim(row.substr(204, 19));
+        double kelvin = 0, error = 0;
+        if (key.empty() || reference.empty() || !parse_numeric_value(row.substr(140, 5), kelvin) ||
+            !std::isfinite(kelvin) || kelvin <= 0)
+            continue;
+        if (!parse_numeric_value(row.substr(146, 5), error) || !std::isfinite(error) || error < 0)
+            error = 0;
+        pastel_entries[key].push_back({static_cast<int>(kelvin), static_cast<int>(error), reference});
+        ++count;
+    }
+    return count;
+}
+
+std::optional<alienorum::CatalogReader::PastelEstimate> alienorum::CatalogReader::find_pastel_temperature(
+    const std::vector<std::string>& aliases) const
+{
+    std::map<std::string, const PastelMeasurement*> by_publication;
+    for (const auto& alias : aliases)
+    {
+        const auto entry = pastel_entries.find(pastel_identity(alias));
+        if (entry == pastel_entries.end()) continue;
+        for (const auto& measure : entry->second)
+        {
+            auto [existing, inserted] = by_publication.emplace(measure.reference, &measure);
+            if (!inserted && measure.error > 0 &&
+                (!existing->second->error || measure.error < existing->second->error))
+                existing->second = &measure;
+        }
+    }
+    if (by_publication.empty()) return std::nullopt;
+    std::vector<const PastelMeasurement*> measurements;
+    for (const auto& [reference, measurement] : by_publication)
+        measurements.push_back(measurement);
+    std::sort(measurements.begin(), measurements.end(), [](const auto* a, const auto* b)
+    {
+        if (a->kelvin != b->kelvin) return a->kelvin < b->kelvin;
+        return a->reference > b->reference;
+    });
+    const auto& representative = *measurements[measurements.size() / 2];
+    return PastelEstimate{representative,
+        std::min(measurements.front()->kelvin, representative.kelvin - representative.error),
+        std::max(measurements.back()->kelvin, representative.kelvin + representative.error),
+        measurements.size()};
+}
+
+char alienorum::CatalogReader::spectral_catalog_color(char spectral_class)
+{
+    switch (spectral_class)
+    {
+        case 'O': case 'B': return 'b';
+        case 'A': return 'c';
+        case 'F': return 'w';
+        case 'G': return 'y';
+        case 'K': return 'o';
+        case 'M': return 'r';
+        case 'L': case 'T': case 'Y': return 'p';
+        default: return 0;
+    }
+}
+
+char alienorum::CatalogReader::stellar_catalog_color(char spectral_class, int lower, int upper, char fallback)
+{
+    const char spectral = spectral_catalog_color(spectral_class);
+    if (spectral == 'p') return spectral;
+    if (lower > 0 && get_color_code_from_temp(lower) == get_color_code_from_temp(upper))
+        return get_color_code_from_temp(lower);
+    return spectral ? spectral : lower > 0 ? get_color_code_from_temp((lower + upper) / 2.0) : fallback;
+}
+
+int alienorum::CatalogReader::apply_pastel_temperatures(CelestialObject** objects)
+{
+    if (!objects || (pastel_entries.empty() && !read_PASTEL_catalog())) return 0;
+    int updated = 0;
+    for (int index = 1; objects[index] && !abort_load; ++index)
+    {
+        if (objects[index]->deleted || objects[index]->typeclass() != class_star) continue;
+        auto& star = *static_cast<Star*>(objects[index]);
+        std::vector<std::string> aliases = {star.name};
+        if (star.get_component() <= 'A')
+        {
+            aliases.insert(aliases.end(), star.catalog_aliases.begin(), star.catalog_aliases.end());
+            aliases.emplace_back(star.Bayer);
+            aliases.emplace_back(star.Gliese);
+            if (star.HD) aliases.emplace_back("HD " + std::to_string(star.HD));
+            if (star.HIP) aliases.emplace_back("HIP " + std::to_string(star.HIP));
+            if (star.HR) aliases.emplace_back("HR " + std::to_string(star.HR));
+        }
+        const auto measured = find_pastel_temperature(aliases);
+        if (!measured) continue;
+        star.temperature = measured->representative.kelvin;
+        star.stellar_parameters["pastel_temperature"] =
+        {
+            {"reference", measured->representative.reference}, {"uncertainty_k", measured->representative.error},
+            {"lower_k", measured->lower}, {"upper_k", measured->upper}, {"publications", measured->publications}
+        };
+        ++updated;
+    }
+    return updated;
 }
 
 int alienorum::CatalogReader::apply_gaia_astrometry(CelestialObject** cels)
@@ -7683,7 +7815,8 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         Star *s = new Star();
         s->epoch = catalog_j2000;
         read_field_onebased(buffer, 1, 14, field);
-        const std::string record_id = trim(field);
+        const auto [extended_id, extended_parent] = extended_catalog_ids(std::string_view(buffer, record_length));
+        const std::string record_id = extended_id.empty() ? trim(field) : std::string(extended_id);
         if (valid_alienorum_id(record_id)) s->alienorumid = record_id;
 
         read_field_onebased(buffer, 16, 54, field);
@@ -7737,7 +7870,14 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         s->WD = trim(field);
         if (record_length > 655)
         {
+            std::string clean_record;
             const char* cursor = buffer + 655;
+            if (!extended_id.empty() || !extended_parent.empty())
+            {
+                clean_record.assign(buffer, record_length);
+                erase_extended_catalog_ids(clean_record);
+                cursor = clean_record.c_str() + 655;
+            }
             const auto token = [&cursor](std::string& value)
             {
                 while (std::isspace(static_cast<unsigned char>(*cursor))) ++cursor;
@@ -8066,7 +8206,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         if (!s->sidereal_rotational_period) s->sidereal_rotational_period = oneday*25;
 
         read_field_onebased(buffer, 287, 300, field);
-        str = trim(field);
+        str = extended_parent.empty() ? trim(field) : std::string(extended_parent);
         if (str.size())
         {
             s->orbit = new Orbit();

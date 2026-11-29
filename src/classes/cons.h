@@ -47,6 +47,7 @@ bool is_reference_vantage(const std::string& name);
 Constellation* identify_cons_from_coords(double RA, double Decl);
 Constellation* identify_designated_cons_of_star(const Star* star);
 Constellation* identify_cons_of_star(Star* s);
+char get_color_code_from_temp(double tempK);
 ConsBins fill_alienorum_ids();
 Star* catalog_id_primary(Star& star);
 void assign_catalog_component_ids(Star& primary);
