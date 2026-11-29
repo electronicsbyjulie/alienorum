@@ -10,7 +10,7 @@ void enter_model_view();
 bool observer_supports_view(ViewMode mode);
 bool observer_supports_earth_up();
 // Return the object selected by this click, or -1.
-int identify_object_under_cursor(ImGuiIO &io);
+int identify_object_under_cursor(ImGuiIO &io, float scene_offset = 0);
 bool scene_accepts_mouse(const ImGuiIO& io);
 struct SystemViewClicks
 {

@@ -165,8 +165,9 @@ alienorum::Star* stellar_display_target(alienorum::Star* component);
 void draw_galaxy_band();     // the disc the viewer is standing inside, wrapped across the sky
 void draw_objects();
 void draw_system_view();
-void draw_sunclock();
-void draw_view_title();
+void draw_sunclock(float scene_offset = 0);
+float view_scene_offset();
+void draw_view_title(float scene_offset = 0);
 void find_horizon();
 float horizon_background_clip_y();
 void draw_local_rings();
@@ -176,7 +177,7 @@ void draw_sky_gradient();
 void draw_cons_lines();
 void draw_coordinate_axes();
 void draw_cached_labels();
-void draw_mouse_cursor(ImGuiIO &io);
+void draw_mouse_cursor(ImGuiIO &io, float scene_offset = 0);
 
 bool draw_cloudy_sky();
 
@@ -193,6 +194,7 @@ void reap_released_objects();
 // of a light source's disc is hidden from the *observer* right now, which is what dims the
 // daylight, brings the stars out, and finally uncovers the corona.
 void refresh_eclipse_casters();
+void invalidate_eclipse_casters();
 double eclipse_obscuration(CelestialObject *light);
 
 // The other side of the same coin: how much of its star's light a body is receiving where it

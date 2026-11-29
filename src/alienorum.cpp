@@ -517,6 +517,7 @@ int main (int argc, char** argv)
     SystemViewClicks system_view_clicks;
     bool resumed_from_minimize = false;
     GLuint universe_load_backdrop = 0;
+    SceneFramebuffer scene_framebuffer;
     const auto advance_clock = [](double elapsed)
     {
         vmfr = velocity.magnitude() * target_frame_rate;
@@ -561,6 +562,8 @@ int main (int argc, char** argv)
         alienorum::CatalogLock catalog_lock(catalog_mutex, alienorum::CatalogLockSite::frame);
         const bool loading_frame = !load_completed.load() || is_reloading.load() || splash;
         bool scene_drawn = false;
+        float scene_offset = 0;
+        int scene_offset_pixels = 0;
         auto frame_began = std::chrono::steady_clock::now();
         if (hide_mouse && (!is_mouse_over_window || dragging) && !splash
             && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
@@ -751,6 +754,14 @@ int main (int argc, char** argv)
             if (whtbkgd) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0), ImVec2(dispcx*2,dispcy*2), rgba_apply_redlight(IM_COL32(255,255,255,255)));
             set_viewer_location_and_plane();
             compute_object_draw_coordinates();
+            const float menu_offset = view_scene_offset();
+            if (menu_offset > 0 && scene_framebuffer.prepare(
+                int(io.DisplaySize.x * io.DisplayFramebufferScale.x),
+                int(io.DisplaySize.y * io.DisplayFramebufferScale.y)))
+            {
+                scene_offset_pixels = int(std::lround(menu_offset * io.DisplayFramebufferScale.y));
+                scene_offset = scene_offset_pixels / io.DisplayFramebufferScale.y;
+            }
             ExoConsGenerator::update_frame();
             surface_phase_seek_budget_ms = io.DeltaTime >= .1f ? 40 : 20;
             Planet::update_surface_phases();
@@ -770,7 +781,7 @@ int main (int argc, char** argv)
             bool earth_clouds_shown = false;
             if (is_surface_map_view(view_mode))
             {
-                draw_sunclock();
+                draw_sunclock(scene_offset);
                 if (view_mode == vm_sunclock && show_clouds && whereami == iamhome && iamhome >= 0 && cels[iamhome]
                     && cels[iamhome]->has_eumetsat_clouds()) earth_clouds_shown = true;
             }
@@ -805,7 +816,7 @@ int main (int argc, char** argv)
                 }
                 draw_cached_labels();
             }
-            draw_view_title();
+            draw_view_title(scene_offset);
 
             publish_regenerated_clouds();
             if (earth_clouds_shown) refresh_earth_clouds();
@@ -862,9 +873,9 @@ int main (int argc, char** argv)
                 }
                 if (!ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !ImGui::IsMouseDown(2))
                 {
-                    draw_mouse_cursor(io);
+                    draw_mouse_cursor(io, scene_offset);
                 }
-                const int clicked_object = identify_object_under_cursor(io);
+                const int clicked_object = identify_object_under_cursor(io, scene_offset);
                 if (view_mode == vm_system) system_click_target = clicked_object;
             }
 
@@ -876,7 +887,7 @@ int main (int argc, char** argv)
 
             if (is_dbl_click && is_surface_map_view(view_mode) && whereami >= 0)
             {
-                viewer_lat = (double)(dispcy - io.MousePos.y) * sclk_scale + altitude;
+                viewer_lat = (double)(dispcy - (io.MousePos.y - scene_offset)) * sclk_scale + altitude;
                 viewer_lon = (double)(io.MousePos.x - dispcx) * sclk_scale + azimuth;
                 azimuth = (viewer_lat > 0) ? _pi : 0;
                 altitude = _pi / 10;
@@ -1187,7 +1198,7 @@ int main (int argc, char** argv)
         if (loading_frame) catalog_lock.unlock();
         const bool capture_snapshot = scene_drawn && take_snapshot;
         const bool capture_scene = capture_snapshot && snapshot_without_interface;
-        ImDrawList* scene = capture_scene ? ImGui::GetBackgroundDrawList() : nullptr;
+        ImDrawList* scene = (capture_scene || scene_offset_pixels) ? ImGui::GetBackgroundDrawList() : nullptr;
         ImGui::Render();
         ImDrawData* frame = ImGui::GetDrawData();
         const int framebuffer_width = (int)(frame->DisplaySize.x * frame->FramebufferScale.x);
@@ -1195,7 +1206,7 @@ int main (int argc, char** argv)
         glViewport(0, 0, framebuffer_width, framebuffer_height);
         glClearColor(background.x * background.w, background.y * background.w, background.z * background.w, background.w);
         glClear(GL_COLOR_BUFFER_BIT);
-        render_snapshot_frame(*frame, scene, [&]()
+        scene_framebuffer.present(*frame, scene, scene_offset_pixels, capture_scene, [&]()
         {
             if (!capture_snapshot || framebuffer_width <= 0 || framebuffer_height <= 0) return;
             auto time_t_now = (time_t)simnow;
@@ -1400,6 +1411,7 @@ int main (int argc, char** argv)
     ImGui::DestroyContext();
 
     glDeleteTextures(1, &universe_load_backdrop);
+    scene_framebuffer.release();
     SDL_GL_DeleteContext(gl_context);
     SDL_DestroyWindow(window);
     // A stalled audio worker retains SDL ownership until process exit.

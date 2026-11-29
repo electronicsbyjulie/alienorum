@@ -176,8 +176,9 @@ static void toggle_tentative_exoplanets()
     viewchanged = true;
 }
 
-int identify_object_under_cursor(ImGuiIO& io)
+int identify_object_under_cursor(ImGuiIO& io, float scene_offset)
 {
+    const float mouse_y = io.MousePos.y - scene_offset;
     if (view_mode != vm_system && trackidx >= 0 && trackidx == whereami) trackidx = -1;
     int i;
     const auto system_target = [](int index)
@@ -213,18 +214,18 @@ int identify_object_under_cursor(ImGuiIO& io)
 
         const bool hit_bounds = cels[i]->drawnxmin < cels[i]->drawnxmax
             && io.MousePos.x > cels[i]->drawnxmin && io.MousePos.x < cels[i]->drawnxmax
-            && io.MousePos.y > cels[i]->drawnymin && io.MousePos.y < cels[i]->drawnymax;
+            && mouse_y > cels[i]->drawnymin && mouse_y < cels[i]->drawnymax;
         bool disc_hit = false;
         if (hit_bounds && priority > 0)
         {
             const double x = (2 * io.MousePos.x - cels[i]->drawnxmin - cels[i]->drawnxmax)
                 / (cels[i]->drawnxmax - cels[i]->drawnxmin);
-            const double y = (2 * io.MousePos.y - cels[i]->drawnymin - cels[i]->drawnymax)
+            const double y = (2 * mouse_y - cels[i]->drawnymin - cels[i]->drawnymax)
                 / (cels[i]->drawnymax - cels[i]->drawnymin);
             disc_hit = x * x + y * y <= 1;
         }
         if (hit_bounds || (abs(io.MousePos.x - cels[i]->drawnx) < threshold
-            && abs(io.MousePos.y - cels[i]->drawny) < threshold))
+            && abs(mouse_y - cels[i]->drawny) < threshold))
         {
             // Prioritize by brightness.
             double lmag = vmag_cache[i];
@@ -234,7 +235,7 @@ int identify_object_under_cursor(ImGuiIO& io)
             else if (cels[i]->label_shown) lmag -= 5;               // Prioritize labeled objects.
             if (std::isnan(lmag)) lmag = INFINITY;
 
-            const double dx = io.MousePos.x - cels[i]->drawnx, dy = io.MousePos.y - cels[i]->drawny;
+            const double dx = io.MousePos.x - cels[i]->drawnx, dy = mouse_y - cels[i]->drawny;
             const double distance_squared = dx * dx + dy * dy;
             const int target = lsysonly || disc_hit ? i : system_target(i);
             const bool resolved_siblings = cursor_source >= 0 && target != is_an_obj_under_cursor &&
@@ -276,7 +277,7 @@ int identify_object_under_cursor(ImGuiIO& io)
         double threshold = 3 / zoom;
         if (is_surface_map_view(view_mode) && whereami >= 0)
         {
-            double mlat = lat_from_y(io.MousePos.y - dispcy) * fiftyseven, mlon = lon_from_x(io.MousePos.x - dispcx) * fiftyseven, dlat, dlon, r, br = 1e29;
+            double mlat = lat_from_y(mouse_y - dispcy) * fiftyseven, mlon = lon_from_x(io.MousePos.x - dispcx) * fiftyseven, dlat, dlon, r, br = 1e29;
 
             if (mlon >  180) mlon -= 360;
             if (mlon < -180) mlon += 360;
@@ -642,29 +643,33 @@ void show_menu()
                 process_key_cmd_char('_');
                 menu_clicked = true;
             }
-            for (ViewMode mode : {vm_sunclock, vm_bumpmap, vm_thermal})
+            if (ImGui::BeginMenu("View Mode"))
             {
-                if (ImGui::MenuItem(vmtext[mode], next_surface_map_view(view_mode) == mode ? "$" : nullptr,
-                    view_mode == mode, observer_supports_view(mode)))
+                for (ViewMode mode : {vm_sunclock, vm_bumpmap, vm_thermal})
                 {
-                    enter_surface_map_view(mode);
+                    if (ImGui::MenuItem(vmtext[mode], next_surface_map_view(view_mode) == mode ? "$" : nullptr,
+                        view_mode == mode, observer_supports_view(mode)))
+                    {
+                        enter_surface_map_view(mode);
+                        menu_clicked = true;
+                    }
+                }
+                if (ImGui::MenuItem(vmtext[3], "\\", view_mode == vm_skymap, observer_supports_view(vm_skymap)))
+                {
+                    process_key_cmd_char('\\');
                     menu_clicked = true;
                 }
-            }
-            if (ImGui::MenuItem(vmtext[3], "\\", view_mode == vm_skymap, observer_supports_view(vm_skymap)))
-            {
-                process_key_cmd_char('\\');
-                menu_clicked = true;
-            }
-            if (ImGui::MenuItem(vmtext[4], "Ctrl+V", view_mode == vm_system, observer_supports_view(vm_system)))
-            {
-                process_key_cmd_ctrl_char('v');
-                menu_clicked = true;
-            }
-            if (ImGui::MenuItem(vmtext[vm_model], ":", view_mode == vm_model, whereami >= 0))
-            {
-                enter_model_view();
-                menu_clicked = true;
+                if (ImGui::MenuItem(vmtext[4], "Ctrl+V", view_mode == vm_system, observer_supports_view(vm_system)))
+                {
+                    process_key_cmd_ctrl_char('v');
+                    menu_clicked = true;
+                }
+                if (ImGui::MenuItem(vmtext[vm_model], ":", view_mode == vm_model, whereami >= 0))
+                {
+                    enter_model_view();
+                    menu_clicked = true;
+                }
+                ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Viewer Plane"))
             {
@@ -1124,55 +1129,59 @@ void process_key_cmd_char(char c)
         case '8': azimuth = _pi; viewchanged = true; break;                // look south, or away from equinox
 
         case '+':
-        if (view_mode == vm_horizon && observer_supports_view(vm_horizon))
         {
-            set_viewer_surface_location(true);
-            velocity = Point();
-        }
-        if (view_mode == vm_model)
-        {
-            view_mode = vm_spaceship;
-            set_viewer_location_and_plane();
-        }
-        vm = velocity.magnitude();
-        vmfr = vm * target_frame_rate;
-        if (vmfr > 1e100)
-        {
-            // In Trek, the fastest possible warp is warp 10.
-            // But that doesn't make for impressive spaceflights.
-            // How about we set the limit to warp 1 googol?
-            // Besides, go much faster than that and the app crashes.
-            velocity.scale(speed_of_light * 1e100 / target_frame_rate);
-        }
-        else if (vm)
-        {
-            const bool sublight = vm <= speed_of_light / target_frame_rate;
-            velocity.scale(vm + velocity_increment(vm, 0.5));
-            preserve_sublight_velocity(sublight);
-        }
-        else
-        {
-            velocity.x =  sin(azimuth+azimuth_correction) * cos(altitude) * 1000;
-            velocity.z =  cos(azimuth+azimuth_correction) * cos(altitude) * 1000;
-            velocity.y =  sin(altitude) * 1000;
-            velocity = to_viewer_plane(velocity, -1);
-            if (whereami >= 0)
+            const bool surface_launch = view_mode == vm_horizon && observer_supports_view(vm_horizon);
+            if (surface_launch)
             {
-                if (view_mode == vm_spaceship || view_mode == vm_skymap)
-                {
-                    Point fromsurf = velocity;
-                    fromsurf.scale(velocity.magnitude() + cels[whereami]->get_equatorial_radius());
-                    here.local_position += fromsurf;
-                }
-                took_off_from = whereami;
-                tookoff_countdown = 5;
+                begin_surface_departure();
+                velocity = Point();
             }
-            whereami = -1;
-            viewer_locale = "";
-            if (view_mode == vm_horizon) view_mode = vm_spaceship;
+            if (view_mode == vm_model)
+            {
+                view_mode = vm_spaceship;
+                set_viewer_location_and_plane();
+            }
+            vm = velocity.magnitude();
+            vmfr = vm * target_frame_rate;
+            if (vmfr > 1e100)
+            {
+                // In Trek, the fastest possible warp is warp 10.
+                // But that doesn't make for impressive spaceflights.
+                // How about we set the limit to warp 1 googol?
+                // Besides, go much faster than that and the app crashes.
+                velocity.scale(speed_of_light * 1e100 / target_frame_rate);
+            }
+            else if (vm)
+            {
+                const bool sublight = vm <= speed_of_light / target_frame_rate;
+                velocity.scale(vm + velocity_increment(vm, 0.5));
+                preserve_sublight_velocity(sublight);
+            }
+            else
+            {
+                const double launch_pitch = surface_launch ? std::max(0.0, altitude) : altitude;
+                velocity.x =  sin(azimuth+azimuth_correction) * cos(launch_pitch) * 1000;
+                velocity.z =  cos(azimuth+azimuth_correction) * cos(launch_pitch) * 1000;
+                velocity.y =  sin(launch_pitch) * 1000;
+                velocity = to_viewer_plane(velocity, -1);
+                if (whereami >= 0)
+                {
+                    if (view_mode == vm_spaceship || view_mode == vm_skymap)
+                    {
+                        Point fromsurf = velocity;
+                        fromsurf.scale(velocity.magnitude() + cels[whereami]->get_equatorial_radius());
+                        here.local_position += fromsurf;
+                    }
+                    took_off_from = whereami;
+                    tookoff_countdown = 5;
+                }
+                whereami = -1;
+                viewer_locale = "";
+                if (view_mode == vm_horizon) view_mode = vm_spaceship;
+            }
+            viewchanged = true;
+            break;
         }
-        viewchanged = true;
-        break;
 
         case '.':
         {

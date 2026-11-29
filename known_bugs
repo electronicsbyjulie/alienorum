@@ -1,7 +1,7 @@
 
-The menu obscures any text at the top of the view that reads "Sky map for [object]" or "System view for [star]". We should move screen contents down a line when menus are shown and there is top text. - THIS IS NOT FIXED. The text moves down (and I fixed the resulting overlapping text in thermal mode - see snapshots, and good catch on including all the $ modes) however now the text obscures part of the map. I asked you to move THE SCREEN CONTENTS when the menu is open - that means MAPS, STARS, GRIDS, DISCS, EVERYTHING - not just the first row of text!
+Tracking does not keep objects centered in sky map view.
 
+Sky map view shows bizarre speckling around the Sun and ringed planets. See snapshot. The planets should all be points, and the Sun should be a disc a few pixels wide.
 
-When taking off from a surface using + or the menu item, the camera starts out below the object's surface until it clears. It should start out from the viewer's eye height above the local surface, accounting for oblateness/len/wid/hei and bump maps. - THIS IS NOT FIXED. I found a clue as to why it's happening: taking off from the morning terminator reproduces the bug, in which the blue wireframe grid can be seen rising above and englufing the camera, while taking off from the evening terminator correctly shows the Earth dropping lower into the frame but exposes a different bug: Earth's disc disappears before it moves fully offscreen.
-
+Moon does not appear at all in sky map, unless selected, if it would be drawn in about the leftmost third of the frame.
 

@@ -174,6 +174,33 @@ void set_viewer_surface_location(bool also_set_plane)
     viewchanged = true;
 }
 
+namespace
+{
+    struct SurfaceDeparture
+    {
+        CelestialObject* body = nullptr;
+        CelestialLocation origin;
+        double time = 0;
+        double light_time = 0;
+        double radius_at_launch = 0;
+    };
+
+    SurfaceDeparture departure;
+
+    double correct_light_time(const CelestialObject* body, double seconds)
+    {
+        return body == departure.body ? departure.light_time : seconds;
+    }
+}
+
+void begin_surface_departure()
+{
+    set_viewer_surface_location(true);
+    auto* body = cels[whereami];
+    const double radius = here.distance_to(body->location);
+    departure = {body, body->location, simnow, radius / speed_of_light, radius};
+}
+
 bool go_to_celestial_object(int index)
 {
     if (!cels || index < 0 || index >= ncelobjs || !cels[index] || cels[index]->deleted) return false;
@@ -564,7 +591,9 @@ namespace
 
 void invalidate_frame_objects()
 {
-    frame_objects().dirty = true;
+    auto& objects = frame_objects();
+    if (!objects.dirty) invalidate_eclipse_casters();
+    objects.dirty = true;
 }
 
 const std::vector<int>& frame_object_candidates()
@@ -680,7 +709,8 @@ bool compute_object_location(CelestialObject* cel, bool* relative_valid)
     cel->tmprel = Point(tmp);
     mark_relative(true);
     double viewer_distance = cel->tmprel.magnitude();
-    double light_travel_time = system_object || view_mode == vm_model ? 0 : viewer_distance / speed_of_light;
+    double light_travel_time = system_object || view_mode == vm_model ? 0
+        : correct_light_time(cel, viewer_distance / speed_of_light);
     double AU_zoomed_squared = AU*AU*zoom*zoom;
 
     // Nothing about this depends on cel, but the dialogs call this function on a single object
@@ -807,6 +837,48 @@ bool compute_object_location(CelestialObject* cel, bool* relative_valid)
     return true;
 }
 
+static CelestialObject* follow_departing_surface()
+{
+    if (!departure.body) return nullptr;
+    if (whereami >= 0 || view_mode != vm_spaceship || took_off_from < 0 || took_off_from >= ncelobjs
+        || cels[took_off_from] != departure.body || departure.body->deleted || !velocity.magnitude()
+        || velocity.magnitude() * target_frame_rate >= speed_of_light)
+    {
+        departure = {};
+        return nullptr;
+    }
+
+    auto* body = departure.body;
+    std::vector<CelestialObject*> lineage{body};
+    while (lineage.back()->orbit && lineage.back()->orbit->center && lineage.size() < 32)
+    {
+        lineage.push_back(lineage.back()->orbit->center);
+    }
+    for (auto i = lineage.rbegin(); i != lineage.rend(); ++i)
+    {
+        compute_object_location(*i);
+    }
+
+    // Carry the exact change in the apparent center during local ascent. The orbit
+    // advances between frames even when the camera has just left the surface.
+    auto center_change = body->location - departure.origin;
+    const Point drift(center_change);
+    here.local_position += drift;
+    const double elapsed = simnow - departure.time;
+    const double clearance = here.distance_to(body->location) - departure.radius_at_launch;
+    if (elapsed > 0 && clearance >= std::max(1000.0, .01 * departure.radius_at_launch))
+    {
+        velocity += drift * (1 / (elapsed * target_frame_rate));
+        departure = {};
+    }
+    else
+    {
+        departure.origin = body->location;
+        departure.time = simnow;
+    }
+    return body;
+}
+
 void compute_object_draw_coordinates()
 {
     num_stars_in_box = 0;
@@ -874,6 +946,9 @@ void compute_object_draw_coordinates()
         }
     }
 
+    const auto* departure_body = follow_departing_surface();
+    if (!departure_body && tookoff_countdown > 0 && !--tookoff_countdown) took_off_from = -1;
+
     if (redo_proper_motions) refresh_star_visibilities();
 
     prepare_frame_objects();
@@ -888,7 +963,8 @@ void compute_object_draw_coordinates()
         i = index;
         if (cels[i]->deleted) continue;
         bool relative_valid = false;
-        const bool updated = compute_object_location(cels[i], performance_enabled(13) ? &relative_valid : nullptr);
+        const bool updated = cels[i] == departure_body
+            || compute_object_location(cels[i], performance_enabled(13) ? &relative_valid : nullptr);
         const bool cached_visible_star = (performance_enabled(8) ? objects.classes[i] : cels[i]->typeclass()) == class_star &&
             static_cast<Star*>(cels[i])->tmp_vis_flag;
         if (!updated && !cached_visible_star) continue;
@@ -919,7 +995,7 @@ void compute_object_draw_coordinates()
         for (int index : objects.candidates)
         {
             const auto cls = (performance_enabled(8) ? objects.classes[index] : cels[index]->typeclass());
-            if (!cels[index]->deleted && (cls == class_planet || cls == class_moon))
+            if (!cels[index]->deleted && cels[index] != departure_body && (cls == class_planet || cls == class_moon))
                 compute_object_location(cels[index]);
         }
     }

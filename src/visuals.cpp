@@ -417,6 +417,7 @@ struct EclipseCandidate
     double radius;
 };
 static std::vector<EclipseCandidate> eclipse_candidates;
+static bool eclipse_candidate_order_valid = false;
 
 CelestialObject *eclipsed_light = nullptr;
 double eclipsed_fraction = 0;
@@ -718,16 +719,21 @@ double eclipse_illumination(CelestialObject *cel)
     return fmax(lit, 1e-12);
 }
 
+void invalidate_eclipse_casters()
+{
+    eclipse_candidates.clear();
+    eclipse_candidate_order_valid = false;
+}
+
 void refresh_eclipse_casters()
 {
 #if !ALIENORUM_GPU_SPHERES
-    eclipse_candidates.clear();
+    invalidate_eclipse_casters();
     return;                     // only the GPU impostor path shades eclipses
 #else
     static std::vector<EclipseCandidate> scratch;
     static std::vector<EclipseCandidate> previous;
     static std::vector<size_t> slots;
-    static bool valid = false;
     const bool indexed = performance_enabled(7);
     auto& output = indexed ? scratch : eclipse_candidates;
     output.clear();
@@ -762,7 +768,7 @@ void refresh_eclipse_casters()
 
     if (indexed)
     {
-        bool unchanged = valid && previous.size() == scratch.size();
+        bool unchanged = eclipse_candidate_order_valid && previous.size() == scratch.size();
         for (size_t i = 0; unchanged && i < scratch.size(); ++i)
             unchanged = previous[i].obj == scratch[i].obj && previous[i].lightcen == scratch[i].lightcen;
         if (unchanged)
@@ -772,7 +778,7 @@ void refresh_eclipse_casters()
         }
         eclipse_candidates = scratch;
     }
-    else valid = false;
+    else eclipse_candidate_order_valid = false;
 
     // Grouped by light source, so that everything downstream can take the slice belonging to one
     // star instead of walking the whole list -- see candidates_for_light(). The order within a
@@ -782,7 +788,7 @@ void refresh_eclipse_casters()
         [](const EclipseCandidate &a, const EclipseCandidate &b) { return a.lightcen < b.lightcen; });
     if (indexed)
     {
-        valid = true;
+        eclipse_candidate_order_valid = true;
         previous = scratch;
         slots.resize(scratch.size());
         std::unordered_map<CelestialObject*, size_t> positions;
@@ -1539,7 +1545,7 @@ void release_universe_objects()
     // Rebuilt from scratch by refresh_eclipse_casters() at the top of every
     // compute_object_draw_coordinates(), but it is holding pointers right now -- this runs
     // mid-frame, from inside draw_objects().
-    eclipse_candidates.clear();
+    invalidate_eclipse_casters();
 
     last_xplored_cen = last_neighb_cen = nullptr;
 
@@ -1708,12 +1714,6 @@ int draw_sphere(CelestialObject* cel, double arad)
             }
         }
     }
-    else if (tookoff_countdown)
-    {
-        tookoff_countdown--;
-        if (!tookoff_countdown) took_off_from = -1;
-    }
-
     cel->drawnxmin = cel->drawnxmax = cel->drawnx;
     cel->drawnymin = cel->drawnymax = cel->drawny;
     if (sphresolution < 0.001/sphere_quality) sphresolution = 0.001/sphere_quality;
@@ -5572,8 +5572,22 @@ static float view_title_top()
     return menu ? static_cast<float>(menu_ht) : 0.0f;
 }
 
-void draw_view_title()
+static const CelestialObject* view_title_object()
 {
+    if (view_mode == vm_system) return mycenobj;
+    if (view_mode != vm_skymap && !is_surface_map_view(view_mode)) return nullptr;
+    return cels && whereami >= 0 && whereami < ncelobjs ? cels[whereami] : nullptr;
+}
+
+float view_scene_offset()
+{
+    return view_title_object() ? view_title_top() : 0.0f;
+}
+
+void draw_view_title(float scene_offset)
+{
+    const auto* object = view_title_object();
+    if (!object) return;
     const char* prefix = nullptr;
     switch (view_mode)
     {
@@ -5584,12 +5598,9 @@ void draw_view_title()
         case vm_thermal: prefix = "thermal map for "; break;
         default: return;
     }
-    const auto* object = view_mode == vm_system ? mycenobj
-        : (cels && whereami >= 0 && whereami < ncelobjs ? cels[whereami] : nullptr);
-    if (!object) return;
 
     const std::string title = std::string(prefix) + object->name;
-    const float top = view_title_top();
+    const float top = view_title_top() - scene_offset;
     auto* draw = ImGui::GetBackgroundDrawList();
     const ImU32 background = rgba_apply_redlight(whtbkgd ? IM_COL32_WHITE : IM_COL32_BLACK);
     const ImU32 foreground = rgba_apply_redlight(whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE);
@@ -5601,12 +5612,12 @@ void draw_view_title()
     draw->AddText(ImVec2(5, top + 5), foreground, title.c_str());
 }
 
-static void draw_bump_map_surface(Map* map)
+static void draw_bump_map_surface(Map* map, float scene_offset)
 {
     auto* draw = ImGui::GetBackgroundDrawList();
     if (!map || !map->has_bump_data())
     {
-        draw->AddText(ImVec2(5, view_title_top() + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No bump map available");
+        draw->AddText(ImVec2(5, view_title_top() - scene_offset + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No bump map available");
         return;
     }
 
@@ -5648,7 +5659,7 @@ static void draw_bump_map_surface(Map* map)
     }
 }
 
-static void draw_thermal_map_surface(CelestialObject* body)
+static void draw_thermal_map_surface(CelestialObject* body, float scene_offset)
 {
     constexpr int width = 256, height = 128;
     static std::array<float, width * height> samples;
@@ -5665,7 +5676,7 @@ static void draw_thermal_map_surface(CelestialObject* body)
     const double reference = star ? star->thermal_reference_temperature() : body->temperature;
     if (!planetary && (!star || !std::isfinite(reference) || reference <= 0))
     {
-        draw->AddText(ImVec2(5, view_title_top() + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No temperature estimate available");
+        draw->AddText(ImVec2(5, view_title_top() - scene_offset + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No temperature estimate available");
         return;
     }
 
@@ -5713,7 +5724,7 @@ static void draw_thermal_map_surface(CelestialObject* body)
     }
     if (!std::isfinite(coldest))
     {
-        draw->AddText(ImVec2(5, 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No temperature estimate available");
+        draw->AddText(ImVec2(5, view_title_top() - scene_offset + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No temperature estimate available");
         return;
     }
 
@@ -5762,13 +5773,13 @@ static void draw_thermal_map_surface(CelestialObject* body)
 
     const auto range = (star ? "Estimated photosphere  " : "") + std::to_string(std::lround(coldest))
         + " to " + std::to_string(std::lround(hottest)) + " K";
-    const float top = view_title_top();
+    const float top = view_title_top() - scene_offset;
     draw->AddText(ImVec2(306, top+6), IM_COL32_BLACK, range.c_str());
     draw->AddText(ImVec2(305, top+5), IM_COL32_WHITE, range.c_str());
 }
 
 ViewMode last_vmode = vm_spaceship;
-void draw_sunclock()
+void draw_sunclock(float scene_offset)
 {
     if (whereami < 0 || whereami >= ncelobjs || !cels[whereami]) return;
 
@@ -5784,8 +5795,8 @@ void draw_sunclock()
 
     if (view_mode == vm_bumpmap || view_mode == vm_thermal)
     {
-        if (view_mode == vm_bumpmap) draw_bump_map_surface(cel->surf_map);
-        else draw_thermal_map_surface(cel);
+        if (view_mode == vm_bumpmap) draw_bump_map_surface(cel->surf_map, scene_offset);
+        else draw_thermal_map_surface(cel, scene_offset);
     }
     else
     {
@@ -11673,10 +11684,11 @@ void draw_cached_labels()
     labels2draw.clear();
 }
 
-void draw_mouse_cursor(ImGuiIO& io)
+void draw_mouse_cursor(ImGuiIO& io, float scene_offset)
 {
     if (!hide_mouse || (frames_without_mousemove > 203) || !cels[1]) return;
 
+    const float mouse_y = io.MousePos.y - scene_offset;
     cursor_size = (int)io.DisplaySize.x/99;
     circle_size = cursor_size / 2.5;
 
@@ -11691,42 +11703,42 @@ void draw_mouse_cursor(ImGuiIO& io)
     {
         // top
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x - circle_size, io.MousePos.y - circle_size*2 + (i-1)*_cursor_fade),
-            ImVec2(io.MousePos.x, io.MousePos.y - cursor_size - circle_size + (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x - circle_size, mouse_y - circle_size*2 + (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x, mouse_y - cursor_size - circle_size + (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x + circle_size, io.MousePos.y - circle_size*2 + (i-1)*_cursor_fade),
-            ImVec2(io.MousePos.x, io.MousePos.y - cursor_size - circle_size + (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x + circle_size, mouse_y - circle_size*2 + (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x, mouse_y - cursor_size - circle_size + (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
 
         // left
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x - circle_size*2 + (i-1)*_cursor_fade, io.MousePos.y - circle_size),
-            ImVec2(io.MousePos.x - cursor_size - circle_size + (i-1)*_cursor_fade, io.MousePos.y),
+            ImVec2(io.MousePos.x - circle_size*2 + (i-1)*_cursor_fade, mouse_y - circle_size),
+            ImVec2(io.MousePos.x - cursor_size - circle_size + (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x - circle_size*2 + (i-1)*_cursor_fade, io.MousePos.y + circle_size),
-            ImVec2(io.MousePos.x - cursor_size - circle_size + (i-1)*_cursor_fade, io.MousePos.y),
+            ImVec2(io.MousePos.x - circle_size*2 + (i-1)*_cursor_fade, mouse_y + circle_size),
+            ImVec2(io.MousePos.x - cursor_size - circle_size + (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
 
         // bottom
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x - circle_size, io.MousePos.y + circle_size*2 - (i-1)*_cursor_fade),
-            ImVec2(io.MousePos.x, io.MousePos.y + cursor_size + circle_size - (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x - circle_size, mouse_y + circle_size*2 - (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x, mouse_y + cursor_size + circle_size - (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x + circle_size, io.MousePos.y + circle_size*2 - (i-1)*_cursor_fade),
-            ImVec2(io.MousePos.x, io.MousePos.y + cursor_size + circle_size - (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x + circle_size, mouse_y + circle_size*2 - (i-1)*_cursor_fade),
+            ImVec2(io.MousePos.x, mouse_y + cursor_size + circle_size - (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
 
         // right
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x + circle_size*2 - (i-1)*_cursor_fade, io.MousePos.y + circle_size),
-            ImVec2(io.MousePos.x + cursor_size + circle_size - (i-1)*_cursor_fade, io.MousePos.y),
+            ImVec2(io.MousePos.x + circle_size*2 - (i-1)*_cursor_fade, mouse_y + circle_size),
+            ImVec2(io.MousePos.x + cursor_size + circle_size - (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
         ImGui::GetBackgroundDrawList()->AddLine(
-            ImVec2(io.MousePos.x + circle_size*2 - (i-1)*_cursor_fade, io.MousePos.y - circle_size),
-            ImVec2(io.MousePos.x + cursor_size + circle_size - (i-1)*_cursor_fade, io.MousePos.y),
+            ImVec2(io.MousePos.x + circle_size*2 - (i-1)*_cursor_fade, mouse_y - circle_size),
+            ImVec2(io.MousePos.x + cursor_size + circle_size - (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
     }
 }

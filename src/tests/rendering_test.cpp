@@ -8741,6 +8741,169 @@ TEST_F(RenderingRegressionTest, DiscScatteringIncludesMoonsAndPreservesGiantAndC
     }
 }
 
+TEST_F(RenderingRegressionTest, TitledViewsMoveTheSceneBelowTheMenu)
+{
+    auto* star = make_star("Scene target");
+    set(whereami, star->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(star));
+    set(menu, true);
+    set(menu_ht, 0);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    set(view_mode, vm_spaceship);
+    SceneFramebuffer target;
+    ASSERT_TRUE(target.prepare(render_width, render_height));
+    auto pixel = [&](int x, int y)
+    {
+        std::array<unsigned char, 4> color{};
+        glReadPixels(x, render_height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, color.data());
+        return color;
+    };
+
+    show_menu();
+    EXPECT_FLOAT_EQ(view_scene_offset(), 0);
+    const int offset = menu_ht;
+    ASSERT_GT(offset, 12);
+    for (const auto mode : {vm_skymap, vm_system, vm_sunclock, vm_bumpmap, vm_thermal})
+    {
+        SCOPED_TRACE(mode);
+        view_mode = mode;
+        EXPECT_FLOAT_EQ(view_scene_offset(), offset);
+    }
+
+    view_mode = vm_skymap;
+    auto* scene = ImGui::GetBackgroundDrawList();
+    scene->AddRectFilled(ImVec2(10, 26), ImVec2(25, 35), IM_COL32(255, 0, 0, 255));
+    SphereImpostorInput disc{};
+    disc.cz = 6;
+    disc.r = disc.axis_x = disc.axis_y = disc.axis_z = 1;
+    disc.basisX[0] = disc.basisY[1] = 1;
+    disc.fallback_color = IM_COL32(0, 255, 0, 255);
+    disc.self_luminous = true;
+    disc.daylight_tint[0] = disc.daylight_tint[1] = disc.daylight_tint[2] = 1;
+    impostor_begin_frame();
+    ASSERT_TRUE(queue_sphere_impostor(disc, 1, 145, 50, 45, nullptr, nullptr, nullptr, nullptr));
+    ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(65, 40), ImVec2(80, 47), IM_COL32(0, 0, 255, 255));
+    ImGui::Render();
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    target.present(*ImGui::GetDrawData(), scene, offset, true, [&]()
+    {
+        EXPECT_GT(pixel(15, 29)[0], 240);
+        EXPECT_GT(pixel(145, 50)[1], 200);
+        EXPECT_EQ(pixel(70, 43)[2], 0);
+    });
+    EXPECT_EQ(pixel(15, 29)[0], 0);
+    EXPECT_GT(pixel(15, 29 + offset)[0], 240);
+    EXPECT_EQ(pixel(145, 50)[1], 0);
+    EXPECT_GT(pixel(145, 50 + offset)[1], 200);
+    EXPECT_GT(pixel(70, 43)[2], 240);
+    EXPECT_EQ(pixel(70, 43 + offset)[2], 0);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    target.release();
+    ImGui::NewFrame();
+}
+
+TEST_F(RenderingRegressionTest, DepartingEarthClearsBothTerminatorsAndKeepsItsVisibleLimb)
+{
+    auto* sun = make_star("Sun");
+    sun->distance = 0;
+    sun->cenobj = sun;
+    sun->looked_for_maps = true;
+    auto* earth = make_planet(sun, "Earth");
+    earth->looked_for_maps = true;
+    earth->oblateness = 1.0 / 298.257;
+    earth->sidereal_rotational_period = 86164;
+    earth->orbit->epoch = J2000;
+    earth->orbit->mean_anomaly = 0;
+    double magnitudes[2] = {}, radii[2] = {}, blooms[2] = {};
+    bool discs[2] = {};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(radii));
+    set(bloomrad_cache, static_cast<double*>(blooms));
+    set(discinstead, static_cast<bool*>(discs));
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(whereami, -1);
+    set(trackidx, -1);
+    set(selected, -1);
+    set(vplane_mode, vplane_local);
+    set(show_localsys, true);
+    set(show_orbits, false);
+    set(show_labels, false);
+    set(lbl_localsys, false);
+    set(label_favestars, false);
+    set(viewer_lat, 0.0);
+    set(viewer_lon, 0.0);
+    set(viewer_eye_height, 2.0);
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(npaz, 0.0);
+    set(npdummy.location, CelestialLocation{});
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(simnow, double(J2000_TIME_T));
+    const double step = 1.0 / 60;
+    const double radius = earth->get_equatorial_radius();
+
+    for (double side : {-1.0, 1.0})
+    {
+        SCOPED_TRACE(side);
+        simnow = J2000_TIME_T;
+        whereami = earth->seqno;
+        view_mode = vm_horizon;
+        viewer_lon = side * half_pi;
+        altitude = 25 * fiftyseventh;
+        velocity = {};
+        earth->update_location(simnow);
+        set_viewer_surface_location(true);
+        compute_object_draw_coordinates();
+        // The Sun is near the horizon at both starting points.
+        auto solar_location = sun->location - earth->location;
+        const Point solar = to_viewer_plane(Point(solar_location));
+        EXPECT_NEAR(solar.y / solar.magnitude(), 0, .001);
+        process_key_cmd_char('+');
+        ASSERT_EQ(view_mode, vm_spaceship);
+        ASSERT_EQ(whereami, -1);
+        double prior_clearance = 0;
+        int prior_limb_pixels = render_height + 1, peak_limb_pixels = 0;
+        bool saw_exit = false;
+        for (int frame = 0; frame < 112; ++frame)
+        {
+            // Both the planet and the camera advance between rendered frames.
+            simnow += step;
+            compute_object_draw_coordinates();
+            const double clearance = here.distance_to(earth->location) - radius;
+            EXPECT_GE(clearance, viewer_eye_height - .001) << frame;
+            EXPECT_GT(clearance, prior_clearance) << frame;
+            prior_clearance = clearance;
+            impostor_begin_frame();
+            draw_objects();
+            const auto pixels = render();
+            ImGui::NewFrame();
+            int limb_pixels = 0;
+            for (int y = 0; y < render_height; ++y)
+            {
+                const size_t offset = (y * render_width + render_width / 2) * 4;
+                if (pixels[offset] || pixels[offset + 1] || pixels[offset + 2]) ++limb_pixels;
+            }
+            EXPECT_LE(limb_pixels, prior_limb_pixels + 1) << frame;
+            peak_limb_pixels = std::max(peak_limb_pixels, limb_pixels);
+            if (peak_limb_pixels > 0 && !limb_pixels)
+            {
+                EXPECT_LE(prior_limb_pixels, 3);
+                saw_exit = true;
+            }
+            prior_limb_pixels = limb_pixels;
+            here.local_position += viewer_displacement(velocity, step);
+        }
+        EXPECT_GE(peak_limb_pixels, 8);
+        EXPECT_TRUE(saw_exit);
+        whereami = earth->seqno;
+        view_mode = vm_horizon;
+        compute_object_draw_coordinates();
+    }
+}
+
 TEST_F(RenderingRegressionTest, FileMenuSnapshotIncludesTheSceneAndInterface)
 {
     verify_file_menu_snapshot(0, false);
@@ -9249,6 +9412,60 @@ TEST_F(RenderingRegressionTest, GpuDiscRendersFromJustAboveAnEllipsoidsPole)
     ImGui::NewFrame();
     input.cz = .99;
     EXPECT_FALSE(queue_sphere_impostor(input, 1, dispcx, dispcy, dispcx, nullptr, nullptr, nullptr, nullptr));
+}
+
+TEST_F(RenderingRegressionTest, DepartingPlanetLimbStaysVisibleWithItsCenterBehindTheCamera)
+{
+    SphereImpostorInput input{};
+    input.r = input.axis_x = input.axis_y = input.axis_z = earth_radius;
+    input.atmosphere_height = 50000;
+    input.basisX[0] = input.basisY[1] = 1;
+    input.fallback_color = IM_COL32_WHITE;
+    input.night_illum = 1;
+    input.daylight_tint[0] = input.daylight_tint[1] = input.daylight_tint[2] = 1;
+    const double pitch = 8 * fiftyseventh;
+
+    // Sample a shallow climb through the point where the padded draw bounds
+    // stop spanning the entire viewport, then through the true limb exit.
+    for (double height : {100000.0, 200000.0, 300000.0, 420000.0, 650000.0})
+    {
+        SCOPED_TRACE(height);
+        const double distance = earth_radius + height;
+        input.cy = -distance * cos(pitch);
+        input.cz = -distance * sin(pitch);
+        impostor_begin_frame();
+        queue_sphere_impostor(input, 1, dispcx, dispcy, dispcx, nullptr, nullptr, nullptr, nullptr);
+        const auto pixels = render();
+        ImGui::NewFrame();
+
+        int hits = 0;
+        for (int y = 0; y < render_height; ++y)
+        {
+            const double slope = (dispcy - y - .5) / dispcx;
+            const double along_ray = (input.cy * slope + input.cz) / hypot(slope, 1.0);
+            const bool forward = along_ray > 0;
+            const double cross_track = abs(input.cy - input.cz * slope) / hypot(slope, 1.0);
+            const size_t offset = ((render_height - 1 - y) * render_width + render_width / 2) * 4;
+            // Sample clear hits and misses. The antialiased edge covers fractional pixels.
+            if (forward && cross_track < earth_radius - 15000)
+            {
+                EXPECT_GT(pixels[offset], 200) << y;
+                ++hits;
+            }
+            if (!forward || cross_track > earth_radius + 15000)
+            {
+                EXPECT_LT(pixels[offset], 15) << y;
+            }
+        }
+        if (height <= 300000)
+        {
+            EXPECT_GT(hits, 0);
+        }
+        if (height == 650000)
+        {
+            EXPECT_EQ(hits, 0);
+        }
+    }
 }
 
 TEST_F(RenderingRegressionTest, GpuSphereUsesProjectedSkyRows)
@@ -10505,6 +10722,36 @@ TEST_F(RenderingRegressionTest, EclipseCollectionRefreshesPhysicalEditsAndMember
     EXPECT_LT(eclipse_illumination(receiver), .01);
     selected = -1;
     invalidate_frame_objects();
+    refresh_eclipse_casters();
+    EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
+}
+
+TEST_F(RenderingRegressionTest, DeletingAnObjectRetiresItsCachedEclipseShadow)
+{
+#if !ALIENORUM_GPU_SPHERES
+    GTEST_SKIP() << "GPU sphere shading is disabled.";
+#endif
+    auto* source = make_star("Eclipse source");
+    source->cenobj = source;
+    auto* receiver = make_planet(source, "Receiver");
+    auto* caster = make_planet(source, "Removable caster");
+    receiver->location.local_position = Point(AU, 0, 0);
+    caster->location.local_position = Point(AU - 1e8, 0, 0);
+    caster->volumetric_mean_radius = 4 * earth_radius;
+    caster->user_added = true;
+    set(mycenobj, static_cast<CelestialObject*>(source));
+    set(selected, caster->seqno);
+    set(trackidx, -1);
+    set(editidx, -1);
+    set(num_planets, 2);
+    set(viewchanged, false);
+    refresh_eclipse_casters();
+    ASSERT_LT(eclipse_illumination(receiver), .01);
+
+    process_key_delete();
+    ASSERT_TRUE(caster->deleted);
+    EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
+
     refresh_eclipse_casters();
     EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
 }

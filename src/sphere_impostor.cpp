@@ -1173,7 +1173,13 @@ void main()
             double c = cos(alpha);
             double tu = cu*c - cw*s;
             double tw = cu*s + cw*c;
-            double v = (tw > 1e-6) ? (tu / tw) * lzoom : (tu >= 0 ? kFiniteBound : -kFiniteBound) * lzoom;
+            // When the cone crosses the camera plane, forward rays extend
+            // toward infinity on the center's side. A rear tangent can point
+            // across the axis and give the wrong sign for that unbounded edge.
+            const double slope = tw > 0
+                ? std::clamp(tu / tw, -kFiniteBound, kFiniteBound)
+                : std::copysign(kFiniteBound, u);
+            double v = slope * lzoom;
             if (flip_sign) v = -v;
             vals[i] = v;
         }
