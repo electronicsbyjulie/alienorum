@@ -5762,8 +5762,9 @@ static void draw_thermal_map_surface(CelestialObject* body)
 
     const auto range = (star ? "Estimated photosphere  " : "") + std::to_string(std::lround(coldest))
         + " to " + std::to_string(std::lround(hottest)) + " K";
-    draw->AddText(ImVec2(6, 26), IM_COL32_BLACK, range.c_str());
-    draw->AddText(ImVec2(5, 25), IM_COL32_WHITE, range.c_str());
+    const float top = view_title_top();
+    draw->AddText(ImVec2(306, top+6), IM_COL32_BLACK, range.c_str());
+    draw->AddText(ImVec2(305, top+5), IM_COL32_WHITE, range.c_str());
 }
 
 ViewMode last_vmode = vm_spaceship;
