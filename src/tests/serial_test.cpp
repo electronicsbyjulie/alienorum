@@ -951,6 +951,65 @@ TEST_F(SerializationTest, F2LoadsDefaultUniverseWithoutChangingCatalogLoadingMod
     std::filesystem::remove_all(root);
 }
 
+TEST_F(SerializationTest, UniverseImportKeepsPollingWhileTheWorkerWaitsForTheCatalog)
+{
+    StartupShortcutState startup;
+    splash = false;
+    load_completed = true;
+    is_reloading = false;
+    done = abort_load = false;
+    const auto path = temp_universe("background_import");
+    struct RestoreImport
+    {
+        std::string path;
+        std::string universe = load_univ, error = file_command_error;
+        ~RestoreImport()
+        {
+            finish_universe_load();
+            file_command_error = error;
+            load_univ = universe;
+            std::filesystem::remove(path);
+        }
+    } restore{path};
+    auto* host = make_star("Background import primary");
+    auto* world = make_planet(host, "Background import world");
+    write_file("background_import", {{"primary", host->to_json()}, {"world", world->to_json()}});
+    delete_the_universe();
+    load_univ = "previous.univ";
+    {
+        const std::lock_guard<std::recursive_mutex> lock(catalog_mutex);
+        queue_universe_load(path);
+        EXPECT_TRUE(update_universe_load());
+        EXPECT_TRUE(update_universe_load());
+        EXPECT_EQ(ncelobjs, 0);
+        EXPECT_EQ(load_univ, "previous.univ");
+    }
+    const auto poll_until_complete = []()
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (update_universe_load())
+        {
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    };
+    ASSERT_TRUE(poll_until_complete());
+    EXPECT_EQ(load_univ, std::filesystem::path(path).filename().string());
+    EXPECT_TRUE(file_command_error.empty()) << file_command_error;
+    EXPECT_EQ(ncelobjs, 2);
+    world = static_cast<Planet*>(find_loaded("Background import world"));
+    ASSERT_NE(world, nullptr);
+    EXPECT_EQ(world->get_light_center(), find_loaded("Background import primary"));
+
+    queue_universe_load(path + ".missing");
+    ASSERT_TRUE(poll_until_complete());
+    EXPECT_EQ(load_univ, std::filesystem::path(path).filename().string());
+    EXPECT_NE(file_command_error.find("Universe file not found"), std::string::npos);
+    EXPECT_EQ(ncelobjs, 2);
+    delete_the_universe();
+}
+
 TEST_F(SerializationTest, SplashF2WaitsForCatalogCompletionAndLoadsOnlyOnce)
 {
     StartupShortcutState startup;

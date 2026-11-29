@@ -1,0 +1,13 @@
+
+Clicking File -> Save Snapshot does not save a snapshot of the view; it saves a mostly blank image containing only the menu.
+
+File -> Save Snapshot Without Interface saves a blank image.
+
+Loading a universe appears to hang for a few minutes, until it succeeds and then the program becomes responsive again. We should load universe files in a background worker thread and display a progress bar.
+
+Clouds are not always blending with surface texture maps in generated extragalactic planets. For an example, load the F096960 universe, go to F-256705, allow the default texture generation, and view planets g and h in system view and spaceship view.
+
+Objects in Loaded Universes dialog allows the header to scroll with the data and does not say what each object is, e.g. star, planet, etc.
+
+Reload Constellations from outside the 10 l.y. heliocentric bubble erases exocons lines and does not restore them.
+

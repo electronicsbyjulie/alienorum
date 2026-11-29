@@ -87,6 +87,7 @@ namespace alienorum
         static bool check_should_generate_for(Star* sys_star, std::string& vantage_name_out);
         static void generate_constellations(Star* sys_star, std::vector<Constellation>& out_cons);
         static void start_generation_for(Star* sys_star);
+        static void wait_for_generation();
         static void update_frame();
         static bool current_vantage_pending();
         static void generate_all_synchronous(Star* sys_star);

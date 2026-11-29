@@ -130,9 +130,21 @@ CelestialObject::~CelestialObject()
     ringx_map = nullptr;
 }
 
+bool CelestialObject::clouds_are_transparent() const
+{
+    if (transparent_clouds) return true;
+    if (overcast || !surf_map || !uses_rocky_map(type) || !cloud_map || !cloud_map->procedurally_generated) return false;
+
+    // Fictional systems can save a world before its first cloud texture exists.
+    const auto* host = const_cast<CelestialObject*>(this)->get_light_center();
+    return host && host->typeclass() == class_star && static_cast<const Star*>(host)->fictional_origin.is_object()
+        && cloud_map->cloud_texture_has_gaps();
+}
+
 Map* CelestialObject::get_day_map()
 {
-    if (show_clouds && transparent_clouds && surf_map)
+    const bool transparent = clouds_are_transparent();
+    if (show_clouds && transparent && surf_map)
     {
         if (cloud_map && cloud_map->is_complete())
         {
@@ -164,7 +176,7 @@ Map* CelestialObject::get_day_map()
         return surf_map ? surf_map : cloud_map;
     }
 
-    if (transparent_clouds && surf_map && (!cloud_map || !cloud_map->is_complete()))
+    if (transparent && surf_map && (!cloud_map || !cloud_map->is_complete()))
     {
         return surf_map;
     }
@@ -186,7 +198,7 @@ void CelestialObject::update_texture_color()
 
     Map* map = cloud_map && cloud_map->is_complete() ? cloud_map : surf_map;
     Map composite(this);
-    if (transparent_clouds && surf_map && surf_map->is_complete() && cloud_map && cloud_map->is_complete()
+    if (clouds_are_transparent() && surf_map && surf_map->is_complete() && cloud_map && cloud_map->is_complete()
         && composite.create_merged_day(surf_map, cloud_map)) map = &composite;
     if (!map || !map->is_complete()) return;
     const double measured = map->texture_bv(this);
@@ -228,7 +240,7 @@ Map* CelestialObject::get_night_map()
 {
     if (night_map && surf_map) night_map->update_night_phase(surf_map);
     Map* source = surface_night_map();
-    if (show_clouds && transparent_clouds && cloud_map && cloud_map->is_complete() && (source || uses_rocky_map(type)))
+    if (show_clouds && clouds_are_transparent() && cloud_map && cloud_map->is_complete() && (source || uses_rocky_map(type)))
     {
         if (!merged_night_map || merged_night_cloud_gen != cloud_map->gen || merged_night_map_gen != (source ? source->gen : 0))
         {
@@ -2552,6 +2564,23 @@ Map::~Map()
         delete[] bump_data;
         bump_data = nullptr;
     }
+}
+
+namespace
+{
+    constexpr unsigned char opaque_cloud_floor = 179;
+}
+
+bool Map::cloud_texture_has_gaps()
+{
+    if (!is_complete()) return false;
+    if (cloud_gap_generation != gen)
+    {
+        cached_cloud_gaps = std::any_of(red_data, red_data + image_width * image_height,
+            [](unsigned char opacity) { return opacity < opaque_cloud_floor; });
+        cloud_gap_generation = gen;
+    }
+    return cached_cloud_gaps;
 }
 
 double Map::mean_cloud_opacity()
@@ -5658,10 +5687,12 @@ bool Map::generate_water_cloud_map(CelestialObject *cel)
 
     // A transparency-capable texture can still form a globally obscuring deck.
     // Require every pixel to reach 70% opacity; clear gaps retain patchy blending.
-    p->transparent_clouds = minimum_opacity < 179;
+    p->transparent_clouds = minimum_opacity < opaque_cloud_floor;
     p->overcast = !p->transparent_clouds;
     procedurally_generated = true;
     touch_gen();
+    cached_cloud_gaps = p->transparent_clouds;
+    cloud_gap_generation = gen;
     return true;
 }
 

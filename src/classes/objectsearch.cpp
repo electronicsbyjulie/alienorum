@@ -39,20 +39,6 @@ namespace
         return registry.tokens.emplace(object, ++registry.sequence).first->second;
     }
 
-    std::string type_name(const CelestialObject& object)
-    {
-        switch (object.typeclass())
-        {
-            case class_star: return "star";
-            case class_planet: return "planet";
-            case class_moon: return "moon";
-            case class_satellite: return "satellite";
-            case class_comet: return "comet";
-            case class_galaxy: return "galaxy";
-            default: return "object";
-        }
-    }
-
     ObjectSearchMatch describe(CelestialObject& object)
     {
         ObjectSearchMatch match;
@@ -60,7 +46,7 @@ namespace
         match.address = &object;
         match.primary_name = object.name;
         match.name = object.name;
-        match.type = type_name(object);
+        match.type = object_type_name(object);
         if (object.typeclass() == class_star)
         {
             const auto& star = static_cast<const Star&>(object);
@@ -215,6 +201,20 @@ namespace
     {
         return std::tie(a.relative_distance, a.distance, a.name, a.type, a.parent, a.primary_name, a.index)
             < std::tie(b.relative_distance, b.distance, b.name, b.type, b.parent, b.primary_name, b.index);
+    }
+}
+
+const char* alienorum::object_type_name(const CelestialObject& object)
+{
+    switch (object.typeclass())
+    {
+        case class_star: return "star";
+        case class_planet: return "planet";
+        case class_moon: return "moon";
+        case class_satellite: return "satellite";
+        case class_comet: return "comet";
+        case class_galaxy: return "galaxy";
+        default: return "object";
     }
 }
 

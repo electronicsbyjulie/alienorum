@@ -2685,12 +2685,17 @@ namespace alienorum
         return true;
     }
 
-    void ExoConsGenerator::reset()
+    void ExoConsGenerator::wait_for_generation()
     {
         if (worker_thread.joinable())
         {
             worker_thread.join();
         }
+    }
+
+    void ExoConsGenerator::reset()
+    {
+        wait_for_generation();
         is_thread_running = false;
         thread_cons_ready = false;
         pending_cons.clear();

@@ -1725,10 +1725,10 @@ void process_pending_universe_load()
     if (!pending_default_universe || !load_completed.load() || is_reloading.load() || splash) return;
     pending_default_universe = false;
     const auto path = default_universe_path();
-    if (load_universe(path, &file_command_error))
+    if (window) queue_universe_load(path);
+    else if (load_universe(path, &file_command_error))
     {
         load_univ = path;
-        if (window) SDL_SetWindowTitle(window, (path + " - Alienorum").c_str());
     }
 }
 

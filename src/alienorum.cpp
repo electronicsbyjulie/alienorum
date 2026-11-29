@@ -1,5 +1,6 @@
 #include "catalog_lock_trace.h"
 #include "snapshot_io.h"
+#include "snapshot_frame.h"
 #include "windowidle.h"
 #include "fictionalstars_ui.h"
 
@@ -122,27 +123,12 @@ bool save_snapshot_png(const std::string& filename, int width, int height)
     if (width <= 0 || height <= 0) return false;
     establish_project_root();
     std::vector<unsigned char> pixels(size_t(width) * height * 3);
+    GLint pack_alignment;
+    glGetIntegerv(GL_PACK_ALIGNMENT, &pack_alignment);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    glPixelStorei(GL_PACK_ALIGNMENT, pack_alignment);
     return alienorum::save_snapshot_pixels(filename, width, height, std::move(pixels));
-}
-
-static void render_draw_lists(const ImDrawData& frame, int first, int end)
-{
-    if (first == end) return;
-
-    ImDrawData layer;
-    layer.Valid = frame.Valid;
-    layer.DisplayPos = frame.DisplayPos;
-    layer.DisplaySize = frame.DisplaySize;
-    layer.FramebufferScale = frame.FramebufferScale;
-    layer.OwnerViewport = frame.OwnerViewport;
-    layer.Textures = frame.Textures;
-    for (int i = first; i < end; ++i)
-    {
-        layer.AddDrawList(frame.CmdLists[i]);
-    }
-    ImGui_ImplOpenGL3_RenderDrawData(&layer);
 }
 
 int main (int argc, char** argv)
@@ -539,8 +525,43 @@ int main (int argc, char** argv)
     };
     while (!done)
     {
+        if (update_universe_load())
+        {
+            SDL_SetCursor(default_cursor);
+            SDL_Event event;
+            while (SDL_PollEvent(&event))
+            {
+                ImGui_ImplSDL2_ProcessEvent(&event);
+                if (event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT
+                    && event.window.event == SDL_WINDOWEVENT_CLOSE && event.window.windowID == SDL_GetWindowID(window)))
+                {
+                    abort_load = true;
+                    done = true;
+                }
+            }
+            if (done) break;
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplSDL2_NewFrame();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            if (ImGui::Begin("Loading Universe", nullptr, ImGuiWindowFlags_AlwaysAutoResize
+                | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+            {
+                ImGui::TextUnformatted(universe_load_status());
+                ImGui::ProgressBar(-static_cast<float>(ImGui::GetTime()), ImVec2(320, 0));
+            }
+            ImGui::End();
+            ImGui::Render();
+            glClearColor(0.03f, 0.04f, 0.08f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            SDL_GL_SwapWindow(window);
+            SDL_Delay(16);
+            continue;
+        }
         alienorum::CatalogLock catalog_lock(catalog_mutex, alienorum::CatalogLockSite::frame);
         const bool loading_frame = !load_completed.load() || is_reloading.load() || splash;
+        bool scene_drawn = false;
         auto frame_began = std::chrono::steady_clock::now();
         if (hide_mouse && (!is_mouse_over_window || dragging) && !splash
             && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
@@ -721,10 +742,11 @@ int main (int argc, char** argv)
             {
                 just_clicked_menu = true;
             }
-            if (menu_clicked || splash)
+            if (!draw_snapshot_scene(menu_clicked, take_snapshot, splash))
             {
                 goto _render;                       // Prevent click-selecting object behind menu and prevent crash if user reloads constellations.
             }
+            scene_drawn = true;
 
             dispcx = (int)io.DisplaySize.x / 2;
             dispcy = (int)io.DisplaySize.y / 2;
@@ -1204,26 +1226,19 @@ int main (int argc, char** argv)
         // The splash draw data contains no catalog objects. GPU presentation can
         // block, so allow the loader to publish rows while this frame is rendered.
         if (loading_frame) catalog_lock.unlock();
-        const bool capture_scene = take_snapshot && snapshot_without_interface;
+        const bool capture_snapshot = scene_drawn && take_snapshot;
+        const bool capture_scene = capture_snapshot && snapshot_without_interface;
         ImDrawList* scene = capture_scene ? ImGui::GetBackgroundDrawList() : nullptr;
         ImGui::Render();
         ImDrawData* frame = ImGui::GetDrawData();
-        glViewport(0, 0, (int)io.DisplaySize.x, (int)io.DisplaySize.y);
+        const int framebuffer_width = (int)(frame->DisplaySize.x * frame->FramebufferScale.x);
+        const int framebuffer_height = (int)(frame->DisplaySize.y * frame->FramebufferScale.y);
+        glViewport(0, 0, framebuffer_width, framebuffer_height);
         glClearColor(background.x * background.w, background.y * background.w, background.z * background.w, background.w);
         glClear(GL_COLOR_BUFFER_BIT);
-        // Capture the scene and its overlays before drawing the windows.
-        const int scene_lists = capture_scene && frame->CmdListsCount && frame->CmdLists[0] == scene ? 1 : 0;
-        if (capture_scene)
+        render_snapshot_frame(*frame, scene, [&]()
         {
-            render_draw_lists(*frame, 0, scene_lists);
-        }
-        else
-        {
-            ImGui_ImplOpenGL3_RenderDrawData(frame);
-        }
-        if (take_snapshot)
-        {
-            if (loading_frame) catalog_lock.lock();
+            if (!capture_snapshot || framebuffer_width <= 0 || framebuffer_height <= 0) return;
             auto time_t_now = (time_t)simnow;
 
             const char* snapdir = "snapshots";
@@ -1267,18 +1282,13 @@ int main (int argc, char** argv)
                 << std::put_time(std::localtime(&time_t_now), "%Y%m%d.%H%M%S") 
                 << ".png";
 
-            if (save_snapshot_png(shnapsot_fname.str(), (int)io.DisplaySize.x, (int)io.DisplaySize.y))
-                std::cout << (PERF_P095 ? "Snapshot queued: " : "Saved ") << shnapsot_fname.str() << " (" << (int)io.DisplaySize.x << "x" << (int)io.DisplaySize.y << ")" << std::endl;
+            if (save_snapshot_png(shnapsot_fname.str(), framebuffer_width, framebuffer_height))
+                std::cout << (PERF_P095 ? "Snapshot queued: " : "Saved ") << shnapsot_fname.str() << " (" << framebuffer_width << "x" << framebuffer_height << ")" << std::endl;
             else
                 std::cerr << "Failed to save " << shnapsot_fname.str() << " to disk." << std::endl;
             take_snapshot = false;
             snapshot_without_interface = false;
-            if (loading_frame) catalog_lock.unlock();
-        }
-        if (capture_scene)
-        {
-            render_draw_lists(*frame, scene_lists, frame->CmdListsCount);
-        }
+        });
         gputex_finish_frame();
         if (PERF_P095 && !layout_path.empty() && io.WantSaveIniSettings)
         {
@@ -1352,6 +1362,7 @@ int main (int argc, char** argv)
 
     abort_load = true;
     SDL_HideWindow(window);
+    finish_universe_load();
     if (t1.joinable())
     {
         t1.join();

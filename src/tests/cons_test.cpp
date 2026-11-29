@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <chrono>
+#include <filesystem>
 #include "../classes/browncatalog.h"
 #include "../classes/cons.h"
 #include "../classes/star.h"
@@ -569,6 +570,74 @@ TEST_F(ConstellationTest, ReloadStuff_RepeatedCalls_DoNotCrashOrLeak)
     EXPECT_NO_THROW(reload_stuff());
     EXPECT_FALSE(splash);
     EXPECT_FALSE(is_reloading);
+}
+
+TEST_F(ConstellationTest, ReloadShortcutPreservesGeneratedLinesAtDistantVantages)
+{
+    struct RestoreVantage
+    {
+        std::filesystem::path original = std::filesystem::current_path();
+        std::filesystem::path temporary = std::filesystem::temp_directory_path()
+            / ("alienorum-reload-constellations-" + std::to_string(micronow()));
+        CelestialLocation observer = here;
+        CelestialObject* center = mycenobj;
+        ~RestoreVantage()
+        {
+            here = observer;
+            mycenobj = center;
+            std::filesystem::current_path(original);
+            std::filesystem::remove_all(temporary);
+        }
+    } restore;
+    std::filesystem::create_directory(restore.temporary);
+    std::filesystem::current_path(restore.temporary);
+    {
+        std::ofstream lines("consline.dat");
+        lines << ":Sun\n~And, Test reference\nVantage test endpoint A, Vantage test endpoint B\n";
+    }
+    auto* first = new Star;
+    auto* second = new Star;
+    auto* observer = new Star;
+    std::strcpy(first->name, "Vantage test endpoint A");
+    std::strcpy(second->name, "Vantage test endpoint B");
+    std::strcpy(observer->name, "Distant vantage");
+    ASSERT_TRUE(append_cel(first));
+    ASSERT_TRUE(append_cel(second));
+    ASSERT_TRUE(append_cel(observer));
+    const Point vantage(25 * light_year, 0, 0);
+    here.system_center = observer->location.system_center = vantage;
+    mycenobj = observer;
+    Constellation generated{};
+    generated.name = "Distant generated constellation";
+    generated.abbrev = "Ori";
+    generated.vantage_name = observer->name;
+    generated.vantage = vantage;
+    generated.vantage_resolved = true;
+    generated.lines.push_back({first, second, first->name, second->name});
+    constellations.emplace_back();
+    num_reg_cons = 1;
+    constellations.push_back(generated);
+
+    for (int run = 0; run < 3; ++run)
+    {
+        if (run == 2)
+        {
+            std::ofstream lines("exocons.dat");
+            lines << ":Distant vantage\n~Ori, Saved replacement\nVantage test endpoint B, Vantage test endpoint A\n";
+        }
+        process_key_F5();
+        ASSERT_TRUE(reload_thread.joinable());
+        reload_thread.join();
+        EXPECT_EQ(num_reg_cons, run == 2 ? 2 : 1);
+        ASSERT_EQ(constellations.size(), 2u);
+        const auto& retained = constellations.back();
+        EXPECT_EQ(retained.name, run == 2 ? "Saved replacement" : generated.name);
+        EXPECT_TRUE(retained.vantage_resolved);
+        EXPECT_DOUBLE_EQ((retained.vantage - vantage).magnitude(), 0);
+        ASSERT_EQ(retained.lines.size(), 1u);
+        EXPECT_EQ(retained.lines.front().a, run == 2 ? second : first);
+        EXPECT_EQ(retained.lines.front().b, run == 2 ? first : second);
+    }
 }
 
 // =====================================================================

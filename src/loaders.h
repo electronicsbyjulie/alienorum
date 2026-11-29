@@ -23,6 +23,10 @@ std::string default_universe_path();
 // The default belongs here rather than on the definition in loaders.cpp: put there, it is only
 // visible to code below that point in that one file, so alienorum.cpp could not use it.
 bool load_universe(std::string universe_fname = {}, std::string* error = nullptr);
+void queue_universe_load(std::string path);
+bool update_universe_load();
+const char* universe_load_status();
+void finish_universe_load();
 void load_catalogs();
 void read_cons_lines();
 void cache_cons_lines();

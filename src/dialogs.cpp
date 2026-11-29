@@ -198,13 +198,17 @@ void draw_loaded_universe_objects_dialog()
         });
 
         const float footer = ImGui::GetFrameHeightWithSpacing();
-        if (ImGui::BeginListBox("##loaded_universe_objects", ImVec2(-1, ImGui::GetContentRegionAvail().y - footer)))
+        const ImVec2 list_size(-1, std::max(1.0f, ImGui::GetContentRegionAvail().y - footer));
+        if (ImGui::BeginChild(ImGui::GetID("##loaded_universe_objects"), list_size,
+            ImGuiChildFlags_FrameStyle, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
         {
             if (objects.empty()) ImGui::TextUnformatted("No added or edited objects.");
-            if (!objects.empty() && ImGui::BeginTable("##loaded_universe_columns", 2))
+            if (!objects.empty() && ImGui::BeginTable("##loaded_universe_columns", 3, ImGuiTableFlags_ScrollY))
             {
                 ImGui::TableSetupColumn("Object");
+                ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed);
                 ImGui::TableSetupColumn("Orbits");
+                ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableHeadersRow();
                 ImGuiListClipper clipper;
                 clipper.Begin(static_cast<int>(objects.size()));
@@ -223,13 +227,15 @@ void draw_loaded_universe_objects_dialog()
                         }
                         ImGui::PopID();
                         ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(object_type_name(*object));
+                        ImGui::TableNextColumn();
                         if (object->orbit && object->orbit->center) ImGui::TextUnformatted(object->orbit->center->name);
                     }
                 }
                 ImGui::EndTable();
             }
-            ImGui::EndListBox();
         }
+        ImGui::EndChild();
 
         const std::pair<const char*, ObjectSearchAction> actions[] =
         {
@@ -411,11 +417,7 @@ void draw_view_file_dialogs()
                 if (std::filesystem::u8path(path).extension() != ".univ") file_command_error = "Use the .univ extension to save a universe.";
                 else if (!save_universe_as(path, false)) file_command_error = "Could not save the universe.";
             }
-            else if (load_universe(path, &file_command_error))
-            {
-                load_univ = std::filesystem::u8path(path).filename().u8string();
-                if (window) SDL_SetWindowTitle(window, (load_univ + " - Alienorum").c_str());
-            }
+            else queue_universe_load(path);
         }
         picker->Close();
         fdlg_shown = false;

@@ -716,6 +716,46 @@ TEST_F(LoadedUniverseDialogEvents, FileMenuOpensDialogAndButtonsActOnItsHighligh
     }
 }
 
+TEST_F(LoadedUniverseDialogEvents, ScrollingKeepsTheHeadersVisibleAndShowsObjectTypes)
+{
+    auto* host = make_star("Custom primary");
+    host->user_added = true;
+    for (int row = 0; row < 90; ++row)
+    {
+        const auto name = "World " + std::to_string(100 + row);
+        make_planet(host, name.c_str())->user_added = true;
+    }
+    toggle_loaded_universe_objects_dialog();
+    const auto draw_dialog = []()
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        draw_loaded_universe_objects_dialog();
+        const std::string contents = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::EndFrame();
+        return contents;
+    };
+    draw_dialog();
+    const auto initial = draw_dialog();
+    EXPECT_NE(initial.find("Custom primary"), std::string::npos);
+    EXPECT_NE(initial.find("star"), std::string::npos);
+    const auto* dialog = ImGui::FindWindowByName("Objects in Loaded Universes");
+    ASSERT_NE(dialog, nullptr);
+    ASSERT_EQ(dialog->DC.ChildWindows.Size, 1);
+    auto* list = dialog->DC.ChildWindows.front();
+    const auto* table = ImGui::TableFindByID(list->GetID("##loaded_universe_columns"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(table->InnerWindow, list);
+    ASSERT_GT(table->InnerWindow->ScrollMax.y, 0);
+    ImGui::SetScrollY(table->InnerWindow, table->InnerWindow->ScrollMax.y);
+    const auto scrolled = draw_dialog();
+    EXPECT_GT(table->InnerWindow->Scroll.y, 0);
+    EXPECT_EQ(table->FreezeRowsCount, 1);
+    for (const auto* label : {"Object", "Type", "Orbits", "World 189", "planet"})
+        EXPECT_NE(scrolled.find(label), std::string::npos) << scrolled;
+}
+
 TEST_F(KeyboardShortcutEvents, ViewMenuShowsImperialUnitsBelowTheThemeControls)
 {
     const auto prior_flags = std::make_tuple(use_imperial_units, mouse_over_menu, menu_clicked);

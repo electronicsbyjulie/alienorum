@@ -957,7 +957,7 @@ static void collect_eclipse_casters(SphereImpostorInput &in, CelestialObject *ce
 static bool visible_opaque_cloud_deck(Planet* planet)
 {
     return show_clouds && planet->cloud_map && planet->cloud_map->is_complete()
-        && !planet->transparent_clouds;
+        && !planet->clouds_are_transparent();
 }
 
 static double visible_atmospheric_pressure(Planet* planet)
@@ -5319,7 +5319,7 @@ static void draw_sunclock_surface(CelestialObject *cel)
     int x, y, dx, dy, i, step=2, halfwid = 2 * static_cast<int>(dispcx / 2);
     double lat, lon, obl = 1.0 - cel->effective_oblateness(), elevation;
     // Opaque decks obscure geography; retain patchy weather over a visible surface.
-    const bool hide_cloud_deck = cel->surf_map && (cel->overcast || !cel->transparent_clouds
+    const bool hide_cloud_deck = cel->surf_map && (cel->overcast || !cel->clouds_are_transparent()
         || (cel->cloud_map && cel->cloud_map->mean_cloud_opacity() >= cloud_opacity_threshold));
     Map *map = hide_cloud_deck ? cel->surf_map : cel->get_day_map();
     // The day color can be a cloud composite. Read terrain from the surface map.

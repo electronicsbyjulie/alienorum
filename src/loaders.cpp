@@ -8,6 +8,7 @@
 #include "loaders.h"
 #include "housekeeping.h"
 #include "classes/cons.h"
+#include "classes/exocons.h"
 #include "classes/surfacephase.h"
 #include <cstdlib>
 #include <unordered_map>
@@ -22,6 +23,7 @@
 #include <optional>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 #ifdef _WIN32
 #include <shlobj.h>
 #endif
@@ -1017,6 +1019,10 @@ bool load_universe(std::string universe_fname, std::string* error)
         mtx.unlock();
         if (Serialization::load_file(universe_fname, cels, MAX_CELOBJS, true, true, error))
         {
+            {
+                const std::lock_guard<std::mutex> lock(mtx);
+                loading_msg = "Updating universe objects...";
+            }
             CatalogReader::apply_local_catalog_metadata(cels);
             for (i=0; cels[i]; i++) if (cels[i]->home_world)
             {
@@ -1052,6 +1058,93 @@ bool load_universe(std::string universe_fname, std::string* error)
     {
         if (error) *error = "Universe file not found: " + universe_fname;
         return false;
+    }
+}
+
+namespace
+{
+    struct UniverseLoadResult
+    {
+        std::string path;
+        std::string error;
+    };
+
+    std::optional<std::string> queued_universe;
+    std::future<UniverseLoadResult> universe_load;
+    std::atomic<const char*> universe_load_message{"Preparing to load universe..."};
+}
+
+void queue_universe_load(std::string path)
+{
+    if (!queued_universe && !universe_load.valid()) queued_universe = std::move(path);
+}
+
+// Called before acquiring the catalog for the next display frame.
+bool update_universe_load()
+{
+    if (queued_universe && load_completed.load() && !is_reloading.load() && !splash)
+    {
+        auto path = std::exchange(queued_universe, std::nullopt);
+        universe_load_message = "Preparing to load universe...";
+        try
+        {
+            universe_load = std::async(std::launch::async, [path = std::move(*path)]()
+            {
+                UniverseLoadResult result;
+                try
+                {
+                    wait_for_texture_tasks();
+                    ExoConsGenerator::wait_for_generation();
+                    if (save_tex_thread.joinable()) save_tex_thread.join();
+                    if (batch_sat_thread.joinable()) batch_sat_thread.join();
+                    const alienorum::CatalogLock lock(catalog_mutex);
+                    universe_load_message = "Loading universe objects...";
+                    if (!abort_load && load_universe(path, &result.error))
+                    {
+                        result.path = std::filesystem::u8path(path).filename().u8string();
+                    }
+                    else if (result.error.empty())
+                    {
+                        result.error = "Universe load did not complete.";
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    result.error = std::string("Could not load the universe. ") + error.what();
+                }
+                return result;
+            });
+            return true;
+        }
+        catch (const std::exception& error)
+        {
+            file_command_error = std::string("Could not start the universe loader. ") + error.what();
+        }
+    }
+    if (!universe_load.valid()) return false;
+    if (universe_load.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return true;
+    auto result = universe_load.get();
+    file_command_error = std::move(result.error);
+    if (!result.path.empty())
+    {
+        load_univ = std::move(result.path);
+        if (window) SDL_SetWindowTitle(window, (load_univ + " - Alienorum").c_str());
+    }
+    return false;
+}
+
+const char* universe_load_status()
+{
+    return universe_load_message.load();
+}
+
+void finish_universe_load()
+{
+    queued_universe.reset();
+    if (universe_load.valid())
+    {
+        universe_load.wait();
+        universe_load = {};
     }
 }
 
@@ -1691,6 +1784,44 @@ void cache_cons_lines()
     }
 }
 
+static void reload_constellation_lines()
+{
+    cons4lbl = nullptr;
+    std::vector<Constellation> prior;
+    prior.swap(constellations);
+    const int prior_file_count = num_reg_cons;
+    num_reg_cons = 0;
+    try
+    {
+        CatalogReader reader;
+        read_cons_lines();
+        reader.read_cons_boundaries();
+        cache_cons_lines();
+        // Generated entries already point to live stars and use a cached vantage.
+        const auto generated = prior.begin() + std::clamp(prior_file_count, 0, static_cast<int>(prior.size()));
+        const auto file_count = constellations.size();
+        constellations.reserve(file_count + (prior.end() - generated));
+        for (auto entry = generated; entry != prior.end(); ++entry)
+        {
+            const bool saved = std::any_of(constellations.begin(), constellations.begin() + file_count,
+                [&](const Constellation& file_entry)
+                {
+                    return file_entry.abbrev == entry->abbrev
+                        && (file_entry.vantage_name == entry->vantage_name
+                            || (file_entry.vantage_resolved && entry->vantage_resolved
+                                && file_entry.vantage.distance_to(entry->vantage) < light_year * EXOCONS_SAME_VANTAGE_DIST_LY));
+                });
+            if (!saved) constellations.push_back(std::move(*entry));
+        }
+    }
+    catch (...)
+    {
+        constellations.swap(prior);
+        num_reg_cons = prior_file_count;
+        throw;
+    }
+}
+
 void add_batch_satellites(std::vector<std::string> listlines)
 {
     BatchSatTicket ticket;
@@ -1959,15 +2090,13 @@ void reload_stuff()
         mtx.lock();
         loading_msg = "Refreshing spectral types...";
         mtx.unlock();
+        ExoConsGenerator::wait_for_generation();
         Star::load_main_seq_dat();
 
-        cons4lbl = nullptr;
         is_a_locale_under_cursor = nullptr;
         selected_locale = nullptr;
 
         CatalogReader cr;
-        constellations.clear();
-        num_reg_cons = 0;
 
         if (abort_load)
         {
@@ -1976,17 +2105,7 @@ void reload_stuff()
         mtx.lock();
         loading_msg = "Refreshing constellations...";
         mtx.unlock();
-        read_cons_lines();
-        cr.read_cons_boundaries();
-
-        if (abort_load)
-        {
-            return;
-        }
-        mtx.lock();
-        loading_msg = "Assigning stars to constellations...";
-        mtx.unlock();
-        cache_cons_lines();
+        reload_constellation_lines();
 
         if (abort_load)
         {

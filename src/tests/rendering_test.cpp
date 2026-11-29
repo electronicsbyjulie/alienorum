@@ -27,6 +27,7 @@
 #include "../sphere_impostor.h"
 #include "crater_lighting_fixture.h"
 #include "../snapshot_io.h"
+#include "../snapshot_frame.h"
 #include "../housekeeping.h"
 #include "../classes/clouds_gpu.h"
 #include "../classes/cloudlighting.h"
@@ -527,6 +528,99 @@ class RenderingRegressionTest : public UniverseFixture
         glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         EXPECT_EQ(glGetError(), static_cast<unsigned int>(GL_NO_ERROR));
         return pixels;
+    }
+
+    void verify_file_menu_snapshot(int item, bool without_interface)
+    {
+        ImGui::EndFrame();
+        render_width = 640;
+        render_height = 480;
+        ImGui::GetIO().DisplaySize = ImVec2(render_width, render_height);
+        ImGui::NewFrame();
+        const auto gen_framebuffers = reinterpret_cast<PFNGLGENFRAMEBUFFERSPROC>(SDL_GL_GetProcAddress("glGenFramebuffers"));
+        const auto bind_framebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(SDL_GL_GetProcAddress("glBindFramebuffer"));
+        const auto attach_texture = reinterpret_cast<PFNGLFRAMEBUFFERTEXTURE2DPROC>(SDL_GL_GetProcAddress("glFramebufferTexture2D"));
+        const auto framebuffer_status = reinterpret_cast<PFNGLCHECKFRAMEBUFFERSTATUSPROC>(SDL_GL_GetProcAddress("glCheckFramebufferStatus"));
+        const auto delete_framebuffers = reinterpret_cast<PFNGLDELETEFRAMEBUFFERSPROC>(SDL_GL_GetProcAddress("glDeleteFramebuffers"));
+        ASSERT_TRUE(gen_framebuffers && bind_framebuffer && attach_texture && framebuffer_status && delete_framebuffers);
+        GLuint framebuffer = 0, color_texture = 0;
+        gen_framebuffers(1, &framebuffer);
+        glGenTextures(1, &color_texture);
+        bind_framebuffer(GL_FRAMEBUFFER, framebuffer);
+        glBindTexture(GL_TEXTURE_2D, color_texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, render_width, render_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        attach_texture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_texture, 0);
+        restore.push_back([=]()
+        {
+            bind_framebuffer(GL_FRAMEBUFFER, 0);
+            delete_framebuffers(1, &framebuffer);
+            glDeleteTextures(1, &color_texture);
+        });
+        ASSERT_EQ(framebuffer_status(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
+        set(take_snapshot, false);
+        set(snapshot_without_interface, false);
+        set(menu_clicked, false);
+        set(mouse_over_menu, false);
+        if (ImGui::BeginMainMenuBar())
+        {
+            ImGui::OpenPopup("File");
+            ImGui::EndMainMenuBar();
+        }
+        show_menu();
+        ImGui::EndFrame();
+        const auto next_frame = []()
+        {
+            ImGui::NewFrame();
+            show_menu();
+        };
+        next_frame();
+        const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        const auto* popup = popups.empty() ? nullptr : popups.back().Window;
+        ASSERT_NE(popup, nullptr);
+        const ImVec2 entry(popup->Pos.x + 25, popup->Pos.y + ImGui::GetStyle().WindowPadding.y
+            + item * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetTextLineHeight() / 2);
+        ImGui::EndFrame();
+
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(entry.x, entry.y);
+        next_frame();
+        ImGui::EndFrame();
+        io.AddMouseButtonEvent(0, true);
+        next_frame();
+        ImGui::EndFrame();
+        io.AddMouseButtonEvent(0, false);
+        next_frame();
+        ASSERT_TRUE(menu_clicked);
+        ASSERT_TRUE(take_snapshot);
+        ASSERT_EQ(snapshot_without_interface, without_interface);
+
+        auto* scene = ImGui::GetBackgroundDrawList();
+        if (draw_snapshot_scene(menu_clicked, take_snapshot, false))
+        {
+            scene->AddRectFilled(ImVec2(0, 20), io.DisplaySize, IM_COL32(255, 0, 0, 255));
+        }
+        const ImVec2 marker(render_width - 40, render_height - 40);
+        ImGui::GetForegroundDrawList()->AddRectFilled(marker, marker + ImVec2(20, 20), IM_COL32(0, 0, 255, 255));
+        ImGui::Render();
+        glViewport(0, 0, render_width, render_height);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        const auto pixel = [&](int x, int y)
+        {
+            std::array<unsigned char, 4> color{};
+            glReadPixels(x, render_height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, color.data());
+            return color;
+        };
+        const std::array<unsigned char, 4> red{255, 0, 0, 255}, blue{0, 0, 255, 255};
+        bool captured = false;
+        render_snapshot_frame(*ImGui::GetDrawData(), snapshot_without_interface ? scene : nullptr, [&]()
+        {
+            captured = true;
+            EXPECT_EQ(pixel(render_width - 10, render_height - 10), red);
+            EXPECT_EQ(pixel(render_width - 30, render_height - 30), without_interface ? red : blue);
+        });
+        EXPECT_TRUE(captured);
+        EXPECT_EQ(pixel(render_width - 30, render_height - 30), blue);
     }
 
     void freeze_surface_time()
@@ -8644,6 +8738,73 @@ TEST_F(RenderingRegressionTest, DiscScatteringIncludesMoonsAndPreservesGiantAndC
                 air->surface_pressure = 700e5;
             }
         }
+    }
+}
+
+TEST_F(RenderingRegressionTest, FileMenuSnapshotIncludesTheSceneAndInterface)
+{
+    verify_file_menu_snapshot(0, false);
+}
+
+TEST_F(RenderingRegressionTest, FileMenuSnapshotWithoutInterfaceIncludesOnlyTheScene)
+{
+    verify_file_menu_snapshot(1, true);
+}
+
+TEST_F(RenderingRegressionTest, SavedWorldBlendsNewlyGeneratedCloudsInSystemAndSpaceshipViews)
+{
+    auto* host = make_star();
+    host->fictional_origin = {{"id", "saved-cloud-test:A"}};
+    host->location.local_position = host->tmprel = Point(0, 0, -AU);
+    auto* world = make_planet(host, "Saved cloud world");
+    world->location.local_position = world->tmprel = Point(0, 0, 5 * earth_radius);
+    world->temperature = 288;
+    world->sidereal_rotational_period = oneday;
+    world->has_water = .71;
+    world->rnd_seed = 7421;
+    world->fictitious_map_height = 64;
+    world->surf_map = new SceneryTestMap();
+    world->looked_for_maps = true;
+    world->static_clouds = true;
+    world->preserve_loaded_parameters = true;
+    world->transparent_clouds = false;
+    world->overcast = false;
+    auto* air = world->ensure_atmosphere();
+    air->surface_pressure = oneatm;
+    air->pressure_supplied = true;
+    air->ensure_composition()->H2O_portion = .012;
+    air->comp->N2_portion = .988;
+    world->generate_water_clouds();
+    ASSERT_NE(world->cloud_map, nullptr);
+    ASSERT_TRUE(world->cloud_map->is_complete());
+    EXPECT_TRUE(world->clouds_are_transparent());
+    EXPECT_FALSE(world->overcast);
+    set(show_clouds, true);
+    set(sky_grad, std::map<int, RGB3>{});
+    const auto* composite = world->get_day_map();
+    ASSERT_NE(composite, world->cloud_map);
+    ASSERT_NE(composite, world->surf_map);
+    world->drawnx = dispcx;
+    world->drawny = dispcy;
+    for (ViewMode mode : {vm_system, vm_spaceship})
+    {
+        view_mode = mode;
+        const auto capture = [&]()
+        {
+            impostor_begin_frame();
+            EXPECT_GT(draw_sphere_gpu(world, 20), 0);
+            auto pixels = render();
+            ImGui::NewFrame();
+            return pixels;
+        };
+        show_clouds = false;
+        const auto clear = capture();
+        show_clouds = true;
+        const auto blended = capture();
+        EXPECT_NE(clear, blended) << mode;
+        world->overcast = true;
+        EXPECT_NE(capture(), blended) << mode;
+        world->overcast = false;
     }
 }
 

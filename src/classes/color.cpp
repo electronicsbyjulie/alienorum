@@ -97,7 +97,7 @@ Color Color::color_from_planet(double Vmag, CelestialObject* object, double offs
             if (air.active() && height > 0 && body->volumetric_mean_radius > 0)
             {
                 const double pressure = body->get_surface_pressure();
-                const bool opaque = body->cloud_map && body->cloud_map->is_complete() && !body->transparent_clouds;
+                const bool opaque = body->cloud_map && body->cloud_map->is_complete() && !body->clouds_are_transparent();
                 const double fraction = opaque ? std::min(pressure, .1 * oneatm) / pressure : 1;
                 const double dust = std::clamp(body->get_particulates(), 0.0, 1.0);
                 Color haze = color_from_planet(0, body, planet_bv_correction, false);

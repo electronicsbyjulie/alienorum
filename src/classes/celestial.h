@@ -266,6 +266,8 @@ namespace alienorum
         std::unordered_map<std::uint64_t, std::uint32_t> uniform_regions;
         unsigned int uniform_region_generation = 0;
         unsigned int cloud_opacity_generation = 0;
+        unsigned int cloud_gap_generation = 0;
+        bool cached_cloud_gaps = false;
         double cached_cloud_opacity = 0;
         unsigned long image_height = 0;                             // Number of rows in image
         unsigned long image_width = 0;                              // Number of columns in image
@@ -344,6 +346,7 @@ namespace alienorum
 
         RGB3 color_at(double latitude, double longitude);
         double mean_cloud_opacity();
+        bool cloud_texture_has_gaps();
         Color mean_texture_color(CelestialObject* body) const;
         double texture_bv(CelestialObject* body) const;
         bool texture_color_exempt(const Planet* body) const;
@@ -496,6 +499,7 @@ namespace alienorum
         Map* get_day_map();
         void update_texture_color();
         Map* surface_night_map() const;
+        bool clouds_are_transparent() const;
         Map* get_night_map();
         CelestialLocation location;
         bool lock_equatorial_plane = false, lock_system_plane = false;
