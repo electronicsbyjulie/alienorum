@@ -75,12 +75,18 @@ if ! (
 ) 2>&1 | tee "$test_log" || ! grep -Fxq '=== all test suites passed ===' "$test_log"; then
     echo "Windows installer build stopped because the test suite did not pass." >&2
     awk '
-        function report(name) {
+        function report(name)
+        {
             if (name != "" && !reported[name]++) print "  " name
         }
         /^=== .* ===$/ { report(running); running = "" }
-        $1 == "[" && $3 == "]" {
-            if ($2 == "RUN") { report(running); running = $4 }
+        {
+            if ($1 != "[" || $3 != "]") next
+            if ($2 == "RUN")
+            {
+                report(running)
+                running = $4
+            }
             if ($2 == "FAILED" && $4 ~ /[.]/) report($4)
             if ($4 == running && ($2 == "OK" || $2 == "FAILED" || $2 == "SKIPPED")) running = ""
         }
