@@ -1043,6 +1043,7 @@ void compute_object_draw_coordinates()
         num_stars_in_box = static_cast<int>(stars.size());
     }
     set_viewer_location_and_plane();
+    myeq = whereami >= 0 ? cels[whereami]->equinox_RA : 0;
     if (trackidx >= 0) center_tracked();
 
     bool airy_rock = view_mode == vm_horizon && whereami > 0 && uses_rocky_map(cels[whereami]->type) && ((Planet*)cels[whereami])->get_surface_pressure();

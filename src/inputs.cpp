@@ -115,9 +115,9 @@ static void preserve_sublight_velocity(bool was_sublight)
     }
 }
 
-void center_selected()
+static void center_object(int index)
 {
-    if (selected >= 0)
+    if (index >= 0)
     {
         if (view_mode == vm_model)
         {
@@ -125,32 +125,28 @@ void center_selected()
             set_viewer_location_and_plane();
         }
         if (view_mode == vm_system) view_mode = vm_spaceship;
-        azimuth = cels[selected]->RA_as_radians(here,
-            (whereami >= 0 && is_surface_map_view(view_mode)) ? cels[whereami]->timeofday() : 0)
-            * ((is_surface_map_view(view_mode)) ? 1 : -1);
-        altitude = cels[selected]->Decl_as_radians_refracted(here);
+        const bool surface_map = is_surface_map_view(view_mode);
+        double reference = 0;
+        if (whereami >= 0)
+        {
+            if (surface_map) reference = cels[whereami]->timeofday();
+            else if (view_mode == vm_skymap) reference = cels[whereami]->equinox_RA;
+        }
+        azimuth = cels[index]->RA_as_radians(here, reference) * (surface_map ? 1 : -1);
+        altitude = cels[index]->Decl_as_radians_refracted(here);
     }
-    enforce_y_pan_limit();
+    if (view_mode != vm_skymap || index < 0) enforce_y_pan_limit();
     viewchanged = true;
+}
+
+void center_selected()
+{
+    center_object(selected);
 }
 
 void center_tracked()
 {
-    if (trackidx >= 0)
-    {
-        if (view_mode == vm_model)
-        {
-            view_mode = vm_spaceship;
-            set_viewer_location_and_plane();
-        }
-        if (view_mode == vm_system) view_mode = vm_spaceship;
-        azimuth = cels[trackidx]->RA_as_radians(here,
-            (whereami >= 0 && is_surface_map_view(view_mode)) ? cels[whereami]->timeofday() : 0)
-            * ((is_surface_map_view(view_mode)) ? 1 : -1);
-        altitude = cels[trackidx]->Decl_as_radians_refracted(here);
-    }
-    enforce_y_pan_limit();
-    viewchanged = true;
+    center_object(trackidx);
 }
 
 void enter_model_view()

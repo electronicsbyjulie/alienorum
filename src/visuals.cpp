@@ -3702,6 +3702,8 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
     int j;
     double coma_px = 0;
     cel_obj_class cls = cels[i]->typeclass();
+    const bool planetary = cls == class_planet || cls == class_moon;
+    const bool sky_map = view_mode == vm_skymap;
     xycoord = ImVec2(cels[i]->drawnx, cels[i]->drawny);
     appmag = vmag_cache[i] - sky_mag_shift;
     double brght = pow(magnbase, -appmag);
@@ -3804,9 +3806,8 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         }
         goto dot_instead;
     }
-    else if (angular_radius[i]*zoom > sphere_rad_threshold
-        || ((cls == class_planet || cls == class_moon)
-            && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius()))
+    else if (!(sky_map && planetary) && (angular_radius[i]*zoom > sphere_rad_threshold
+        || (planetary && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius())))
     {
         // An eclipsed star loses its glare along with its light: the flare drawn here is the
         // scatter of an overwhelming photosphere in the eye and in the air, and as the moon
@@ -3823,7 +3824,24 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         if (obsc > 0) draw_corona(xycoord, f_ang, obsc, cels[i]->BV_color);
 
         CelestialObject *cel = cels[i];
-        bloomrad_cache[i] = bloomrad = draw_sphere(cel, angular_radius[i]*zoom);
+        if (sky_map && cls == class_star && f_ang <= 4)
+        {
+            // A single disc covers the pixels of a chart-scale star smoothly.
+            bloomrad = std::max(0.9, f_ang);
+            const Color color = Color::color_from_star(4.2, static_cast<Star*>(cel), cel->BV_color);
+            const RGB3 rgb = Color::rgb_from_color(color, -1);
+            ImGui::GetBackgroundDrawList()->AddCircleFilled(xycoord, bloomrad,
+                rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255)));
+            cel->drawnxmin = cel->drawnx - bloomrad;
+            cel->drawnxmax = cel->drawnx + bloomrad;
+            cel->drawnymin = cel->drawny - bloomrad;
+            cel->drawnymax = cel->drawny + bloomrad;
+            const ImVec2 display = ImGui::GetIO().DisplaySize;
+            cel->onscreen = cel->drawnxmax > 0 && cel->drawnxmin < display.x
+                && cel->drawnymax > 0 && cel->drawnymin < display.y;
+            bloomrad_cache[i] = bloomrad;
+        }
+        else bloomrad_cache[i] = bloomrad = draw_sphere(cel, angular_radius[i]*zoom);
         if (cels[i]->onscreen && bloomrad > bigcel_sz)
         {
             biggest_cel = cels[i];
@@ -4641,9 +4659,11 @@ void draw_objects()
                     continue;
                 }
             }
-            else if (angular_radius[i]*zoom >= sphere_rad_threshold
+            // The sky map wraps longitude around the observer. Its screen bounds
+            // below also cover objects on the far side of the perspective camera.
+            else if (view_mode != vm_skymap && (angular_radius[i]*zoom >= sphere_rad_threshold
                 || ((cels[i]->typeclass() == class_planet || cels[i]->typeclass() == class_moon)
-                    && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius()))
+                    && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius())))
             {
                 // A large body or nearby planet whose center may be off screen or even behind
                 // the camera plane (cz <= 0) while its surface or horizon is still visible in the view.

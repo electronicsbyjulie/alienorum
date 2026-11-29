@@ -2761,6 +2761,133 @@ TEST_F(RenderingRegressionTest, CloseExteriorPlanetMatchesItsAngularSilhouetteIn
     }
 }
 
+TEST_F(RenderingRegressionTest, SkyMapKeepsTheTrackedTargetAtTheCenter)
+{
+    auto* sun = make_star("Sun");
+    sun->cenobj = sun;
+    sun->distance = 0;
+    auto* observer = make_planet(sun, "Observer");
+    delete observer->orbit;
+    observer->orbit = nullptr;
+    observer->equinox_RA = .7;
+    auto* target = make_star("Tracking target");
+    target->cenobj = target;
+    target->right_ascension = 5.9;
+    target->declination = .35;
+    double magnitudes[3]{}, sizes[3]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(sizes));
+    set(here, CelestialLocation{});
+    set(myeq, -1.0);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(whereami, observer->seqno);
+    set(vplane_mode, vplane_local);
+    set(view_mode, vm_skymap);
+    set(selected, target->seqno);
+    set(trackidx, -1);
+    set(viewchanged, false);
+    set(redo_proper_motions, true);
+    process_key_cmd_char('t');
+    ASSERT_EQ(trackidx, target->seqno);
+    for (double ra : {5.9, .2})
+    {
+        target->right_ascension = ra;
+        redo_proper_motions = true;
+        compute_object_draw_coordinates();
+        EXPECT_NEAR(target->drawnx, dispcx, 1e-4);
+        EXPECT_NEAR(target->drawny, dispcy, 1e-4);
+    }
+}
+
+TEST_F(RenderingRegressionTest, SkyMapDrawsCompactLocalObjectsAcrossItsWidth)
+{
+    auto* sun = make_star("Sun");
+    sun->cenobj = sun;
+    sun->looked_for_maps = true;
+    auto* earth = make_planet(sun, "Earth");
+    auto* saturn = make_planet(sun, "Saturn");
+    saturn->looked_for_maps = true;
+    saturn->ring_radius = 140000000;
+    auto* moon = new Moon;
+    strcpy(moon->name, "Moon");
+    moon->type = rocky;
+    moon->cenobj = sun;
+    moon->orbit = new Orbit;
+    moon->orbit->center = earth;
+    moon->looked_for_maps = true;
+    moon->volumetric_mean_radius = 1737400;
+    ASSERT_TRUE(append_cel(moon));
+    set(view_mode, vm_skymap);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(whereami, earth->seqno);
+    set(myeq, 0.0);
+    set(here, CelestialLocation{});
+    set(selected, -1);
+    set(trackidx, -1);
+    set(show_localsys, true);
+    set(show_labels, false);
+    set(label_favestars, false);
+    set(lbl_localsys, true);
+    set(lbllsys_mass_lim, 0.0);
+    set(show_orbits, false);
+    set(labels2draw, std::vector<DrawLabel>{});
+    set(global_brightness, 1.0);
+    set(sky_mag_shift, 0.0);
+    set(redlight_mode, false);
+    double magnitudes[] = {-26.7, 0, -.5, -10};
+    double sizes[] = {.00465, 0, .000045, .00452};
+    double bloom[4]{};
+    bool discs[4]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(sizes));
+    set(bloomrad_cache, static_cast<double*>(bloom));
+    set(discinstead, static_cast<bool*>(discs));
+
+    const auto place = [](CelestialObject* body, double fraction, double distance)
+    {
+        body->tmprel = Point::from_ra_dec((.5 - fraction) * 2 * _pi, 0, distance);
+        const Cartesian2D projected(body->tmprel, azimuth, altitude, zoom);
+        body->drawnx = dispcx + projected.x * dispcx;
+        body->drawny = dispcy + projected.y * dispcx;
+        body->onscreen = false;
+    };
+    place(sun, .5, AU);
+    const auto capture = [&]()
+    {
+        impostor_begin_frame();
+        draw_objects();
+        EXPECT_TRUE(sun->onscreen);
+        EXPECT_TRUE(saturn->onscreen);
+        EXPECT_TRUE(moon->onscreen);
+        EXPECT_TRUE(sun->label_shown);
+        EXPECT_TRUE(saturn->label_shown);
+        EXPECT_TRUE(moon->label_shown);
+        EXPECT_GT(sun->drawnxmax - sun->drawnxmin, 1);
+        EXPECT_LT(sun->drawnxmax - sun->drawnxmin, 8);
+        const auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+    place(saturn, .64, 9 * AU);
+    for (double fraction : {.12, .30, .76, .88})
+    {
+        SCOPED_TRACE(fraction);
+        place(moon, fraction, 384400000);
+        const auto pixels = capture();
+        const auto opacity = [&](int x, int y)
+        {
+            return pixels[((render_height - 1 - y) * render_width + x) * 4 + 3];
+        };
+        EXPECT_GT(opacity(std::lround(moon->drawnx), std::lround(moon->drawny)), 32);
+        EXPECT_GT(opacity(std::lround(saturn->drawnx), std::lround(saturn->drawny)), 32);
+        EXPECT_GT(opacity(std::lround(sun->drawnx), std::lround(sun->drawny) - 8), 0);
+        const double ring_radius = saturn->ring_radius;
+        saturn->ring_radius = 0;
+        EXPECT_TRUE(pixels == capture());
+        saturn->ring_radius = ring_radius;
+    }
+}
+
 TEST_F(RenderingRegressionTest, SkyMapDiscsUseBaseColorUntilTexturePixelsAreComplete)
 {
     extern double sphresolution;

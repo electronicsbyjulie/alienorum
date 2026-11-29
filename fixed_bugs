@@ -1,8 +1,0 @@
-The menu obscures any text at the top of the view that reads "Sky map for [object]" or "System view for [star]". We should move screen contents down a line when menus are shown and there is top text.
-
-The full scene shifts below the menu in titled views. Mouse picking follows the shifted scene, and the thermal range keeps its horizontal placement.
-
-
-The grouped rendering run could crash in the distant-planet zoom test after an earlier scene was destroyed.
-
-The renderer retained an eclipse caster from the old catalog. Catalog invalidation now discards both the caster list and its lookup order. A regression verifies that deleting an object immediately retires its shadow.

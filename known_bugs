@@ -1,7 +1,0 @@
-
-Tracking does not keep objects centered in sky map view.
-
-Sky map view shows bizarre speckling around the Sun and ringed planets. See snapshot. The planets should all be points, and the Sun should be a disc a few pixels wide.
-
-Moon does not appear at all in sky map, unless selected, if it would be drawn in about the leftmost third of the frame.
-
