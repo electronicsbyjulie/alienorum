@@ -25,8 +25,6 @@ namespace
 {
     bool pending_default_universe = false;
     constexpr ImGuiKeyChord imperial_units_shortcut = ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_M;
-    constexpr ImGuiKeyChord save_scene_shortcut = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S;
-    constexpr ImGuiKeyChord open_scene_shortcut = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O;
 
     void draw_imperial_units_menu_item()
     {
@@ -440,8 +438,8 @@ void show_menu()
             if (ImGui::MenuItem("Save Snapshot", "F12")) { process_key_F12(); menu_clicked = true; }
             if (ImGui::MenuItem("Save Snapshot Without Interface", "Shift+F12")) { process_key_shift_F12(); menu_clicked = true; }
             if (ImGui::MenuItem("Save universe files", "U")) { process_key_cmd_char('u'); menu_clicked = true; }
-            if (ImGui::MenuItem("Save Scene…", "Ctrl+Shift+S")) { open_view_file_dialog(ViewFileDialog::save_scene); menu_clicked = true; }
-            if (ImGui::MenuItem("Open Scene…", "Ctrl+Shift+O")) { open_view_file_dialog(ViewFileDialog::open_scene); menu_clicked = true; }
+            if (ImGui::MenuItem("Save Scene…", "Ctrl+Shift+S")) { process_key_cmd_ctrl_char('S'); menu_clicked = true; }
+            if (ImGui::MenuItem("Open Scene…", "Ctrl+Shift+O")) { process_key_cmd_ctrl_char('O'); menu_clicked = true; }
             if (ImGui::MenuItem("Save Universe As…", nullptr)) { open_view_file_dialog(ViewFileDialog::save_universe_as); menu_clicked = true; }
             if (ImGui::MenuItem("Load Default Universe", "F2")) { process_key_F2(); menu_clicked = true; }
             if (ImGui::MenuItem("Load Universe...", "F4")) { process_key_F4(); menu_clicked = true; }
@@ -1216,7 +1214,7 @@ void process_key_cmd_char(char c)
     }
 }
 
-void process_key_cmd_ctrl_char(char c)
+void process_key_cmd_ctrl_char(char c, ImGuiKeyChord modifiers, bool repeated)
 {
     find_time_steps();
 
@@ -1329,6 +1327,14 @@ void process_key_cmd_ctrl_char(char c)
         process_key_cmd_char('o');
         break;
 
+        case 'O':
+        case 'S':
+        if (!repeated && !fdlg_shown && (modifiers & (ImGuiMod_Alt | ImGuiMod_Super)) == 0)
+        {
+            open_view_file_dialog(c == 'S' ? ViewFileDialog::save_scene : ViewFileDialog::open_scene);
+        }
+        break;
+
         case 's': shortnames = !shortnames; viewchanged = true; break;
         case 't': show_terrain = !show_terrain; viewchanged = true; break;
     
@@ -1404,20 +1410,6 @@ void process_keyboard_commands(ImGuiIO& io)
     }
     if (editing || object_search_list_focused()) return;
 
-    if (!fdlg_shown)
-    {
-        if (ImGui::IsKeyChordPressed(save_scene_shortcut))
-        {
-            open_view_file_dialog(ViewFileDialog::save_scene);
-            return;
-        }
-        if (ImGui::IsKeyChordPressed(open_scene_shortcut))
-        {
-            open_view_file_dialog(ViewFileDialog::open_scene);
-            return;
-        }
-    }
-
     if (ImGui::IsKeyChordPressed(imperial_units_shortcut))
     {
         process_key_cmd_ctrl_alt_char('M');
@@ -1449,7 +1441,11 @@ void process_keyboard_commands(ImGuiIO& io)
     {
         for (i = 0; i < 26; i++)
         {
-            if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_A + i))) process_key_cmd_ctrl_char((io.KeyShift ? 'A' : 'a') + i);
+            const auto key = static_cast<ImGuiKey>(ImGuiKey_A + i);
+            if (ImGui::IsKeyPressed(key))
+            {
+                process_key_cmd_ctrl_char((io.KeyShift ? 'A' : 'a') + i, io.KeyMods, !ImGui::IsKeyPressed(key, false));
+            }
         }
         for (i = 0; i < 10; i++)
         {

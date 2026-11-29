@@ -483,6 +483,27 @@ TEST_F(KeyboardShortcutEvents, SceneShortcutsOpenTheirFileDialogs)
     std::tie(fdlg_shown, shortnames, local_tmstep, viewchanged) = prior_flags;
 }
 
+TEST_F(KeyboardShortcutEvents, SceneActionsUseTheControlCommandHandler)
+{
+    const bool prior_dialog = fdlg_shown;
+    auto* picker = ImGuiFileDialog::Instance();
+    fdlg_shown = false;
+
+    process_key_cmd_ctrl_char('S', ImGuiMod_Ctrl | ImGuiMod_Shift, true);
+    process_key_cmd_ctrl_char('O', ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiMod_Super);
+    EXPECT_FALSE(picker->IsOpened());
+
+    process_key_cmd_ctrl_char('S');
+    EXPECT_TRUE(picker->IsOpened("SaveScene"));
+    picker->Close();
+    fdlg_shown = false;
+
+    process_key_cmd_ctrl_char('O');
+    EXPECT_TRUE(picker->IsOpened("OpenScene"));
+    picker->Close();
+    fdlg_shown = prior_dialog;
+}
+
 TEST_F(KeyboardShortcutEvents, ModifiedFunctionKeysLeaveUnmodifiedCommandsIdle)
 {
     const auto saved = std::make_tuple(show_tentative_exoplanets, local_tmstep);
