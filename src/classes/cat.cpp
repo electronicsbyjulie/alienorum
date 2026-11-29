@@ -7624,7 +7624,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
     std::unordered_map<std::string, Star*> saved_stars;
     std::unordered_map<std::string, Star*> legacy_ids;
     std::vector<Star*> catalog_stars;
-    bool current_id_sequences = false;
     int num_read = 0, i, j;
     char buffer[16384];
     char field[64];
@@ -7655,7 +7654,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
             std::istringstream header(buffer);
             std::string comment, version, signature;
             header >> comment >> version >> signature;
-            if (version == "IDRANK1") current_id_sequences = true;
             if (version == "BROWN20PC1")
             {
                 const auto source_signature = brown_dwarf_catalog_signature();
@@ -8408,7 +8406,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
     const auto astrometry_overrides = read_stellar_astrometry_overrides();
     for (auto* star : catalog_stars) apply_stellar_astrometry_override(*star, astrometry_overrides);
     reconcile_catalog_star_copies();
-    if (!current_id_sequences) repair_legacy_alienorum_id_sequences();
     std::unordered_set<std::string> unauthored_orbit_magnitudes;
     std::ifstream orbit_source("catalogs/star_orbits.dat");
     for (std::string row; std::getline(orbit_source, row);)
@@ -8431,7 +8428,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         reconcile_catalog_companion_photometry(*star);
     }
     const int nearby_components = load_nearby_catalog_components(catalog_stars);
-    repair_missing_catalog_ids();
+    restore_catalog_component_ids();
     read_stellar_exonames();
     return num_read + nearby_components;
 }
@@ -9133,6 +9130,43 @@ Star* CatalogReader::resolve_saved_host(const std::string& name, unsigned int ma
     return nullptr;
 }
 
+static Star* match_exoplanet_host_astrometry(const ExoRow& row, uint32_t hd, uint32_t hip, char component,
+    ExactStarSearchIndex* lookup)
+{
+    if (!std::isfinite(row.ra) || !std::isfinite(row.dec) || std::abs(row.dec) > 90
+        || !std::isfinite(row.sy_dist) || row.sy_dist <= 0 || !std::isfinite(row.sy_vmag)
+        || row.sy_vmag <= -30 || row.sy_vmag >= 60) return nullptr;
+
+    constexpr double radius = 8.0 / 3600 * fiftyseventh;
+    const double ra = row.ra * fiftyseventh, dec = row.dec * fiftyseventh;
+    const auto position = Point::from_ra_dec(ra, dec, 1);
+    const double distance = row.sy_dist * parsec;
+    const auto candidates = lookup ? lookup->sky_candidates(dec, radius) : std::vector<int>();
+    const int count = lookup ? static_cast<int>(candidates.size()) : ncelobjs;
+    Star* match = nullptr;
+    for (int offset = 0; offset < count; ++offset)
+    {
+        const int index = lookup ? candidates[offset] : offset;
+        if (index == 0 || cels[index]->deleted || cels[index]->typeclass() != class_star) continue;
+        auto* star = static_cast<Star*>(cels[index]);
+        if (!star->distance_known || !(std::abs(star->distance - distance) <= .15 * distance)
+            || !(std::abs(star->declination - dec) <= radius)
+            || (hd && star->HD && hd != star->HD) || (hip && star->HIP && hip != star->HIP)) continue;
+        const char slot = star->get_component();
+        if (component > 'A' ? slot != component : slot > 'A') continue;
+        const double magnitude = row.sy_vmag;
+        const bool variable_match = star->variability_period > 0 && star->minmag != star->maxmag
+            && magnitude >= std::min(star->minmag, star->maxmag) - .25
+            && magnitude <= std::max(star->minmag, star->maxmag) + .25;
+        if (!variable_match && !(std::abs(star->apparent_magnitude - magnitude) <= .25)) continue;
+        const double separation = (Point::from_ra_dec(star->right_ascension, star->declination, 1) - position).magnitude();
+        if (!(separation <= radius)) continue;
+        if (match) return nullptr;
+        match = star;
+    }
+    return match;
+}
+
 Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded_starsonly, bool* was_new,
     ExactStarSearchIndex *lookup)
 {
@@ -9164,6 +9198,9 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
     // Resolve identities through source identifiers and the shared catalog index.
     Star* host_star = nullptr;
     const auto identifiers = catalog_identifiers(hostname);
+    const bool has_component_suffix = hostname.size() > 2 && hostname[hostname.size() - 2] == ' '
+        && hostname.back() >= 'A' && hostname.back() <= 'Z';
+    const char component = identifiers.component ? identifiers.component : (has_component_suffix ? hostname.back() : 0);
     int HD = 0;
     if (row.hd_name.size() > 2)
     {
@@ -9269,14 +9306,15 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
             else
             {
                 // Check if trailing component letter was present, e.g. "HD 100655 A" -> "HD 100655"
-                size_t hlen = hostname.size();
-                if (hlen > 2 && hostname[hlen - 2] == ' ' && hostname[hlen - 1] >= 'A' && hostname[hlen - 1] <= 'Z')
+                if (has_component_suffix)
                 {
-                    std::string base_host = hostname.substr(0, hlen - 2);
+                    std::string base_host = hostname.substr(0, hostname.size() - 2);
                     int bi = find_object(base_host.c_str(), true, 9e29, lookup ? 1 : 3, lookup);
                     if (bi > 0 && cels[bi]->typeclass() == class_star)
                     {
-                        host_star = (Star*)cels[bi];
+                        auto* base = static_cast<Star*>(cels[bi]);
+                        if (base->multisys) host_star = base->multisys->get_member(component);
+                        else if (component == 'A') host_star = base;
                     }
                 }
             }
@@ -9297,6 +9335,8 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
             }
         }
     }
+
+    if (!host_star) host_star = match_exoplanet_host_astrometry(row, HD, HIP, component, lookup);
 
     // If the star doesn't exist, instantiate it
     if (!host_star)
@@ -9694,7 +9734,15 @@ bool CatalogReader::add_exoplanet_from_row(const ExoRow& row, Star* host_star, s
         // and mass were identified. Retire that duplicate after adding the planet.
         std::string compact = row.pl_name;
         compact.erase(std::remove(compact.begin(), compact.end(), ' '), compact.end());
-        for (const std::string& name : {row.pl_name, compact})
+        std::string binary_alias = row.pl_name;
+        if (binary_alias.size() >= 5 && binary_alias.back() >= 'b' && binary_alias.back() <= 'z')
+        {
+            if (binary_alias.compare(binary_alias.size() - 5, 4, " AB ") == 0)
+                binary_alias.replace(binary_alias.size() - 5, 4, " (AB) ");
+            else if (binary_alias.size() >= 7 && binary_alias.compare(binary_alias.size() - 7, 6, " (AB) ") == 0)
+                binary_alias.replace(binary_alias.size() - 7, 6, " AB ");
+        }
+        for (const std::string& name : {row.pl_name, compact, binary_alias})
         {
             for (const int index : lookup->candidates(name.c_str()))
             {
@@ -9706,7 +9754,7 @@ bool CatalogReader::add_exoplanet_from_row(const ExoRow& row, Star* host_star, s
                     && !companion->deleted
                     && !companion->user_added && !companion->user_edited
                     && (matching_census_mass || stellar_regime(companion) == regime_substellar)
-                    && exoplanet_status_key(companion->name) == exoplanet_status_key(row.pl_name))
+                    && exoplanet_status_key(companion->name) == exoplanet_status_key(name))
                 {
                     detached_planet = companion;
                     break;

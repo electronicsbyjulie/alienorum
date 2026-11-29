@@ -130,12 +130,40 @@ static std::string search_numbers(const std::string &value)
     return key;
 }
 
-ExactStarSearchIndex::ExactStarSearchIndex(int first_star)
+ExactStarSearchIndex::ExactStarSearchIndex(int first_star) : first_star(first_star), sky_end(first_star)
 {
     for (int index = first_star; cels[index]; ++index)
     {
         if (cels[index]->typeclass() == class_star) add(index, *static_cast<Star*>(cels[index]));
     }
+}
+
+std::vector<int> ExactStarSearchIndex::sky_candidates(double declination, double radius)
+{
+    const auto band = [](double angle)
+    {
+        return static_cast<int>(std::clamp(90.0 + angle * fiftyseven, 0.0, 180.0));
+    };
+    if (declination_bands.empty() || sky_end > ncelobjs)
+    {
+        declination_bands.assign(181, {});
+        sky_end = first_star;
+    }
+    for (; sky_end < ncelobjs; ++sky_end)
+    {
+        if (cels[sky_end]->deleted || cels[sky_end]->typeclass() != class_star) continue;
+        const auto* star = static_cast<const Star*>(cels[sky_end]);
+        if (std::isfinite(star->declination))
+            declination_bands[band(star->declination)].push_back(sky_end);
+    }
+    std::vector<int> result;
+    const int last = band(declination + radius);
+    for (int bin = band(declination - radius); bin <= last; ++bin)
+    {
+        const auto& entries = declination_bands[bin];
+        result.insert(result.end(), entries.begin(), entries.end());
+    }
+    return result;
 }
 
 void ExactStarSearchIndex::add(int index, const Star &star)

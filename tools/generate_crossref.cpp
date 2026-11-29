@@ -12,6 +12,8 @@
 #include <iomanip>
 #include <sys/stat.h>
 #include <cstdint>
+#include <charconv>
+#include <limits>
 
 const double _pi = 3.14159265358979323846;
 const double half_pi = _pi * 0.5;
@@ -252,6 +254,10 @@ struct StarRecord
     std::string gould = "";
     std::string gould_cons = "";
     double vmag = 99.0;
+    double bv = std::numeric_limits<double>::quiet_NaN();
+    double gaia_g = std::numeric_limits<double>::quiet_NaN();
+    bool red_giant = false;
+    bool variable = false;
     char color = 'w';
     double ra_deg = 0.0;
     double dec_deg = 0.0;
@@ -265,11 +271,90 @@ struct StarRecord
     bool ranked_purple = false;
     char component = 0;
     int host_idx = -1;
+
+    double estimated_g() const
+    {
+        if (vmag >= 99 || !(bv > -0.4 && bv < 3.3) || (bv > 1.3 && !red_giant) || vmag < -20)
+            return std::numeric_limits<double>::quiet_NaN();
+        // Riello et al. (2021), Table C.2. The red end is calibrated on giants.
+        return vmag - 0.04749 + bv * (-0.0124 + bv * (-0.2901 + bv * 0.02008));
+    }
+
+    double ranking_magnitude() const
+    {
+        if (std::isfinite(gaia_g)) return gaia_g;
+        const double estimate = estimated_g();
+        return std::isfinite(estimate) ? estimate : vmag;
+    }
 };
+
+static uint64_t parse_source_id(const std::string& value)
+{
+    const auto number = trim(value);
+    uint64_t result = 0;
+    const char* end = number.data() + number.size();
+    const auto parsed = std::from_chars(number.data(), end, result);
+    return parsed.ptr == end && parsed.ec == std::errc() ? result : 0;
+}
+
+static double read_photometry(std::string value)
+{
+    value = trim(value);
+    if (!value.empty() && value.back() == '?') value.pop_back();
+    if (!value.empty())
+    {
+        try
+        {
+            size_t length = 0;
+            const double magnitude = std::stod(value, &length);
+            if (length == value.size() && std::isfinite(magnitude) && magnitude < 99)
+                return magnitude;
+        }
+        catch (const std::exception&) {}
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+static void read_gaia_export(const char* path, std::unordered_map<uint64_t, double>& magnitudes,
+    std::unordered_map<int, uint64_t>& hip_to_gaia)
+{
+    std::ifstream input(path);
+    size_t source = std::string::npos, g = std::string::npos, hip = std::string::npos;
+    for (std::string line; std::getline(input, line);)
+    {
+        if (line.empty() || line.front() == '#') continue;
+        std::istringstream row(line);
+        std::vector<std::string> fields;
+        for (std::string value; std::getline(row, value, '\t');) fields.push_back(trim(value));
+        if (source == std::string::npos)
+        {
+            for (size_t col = 0; col < fields.size(); ++col)
+            {
+                if (fields[col] == "source_id") source = col;
+                if (fields[col] == "phot_g_mean_mag") g = col;
+                if (fields[col] == "HIP" || fields[col] == "hip") hip = col;
+            }
+            continue;
+        }
+        if (fields.size() <= source) continue;
+        const uint64_t id = parse_source_id(fields[source]);
+        if (!id) continue;
+        if (hip < fields.size())
+        {
+            const int catalog_number = safe_stoi(fields[hip]);
+            if (catalog_number > 0) hip_to_gaia.try_emplace(catalog_number, id);
+        }
+        if (g < fields.size())
+        {
+            const double magnitude = read_photometry(fields[g]);
+            if (std::isfinite(magnitude)) magnitudes.insert_or_assign(id, magnitude);
+        }
+    }
+}
 
 int main()
 {
-    std::cout << "Starting Alienorum cross-reference and catalog generator (V < 10.0)..." << std::endl;
+    std::cout << "Starting Alienorum cross-reference and catalog generator (magnitude < 10.0)..." << std::endl;
 
     // 1. Initialize blackbody BV correction
     bv_correction = std::log(blackbody_flux(sun_temp, V_band) / blackbody_flux(sun_temp, B_band)) * invlogmagnbase - 0.65;
@@ -351,6 +436,22 @@ int main()
         hgca_in.close();
         std::cout << "Loaded " << hip_to_gaia.size() << " Gaia DR3 mappings from HGCA." << std::endl;
     }
+
+    std::unordered_map<uint64_t, double> gaia_magnitudes;
+    for (const char* path : {"catalogs/GAIA/Gaia_DR3.tsv", "catalogs/Gaia/Gaia_DR3.tsv",
+        "catalogs/GaiaDR3/photometry.tsv"})
+        read_gaia_export(path, gaia_magnitudes, hip_to_gaia);
+    std::cout << "Loaded " << gaia_magnitudes.size() << " Gaia G magnitudes from local exports." << std::endl;
+    const auto apply_gaia = [&](StarRecord& record)
+    {
+        if (!record.gaia_id)
+        {
+            const auto source = hip_to_gaia.find(record.hip);
+            if (source != hip_to_gaia.end()) record.gaia_id = source->second;
+        }
+        const auto magnitude = gaia_magnitudes.find(record.gaia_id);
+        if (magnitude != gaia_magnitudes.end()) record.gaia_g = magnitude->second;
+    };
 
     // 5. Load soles_alienorum.dat
     std::vector<std::string> soles_lines;
@@ -446,7 +547,10 @@ int main()
         rec.ra_deg = ra_deg;
         rec.dec_deg = dec_deg;
         rec.vmag = safe_stod(l.substr(76, 6), 99.0);
+        if (!std::isfinite(rec.vmag)) rec.vmag = 99;
         const char spectrum = l[83];
+        rec.red_giant = spectrum == 'M' && l.substr(83, 15).find("III") != std::string::npos;
+        rec.variable = !rec.orig_id.empty() && rec.orig_id.front() == 'V';
         const double mass = l.size() > 244 ? safe_stod(l.substr(244, 11), 0.0) : 0.0;
         const auto magnitude_end = rec.orig_id.find(' ');
         const bool purple = magnitude_end != std::string::npos && magnitude_end > 1
@@ -456,9 +560,15 @@ int main()
             || (rec.orig_id.empty()
             && ((spectrum == 'L' || spectrum == 'T' || spectrum == 'Y') || (mass > 0 && mass < .075)));
 
-        double bv = safe_stod(l.substr(99, 6), 0.65);
+        rec.bv = read_photometry(l.substr(99, 6));
+        double bv = std::isfinite(rec.bv) ? rec.bv : 0.65;
         double tempK = temperature_from_BV(bv);
         rec.color = get_color_code_from_temp(tempK);
+        if (magnitude_end != std::string::npos && magnitude_end > 1)
+        {
+            const char recorded_color = rec.orig_id[magnitude_end - 1];
+            if (std::strchr("bcwyor", recorded_color)) rec.color = recorded_color;
+        }
 
         // Identifiers from soles_alienorum.dat
         std::string hd_s = trim(l.substr(113, 6));
@@ -466,10 +576,12 @@ int main()
         std::string hip_s = trim(l.substr(120, 6));
         if (!hip_s.empty()) rec.hip = safe_stoi(hip_s);
 
-        if (rec.hip > 0 && hip_to_gaia.find(rec.hip) != hip_to_gaia.end())
+        if (l.size() >= 552 && l.compare(468, 3, "SC2") == 0)
         {
-            rec.gaia_id = hip_to_gaia[rec.hip];
+            rec.gaia_id = parse_source_id(l.substr(513, 20));
+            if (rec.gaia_id) rec.gaia_g = read_photometry(l.substr(534, 18));
         }
+        apply_gaia(rec);
 
         // Gliese
         std::string gl_s = (l.size() >= 168) ? trim(l.substr(153, 15)) : "";
@@ -547,10 +659,7 @@ int main()
     while (std::getline(tyc_in, line))
     {
         if (line.size() < 76) continue;
-        std::string vm_s = trim(line.substr(41, 5));
-        if (vm_s.empty()) continue;
-        double vmag = safe_stod(vm_s, 99.0);
-        if (vmag >= 10.0) continue; // Completeness ceiling V < 10.0!
+        const double vmag = read_photometry(line.substr(41, 5));
 
         // Construct TYC ID
         std::string tyc1 = trim(line.substr(2, 4));
@@ -564,7 +673,7 @@ int main()
         double ra_deg = safe_stod(line.substr(51, 12));
         double dec_deg = safe_stod(line.substr(64, 12));
 
-        double bv = (line.size() >= 251) ? safe_stod(line.substr(245, 6), 0.65) : 0.65;
+        const double bv = line.size() >= 251 ? read_photometry(line.substr(245, 6)) : NAN;
 
         // Match existing star
         int matched_idx = -1;
@@ -579,9 +688,14 @@ int main()
 
         if (matched_idx >= 0)
         {
-            all_stars[matched_idx].tyc = tyc_id;
-            if (all_stars[matched_idx].hd == 0) all_stars[matched_idx].hd = hd;
-            if (all_stars[matched_idx].hip == 0) all_stars[matched_idx].hip = hip;
+            auto& record = all_stars[matched_idx];
+            record.tyc = tyc_id;
+            if (!record.hd) record.hd = hd;
+            if (!record.hip) record.hip = hip;
+            if (record.hip) hip_to_record_idx.try_emplace(record.hip, matched_idx);
+            if (std::isfinite(vmag)) record.vmag = vmag;
+            if (std::isfinite(bv)) record.bv = bv;
+            apply_gaia(record);
             tyc_matched++;
         }
         else
@@ -590,16 +704,14 @@ int main()
             new_rec.tyc = tyc_id;
             new_rec.hip = hip;
             new_rec.hd = hd;
-            new_rec.vmag = vmag;
+            if (std::isfinite(vmag)) new_rec.vmag = vmag;
+            new_rec.bv = bv;
+            apply_gaia(new_rec);
+            if (new_rec.ranking_magnitude() >= 10) continue;
             new_rec.ra_deg = ra_deg;
             new_rec.dec_deg = dec_deg;
-            new_rec.color = get_color_code_from_temp(temperature_from_BV(bv));
+            new_rec.color = get_color_code_from_temp(temperature_from_BV(std::isfinite(bv) ? bv : 0.65));
             new_rec.cons = identify_constellation(ra_deg * deg_to_rad, dec_deg * deg_to_rad);
-            if (hip > 0 && hip_to_gaia.find(hip) != hip_to_gaia.end())
-            {
-                new_rec.gaia_id = hip_to_gaia[hip];
-            }
-
             int idx = (int)all_stars.size();
             all_stars.push_back(new_rec);
             if (hip > 0) hip_to_record_idx[hip] = idx;
@@ -608,7 +720,7 @@ int main()
         }
     }
     tyc_in.close();
-    std::cout << "Tycho ingestion (V < 10.0): matched " << tyc_matched << " stars, added " << tyc_added << " new stars." << std::endl;
+    std::cout << "Tycho ingestion: matched " << tyc_matched << " stars, added " << tyc_added << " new stars." << std::endl;
 
     // 7. Ingest saturated Hipparcos stars (catalogs/Hipparcos/hip_main.dat)
     std::ifstream hip_in("catalogs/Hipparcos/hip_main.dat");
@@ -625,17 +737,26 @@ int main()
             if (parts.size() < 6) continue;
 
             std::string hip_s = trim(parts[1]);
-            std::string vm_s = trim(parts[5]);
-            if (hip_s.empty() || vm_s.empty()) continue;
+            if (hip_s.empty()) continue;
             int hip = safe_stoi(hip_s);
-            double vmag = safe_stod(vm_s, 99.0);
-            if (vmag >= 10.0) continue;
+            if (hip <= 0) continue;
+            const double vmag = read_photometry(parts[5]);
 
-            if (hip_to_record_idx.find(hip) == hip_to_record_idx.end())
+            const double bv = parts.size() > 37 ? read_photometry(parts[37]) : NAN;
+            if (const auto existing = hip_to_record_idx.find(hip); existing != hip_to_record_idx.end())
+            {
+                auto& record = all_stars[existing->second];
+                if (std::isfinite(vmag)) record.vmag = vmag;
+                if (std::isfinite(bv)) record.bv = bv;
+            }
+            else
             {
                 StarRecord new_rec;
                 new_rec.hip = hip;
-                new_rec.vmag = vmag;
+                if (std::isfinite(vmag)) new_rec.vmag = vmag;
+                new_rec.bv = bv;
+                apply_gaia(new_rec);
+                if (new_rec.ranking_magnitude() >= 10) continue;
                 if (parts.size() >= 10)
                 {
                     std::string ra_s = trim(parts[8]);
@@ -643,15 +764,8 @@ int main()
                     if (!ra_s.empty()) new_rec.ra_deg = safe_stod(ra_s);
                     if (!dec_s.empty()) new_rec.dec_deg = safe_stod(dec_s);
                 }
-                double bv = 0.65;
-                if (parts.size() >= 38)
-                {
-                    std::string bv_s = trim(parts[37]);
-                    if (!bv_s.empty()) bv = safe_stod(bv_s, 0.65);
-                }
-                new_rec.color = get_color_code_from_temp(temperature_from_BV(bv));
+                new_rec.color = get_color_code_from_temp(temperature_from_BV(std::isfinite(bv) ? bv : 0.65));
                 new_rec.cons = identify_constellation(new_rec.ra_deg * deg_to_rad, new_rec.dec_deg * deg_to_rad);
-                if (hip_to_gaia.find(hip) != hip_to_gaia.end()) new_rec.gaia_id = hip_to_gaia[hip];
 
                 int idx = (int)all_stars.size();
                 all_stars.push_back(new_rec);
@@ -663,33 +777,35 @@ int main()
         std::cout << "Added " << hip_added << " saturated bright Hipparcos stars." << std::endl;
     }
 
-    // 8. Group all stars with V < 10.0 into bins: [cons][mag_int][color]
-    std::cout << "Total distinct stars under magnitude 10: " << all_stars.size() << std::endl;
+    // 8. Group eligible stars by constellation, magnitude and color.
+    std::cout << "Total distinct stars considered: " << all_stars.size() << std::endl;
 
     std::map<std::string, std::map<int, std::map<char, std::vector<int>>>> bins;
+    constexpr int variable_bin = -31;
 
     for (size_t i = 0; i < all_stars.size(); i++)
     {
         StarRecord& r = all_stars[i];
+        const double magnitude = r.ranking_magnitude();
         if (r.separate_substellar)
         {
-            if (r.ranked_purple && r.component == 0 && r.vmag < 10)
+            if (r.ranked_purple && r.component == 0 && magnitude < 10)
             {
                 r.assigned_id = r.orig_id;
                 r.color = 'p';
             }
             continue;
         }
-        if (r.vmag >= 10.0) continue;
+        if (magnitude >= 10.0) continue;
         if (r.component > 0) continue;
 
-        if (r.vmag < -20.0)
+        if (magnitude < -20.0)
         {
             r.assigned_id = "-26";
             continue;
         }
 
-        int m = (int)std::floor(r.vmag);
+        const int m = r.variable ? variable_bin : static_cast<int>(std::floor(magnitude));
         bins[r.cons][m][r.color].push_back((int)i);
     }
 
@@ -701,8 +817,9 @@ int main()
             for (auto& [color, star_indices] : color_map)
             {
                 std::sort(star_indices.begin(), star_indices.end(), [&](int a, int b) {
-                    if (std::fabs(all_stars[a].vmag - all_stars[b].vmag) > 1e-5)
-                        return all_stars[a].vmag < all_stars[b].vmag;
+                    const double first = all_stars[a].ranking_magnitude();
+                    const double second = all_stars[b].ranking_magnitude();
+                    if (m != variable_bin && first != second) return first < second;
                     return all_stars[a].ra_deg < all_stars[b].ra_deg;
                 });
 
@@ -710,8 +827,8 @@ int main()
                 for (size_t rank = 0; rank < n; rank++)
                 {
                     int idx = star_indices[rank];
-                    std::string id = std::to_string(m) + std::string(1, color) + " " + cons;
-                    if (n > 1) id += " " + std::to_string(rank + 1);
+                    std::string id = (m == variable_bin ? "V" : std::to_string(m)) + std::string(1, color) + " " + cons;
+                    if (n > 1 || m == variable_bin) id += " " + std::to_string(rank + 1);
                     all_stars[idx].assigned_id = id;
                     total_binned++;
                 }
@@ -791,7 +908,7 @@ int main()
     {
         std::sort(recs.begin(), recs.end(), [](const StarRecord& a, const StarRecord& b)
         {
-            return a.vmag < b.vmag;
+            return a.ranking_magnitude() < b.ranking_magnitude();
         });
 
         std::string filename = "catalogs/cross_ref/" + cons + ".dat";
@@ -801,14 +918,19 @@ int main()
             continue;
         }
 
-        out << "#Alienorum_ID  Gaia_Source_ID      TYC            HIP     HD      Gliese           Bayer_Flamsteed      Gould  G_Cons Vmag    C\n";
+        out << "#Alienorum_ID  Gaia_Source_ID      TYC            HIP     HD      Gliese           Bayer_Flamsteed      Gould  G_Cons Vmag    C Gaia_Gmag G_source\n";
         for (const auto& r : recs)
         {
             char buf[256];
             std::string gaia_s = (r.gaia_id > 0) ? std::to_string(r.gaia_id) : "";
             std::string hip_s = (r.hip > 0) ? std::to_string(r.hip) : "";
             std::string hd_s = (r.hd > 0) ? std::to_string(r.hd) : "";
-            snprintf(buf, sizeof(buf), "%-15s%-20s%-15s%-8s%-8s%-17s%-21s%-7s%-7s%+7.2f %c",
+            const double estimate = r.estimated_g();
+            const bool measured = std::isfinite(r.gaia_g);
+            char gaia_g[24] = "";
+            if (measured || std::isfinite(estimate))
+                snprintf(gaia_g, sizeof(gaia_g), "%+.4f", measured ? r.gaia_g : estimate);
+            snprintf(buf, sizeof(buf), "%-15s%-20s%-15s%-8s%-8s%-17s%-21s%-7s%-7s%+7.2f %c %9s %s",
                      r.assigned_id.c_str(),
                      gaia_s.c_str(),
                      r.tyc.c_str(),
@@ -819,7 +941,9 @@ int main()
                      r.gould.c_str(),
                      r.gould_cons.c_str(),
                      r.vmag,
-                     r.color);
+                     r.color,
+                     gaia_g,
+                     measured ? "Gaia" : (std::isfinite(estimate) ? "estimate" : "V"));
             out << buf << "\n";
         }
         out.close();
@@ -898,7 +1022,7 @@ int main()
     soles_out.close();
 
     std::cout << "Updated soles_alienorum.dat: " << updated_soles_under10 << " stars with true Alienorum IDs, "
-              << blanked_soles_over10 << " stars with omitted/blank IDs (V >= 10.0)." << std::endl;
+              << blanked_soles_over10 << " stars with omitted or blank IDs." << std::endl;
 
     return 0;
 }

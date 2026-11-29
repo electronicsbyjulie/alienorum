@@ -4631,6 +4631,41 @@ TEST_F(CatalogParsingTest, InitialExoplanetPassKeepsSimilarUnrelatedHostNamesDis
     delete_the_universe();
 }
 
+TEST_F(CatalogParsingTest, AstrometricHostMatchRespectsComponentAndRejectsAmbiguousNeighbors)
+{
+    const auto candidate = [&](const char* name)
+    {
+        auto* star = make_star(name);
+        star->right_ascension = 150 * fiftyseventh;
+        star->declination = -20 * fiftyseventh;
+        star->apparent_magnitude = 9;
+        return star;
+    };
+    Star* primary = candidate("Catalog primary");
+    primary->set_component('A', primary);
+    Star* secondary = candidate("Catalog secondary");
+    secondary->set_component('B', primary);
+    candidate("Separate catalog star");
+
+    ExactStarSearchIndex lookup;
+    TestCatalogReader reader;
+    ExoRow row;
+    row.hostname = "Survey binary B";
+    row.ra = 150;
+    row.dec = -20;
+    row.sy_dist = 10;
+    row.sy_vmag = 9;
+    bool added = true;
+    EXPECT_EQ(reader.resolve_or_create_exostar(row, false, &added, &lookup), secondary);
+    EXPECT_FALSE(added);
+
+    row.hostname = "Unresolved survey star";
+    EXPECT_NE(reader.resolve_or_create_exostar(row, false, &added, &lookup), primary);
+    EXPECT_TRUE(added);
+    EXPECT_EQ(ncelobjs, 5);
+    delete_the_universe();
+}
+
 TEST_F(CatalogParsingTest, WhiteDwarfHostReloadRetainsTheOriginalObject)
 {
     // Synthetic measurements isolate the host identity from atmospheric and orbital models.

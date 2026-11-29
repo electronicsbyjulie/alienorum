@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <chrono>
 #include <iomanip>
+#include <memory>
 #include <tuple>
 #include <gtest/gtest.h>
 #include "../classes/cons.h"
@@ -65,6 +66,45 @@ TEST_F(SceneFileTest, UniverseLoadShowsPercentageAndScalesTheStillToTheViewer)
         EXPECT_NEAR((vertices[2].uv.x - vertices[0].uv.x) * 1920.0 / size.x,
             (vertices[2].uv.y - vertices[0].uv.y) * 1080.0 / size.y, 1e-5);
         ImGui::EndFrame();
+    }
+}
+
+TEST_F(SceneFileTest, UniverseLoadingStillContainsItsConstellationLines)
+{
+    using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)>;
+    const Surface still(IMG_Load("assets/universe_loading_sky.png"), SDL_FreeSurface);
+    ASSERT_NE(still, nullptr) << IMG_GetError();
+    ASSERT_EQ(still->w, 1920);
+    ASSERT_EQ(still->h, 1080);
+    const Surface pixels(SDL_ConvertSurfaceFormat(still.get(), SDL_PIXELFORMAT_RGBA32, 0), SDL_FreeSurface);
+    ASSERT_NE(pixels, nullptr) << SDL_GetError();
+    const auto* bytes = static_cast<const unsigned char*>(pixels->pixels);
+    const std::pair<ImVec2, ImVec2> segments[] =
+    {
+        {{1451, 297}, {1679, 301}},
+        {{1459, 600}, {1527, 573}},
+        {{1559, 690}, {1591, 742}}
+    };
+    for (const auto& [start, end] : segments)
+    {
+        SCOPED_TRACE(start.x);
+        int line_samples = 0;
+        for (int i = 1; i < 10; ++i)
+        {
+            const auto sample = start + (end - start) * (i / 10.0f);
+            const int x = std::lround(sample.x), y = std::lround(sample.y);
+            bool blue_line = false;
+            for (int dy = -1; dy <= 1; ++dy)
+            {
+                for (int dx = -1; dx <= 1; ++dx)
+                {
+                    const auto* color = bytes + (y + dy) * pixels->pitch + (x + dx) * 4;
+                    blue_line |= color[1] - color[0] >= 12 && color[2] > color[1];
+                }
+            }
+            line_samples += blue_line;
+        }
+        EXPECT_GE(line_samples, 7);
     }
 }
 

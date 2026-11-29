@@ -49,8 +49,8 @@ Constellation* identify_designated_cons_of_star(const Star* star);
 Constellation* identify_cons_of_star(Star* s);
 ConsBins fill_alienorum_ids();
 Star* catalog_id_primary(Star& star);
-void repair_missing_catalog_ids();
-void repair_legacy_alienorum_id_sequences();
+void assign_catalog_component_ids(Star& primary);
+void restore_catalog_component_ids();
 extern Constellation *cons4lbl;
 
 #endif

@@ -6,7 +6,9 @@
 #include <iostream>
 #include <sstream>
 #include <gtest/gtest.h>
+#include "../classes/alienorumid.h"
 #include "../classes/cat.h"
+#include "../classes/serial.h"
 #include "../classes/star.h"
 #include "../classes/tonight.h"
 #include "../housekeeping.h"
@@ -456,6 +458,39 @@ TEST_F(HousekeepingTest, BrightCompanionReportIsGatedAndListsEachSystemOnce)
     EXPECT_EQ(std::count(report.begin(), report.end(), '\n'), 1);
     EXPECT_EQ(primary->multisys->get_member('A'), primary);
     EXPECT_EQ(brightest->orbit->center, primary);
+    delete_the_universe();
+}
+
+TEST_F(HousekeepingTest, NumberedPrimariesGiveEveryCompanionItsComponentId)
+{
+    make_star("Sol")->distance = 0;
+    Star* primary = make_star("Numbered system");
+    primary->alienorumid = "7y Ori 12";
+    primary->set_component('A', primary);
+
+    Star* secondary = make_star("Numbered system B");
+    secondary->apparent_magnitude = 14;
+    secondary->set_component('B', primary);
+    Star* displaced = make_star("Numbered system D");
+    primary->multisys->add_member(displaced, 'C');
+    Star* tertiary = make_star("Numbered system C");
+    tertiary->alienorumid = "8r Ori 4";
+    primary->multisys->add_member(tertiary, 'C');
+
+    Star* unnumbered = make_star("Unnumbered system");
+    unnumbered->set_component('A', unnumbered);
+    Star* other = make_star("Unnumbered system B");
+    other->set_component('B', unnumbered);
+
+    set_center_objects();
+
+    EXPECT_EQ(shown_alienorum_id(*primary), "7y Ori 12");
+    EXPECT_EQ(shown_alienorum_id(*secondary), "7y Ori 12 B");
+    EXPECT_EQ(shown_alienorum_id(*tertiary), "7y Ori 12 C");
+    EXPECT_EQ(shown_alienorum_id(*displaced), "7y Ori 12 D");
+    EXPECT_TRUE(other->alienorumid.empty());
+    EXPECT_EQ(find_object("7y Ori 12 B", true, 9e29, 0), secondary->seqno);
+    EXPECT_EQ(find_object("7y Ori 12 C", true, 9e29, 0), tertiary->seqno);
     delete_the_universe();
 }
 

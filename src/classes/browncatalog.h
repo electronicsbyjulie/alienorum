@@ -207,7 +207,7 @@ namespace alienorum
             || (band.empty() && !star.apparent_magnitude_estimated);
     }
 
-    inline void finalize_brown_catalog()
+    inline void finalize_brown_catalog(bool generate_ids = true)
     {
         std::unordered_map<std::string, Star*> primaries;
         std::vector<Star*> companions;
@@ -216,7 +216,7 @@ namespace alienorum
             auto* object = cels[index];
             if (object->deleted || object->typeclass() != class_star) continue;
             auto* star = static_cast<Star*>(object);
-            if (star->alienorumid.rfind("p-", 0) == 0 || purple_catalog_id(star->alienorumid))
+            if (star->alienorumid.rfind("p-", 0) == 0 || (generate_ids && purple_catalog_id(star->alienorumid)))
                 star->alienorumid.clear();
             if (star->user_added || star->user_edited || !brown_catalog_candidate(*star)) continue;
             const std::string name = star->name;
@@ -272,7 +272,7 @@ namespace alienorum
                 && trim(primary->alienorumid).size() <= 12)
                 star->alienorumid = trim(primary->alienorumid) + " " + component;
         }
-        assign_purple_catalog_ids();
+        if (generate_ids) assign_purple_catalog_ids();
     }
 
     inline std::string brown_dwarf_catalog_signature()

@@ -621,6 +621,46 @@ TEST_F(AppInteractionEvents, ViewTitlesMoveByTheHeightOfTheMenuBar)
     }
 }
 
+TEST_F(AppInteractionEvents, OpenMenuMovesTheObjectHitTargetWithTheScene)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    world->drawnx = 200;
+    world->drawny = 100;
+    world->drawnxmin = 196;
+    world->drawnxmax = 204;
+    world->drawnymin = 96;
+    world->drawnymax = 104;
+    double magnitudes[] = {2, 5};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(mycenobj, static_cast<CelestialObject*>(host));
+    set(whereami, host->seqno);
+    set(selected, -1);
+    set(trackidx, -1);
+    set(is_click, true);
+    set(dragged, false);
+    set(circle_size, 4);
+    set(menu, true);
+    set(menu_ht, 0);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    auto& io = ImGui::GetIO();
+
+    for (const ViewMode mode : {vm_skymap, vm_system})
+    {
+        set(view_mode, mode);
+        ImGui::NewFrame();
+        show_menu();
+        ASSERT_GT(menu_ht, 8);
+        EXPECT_FLOAT_EQ(view_scene_offset(), menu_ht);
+        io.MousePos = ImVec2(200, 100);
+        EXPECT_EQ(identify_object_under_cursor(io, view_scene_offset()), -1);
+        io.MousePos.y += menu_ht;
+        EXPECT_EQ(identify_object_under_cursor(io, view_scene_offset()), world->seqno);
+        ImGui::EndFrame();
+    }
+}
+
 TEST_F(AppInteractionEvents, PlanetfallRequiresAPlanetOrMoon)
 {
     auto* star = make_star();
@@ -775,6 +815,93 @@ TEST_F(AppInteractionEvents, TakeoffStartsAtEyeHeightAboveTheMappedSurface)
     }
 }
 
+TEST_F(AppInteractionEvents, SpacetimeMenuTakeoffCarriesOrbitalMotionIntoFreeFlight)
+{
+    auto* sun = make_star("Sun");
+    sun->distance = 0;
+    sun->cenobj = sun;
+    auto* world = make_planet(sun);
+    world->volumetric_mean_radius = 10000;
+    world->sidereal_rotational_period = oneday;
+    world->orbit->epoch = J2000;
+    world->orbit->mean_anomaly = 0;
+    double magnitudes[2]{}, radii[2]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(radii));
+    set(whereami, world->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(vplane_mode, vplane_local);
+    set(view_mode, vm_horizon);
+    set(viewer_lat, half_pi);
+    set(viewer_lon, 0.0);
+    set(viewer_eye_height, 2.0);
+    set(altitude, half_pi);
+    set(azimuth, 0.0);
+    set(azimuth_correction, 0.0);
+    set(npaz, 0.0);
+    set(npdummy.location, CelestialLocation{});
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(viewer_locale, std::string{});
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    set(viewchanged, false);
+    set(simnow, double(J2000_TIME_T));
+    compute_object_draw_coordinates();
+
+    auto show = []()
+    {
+        ImGui::NewFrame();
+        show_menu();
+        ImGui::EndFrame();
+    };
+    ImGui::NewFrame();
+    ASSERT_TRUE(ImGui::BeginMainMenuBar());
+    ImGui::OpenPopup("Spacetime");
+    ImGui::EndMainMenuBar();
+    show_menu();
+    ImGui::EndFrame();
+    show();
+    const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    ASSERT_FALSE(popups.empty());
+    const auto* popup = popups.back().Window;
+    ASSERT_NE(popup, nullptr);
+    const auto& style = ImGui::GetStyle();
+    const float row = ImGui::GetTextLineHeightWithSpacing();
+    const float y = popup->Pos.y + style.WindowPadding.y + 4 * row
+        + style.ItemSpacing.y + 1 + ImGui::GetTextLineHeight() / 2;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(popup->Pos.x + 28, y);
+    show();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    show();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    show();
+
+    ASSERT_TRUE(menu_clicked);
+    ASSERT_EQ(view_mode, vm_spaceship);
+    ASSERT_EQ(whereami, -1);
+    EXPECT_NEAR(here.distance_to(world->location), 10002, .001);
+    const Point thrust = velocity;
+    const double elapsed = 1.1 / target_frame_rate;
+    here.local_position += viewer_displacement(thrust, elapsed);
+    simnow += elapsed;
+    compute_object_draw_coordinates();
+    EXPECT_NEAR(here.distance_to(world->location), 11102, .01);
+    const Point orbital_motion = velocity - thrust;
+    EXPECT_NEAR(orbital_motion.magnitude(), 2 * _pi * AU / world->orbit->period / target_frame_rate, 3);
+    const Point free_flight = velocity;
+    here.local_position += viewer_displacement(free_flight, elapsed);
+    simnow += elapsed;
+    compute_object_draw_coordinates();
+    EXPECT_NEAR(here.distance_to(world->location), 12202, .1);
+    EXPECT_DOUBLE_EQ((velocity - free_flight).magnitude(), 0);
+}
+
 TEST(ViewModeLabels, InterfaceCopyKeepsViewNamesLowercase)
 {
     const std::regex mode_name(
@@ -834,8 +961,26 @@ TEST_F(KeyboardShortcutEvents, ViewMenuAndStatusPickerDisplayAllModeNamesInLower
     ImGui::NewFrame();
     ImGui::LogToBuffer();
     show_menu();
+    const std::string parent_menu_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ASSERT_TRUE(ImGui::BeginMainMenuBar());
+    ASSERT_TRUE(ImGui::BeginMenu("View"));
+    ImGui::OpenPopup("View Mode");
+    ImGui::EndMenu();
+    ImGui::EndMainMenuBar();
+    ImGui::EndFrame();
+
+    // Lay out the newly opened submenu before capturing all of its rows.
+    ImGui::NewFrame();
+    show_menu();
+    ImGui::EndFrame();
+
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    show_menu();
     const std::string menu_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
+    ASSERT_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 2);
     ImGui::EndFrame();
     ImGui::ClosePopupToLevel(0, false);
     std::tie(mouse_over_menu, menu_clicked) = menu_flags;
@@ -865,8 +1010,13 @@ TEST_F(KeyboardShortcutEvents, ViewMenuAndStatusPickerDisplayAllModeNamesInLower
     std::tie(whereami, view_mode, statuswnd, themes_selected_idx) = status_state;
 
     std::string picker_text = "View Mode: { spaceship } ";
-    for (const auto* label : labels)
+    for (size_t i = 0; i < std::size(labels); ++i)
     {
+        const auto* label = labels[i];
+        if (i == vm_spaceship || i == vm_horizon)
+            EXPECT_NE(parent_menu_text.find(label), std::string::npos) << label;
+        else
+            EXPECT_EQ(parent_menu_text.find(label), std::string::npos) << label;
         EXPECT_NE(menu_text.find(label), std::string::npos) << label << '\n' << menu_text;
         picker_text += label;
         picker_text += '\n';

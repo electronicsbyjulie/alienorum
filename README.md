@@ -107,6 +107,8 @@ To stop spaceflight, press X.
 
 This project uses an internal star catalog, Soles Alienorum, literally "alien suns", with its own format for internal IDs. It is based on magnitude (brightness), color, and constellation. For example, Betelgeuse is 0r Ori - read that as "zero-red Orionis" - and Vega is 0c Lyr, or "zero-cyan Lyrae". Both are magnitude zero stars so they start with a zero. Tau Ceti is 3y Cet ("three-yellow Ceti") because it is the only yellow magnitude 3 star in the constellation Cetus. When more than one star in a constellaation fits the same magnitude number and color, we add a sequence number, such as 5r Cen 12, the twelfth magnitude 5 red star in Centaurus. Sequence numbers count stars by decreasing brightness, so for example 4y Per 1 is the brightest fourth magnitude yellow star in Perseus.
 
+Published sequence numbers are permanent. The exoplanet catalog can add stars for their planets, and Alienorum IDs come from Soles Alienorum.
+
 The colors are b for blue, c cyan, w white, y yellow, o orange, r red, and p purple. Brown dwarfs are called purple in this system because their actual colors range from pink to deep violet, due to sodium and potassium in their atmospheres that absorb most of the stars' light, letting through wavelengths that we see as purplish.
 
 Variable stars have V instead of a magnitude number, since they can't always be neatly categorized by magnitude. A good example is Mira, Vr Cet 2, where the sequence number is ordered by right ascension instead of by magnitude. Vr Cet 1 is a faint naked eye star also known as 36 G. Ceti.

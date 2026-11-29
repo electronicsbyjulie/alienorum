@@ -429,19 +429,18 @@ void alienorum::assign_purple_catalog_ids()
     }
 }
 
-static void assign_catalog_component_ids(Star& primary, bool include_blank)
+void assign_catalog_component_ids(Star& primary)
 {
     if (!primary.multisys || primary.get_component() != 'A') return;
     for (char slot = 'B'; slot <= 'Z'; ++slot)
     {
         auto* member = primary.multisys->get_member(slot);
-        if (!member || member->deleted || member->multisys != primary.multisys ||
-            (!include_blank && member->alienorumid.empty())) continue;
+        if (!member || member->deleted || member->multisys != primary.multisys) continue;
         member->alienorumid = primary.alienorumid.empty() ? "" : primary.alienorumid + " " + slot;
     }
 }
 
-static void number_catalog_id_bin(const std::string& prefix, const std::vector<Star*>& stars, bool assign_companions)
+static void number_catalog_id_bin(const std::string& prefix, const std::vector<Star*>& stars)
 {
     for (size_t i = 0; i < stars.size(); ++i)
     {
@@ -449,7 +448,7 @@ static void number_catalog_id_bin(const std::string& prefix, const std::vector<S
         star->alienorumid = prefix;
         if (!prefix.empty() && (prefix.front() == 'V' || stars.size() > 1))
             star->alienorumid += " " + std::to_string(i + 1);
-        assign_catalog_component_ids(*star, assign_companions);
+        assign_catalog_component_ids(*star);
     }
 }
 
@@ -485,77 +484,17 @@ static void sort_catalog_id_bin(std::vector<Star*>& stars, bool variable)
     });
 }
 
-void repair_missing_catalog_ids()
-{
-    std::map<std::string, std::vector<Star*>> bins;
-    std::set<std::string> changed;
-    for (int i = 1; cels[i]; ++i)
-    {
-        if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
-        auto* star = static_cast<Star*>(cels[i]);
-        if (catalog_id_primary(*star) != star) continue;
-        const auto& id = star->alienorumid;
-        if (valid_alienorum_id(id) && !(id.back() >= 'B' && id.back() <= 'Z' && id[id.size() - 2] == ' '))
-        {
-            bins[id.substr(0, id.find(' ', id.find(' ') + 1))].push_back(star);
-            continue;
-        }
-        // A suffix without a live primary is a stale component designation.
-        star->alienorumid.clear();
-        const double magnitude = star->apparent_magnitude;
-        if (!std::isfinite(magnitude) || magnitude <= -31 || magnitude >= alienorum_magnitude_limit) continue;
-        const auto* constellation = reference_constellation_abbreviation(star->right_ascension, star->declination);
-        if (!constellation) continue;
-        const std::string prefix = (catalog_id_variable(*star) ? "V" : std::to_string(static_cast<int>(magnitude)))
-            + std::string(1, get_color_code_from_temp(star->estimate_temperature())) + " " + constellation;
-        bins[prefix].push_back(star);
-        changed.insert(prefix);
-    }
-    for (const auto& prefix : changed)
-    {
-        auto& stars = bins.at(prefix);
-        sort_catalog_id_bin(stars, prefix.front() == 'V');
-        number_catalog_id_bin(prefix, stars, true);
-    }
-    for (int i = 1; cels[i]; ++i)
-    {
-        if (!cels[i]->deleted && cels[i]->typeclass() == class_star)
-            assign_catalog_component_ids(*static_cast<Star*>(cels[i]), true);
-    }
-}
-
-void repair_legacy_alienorum_id_sequences()
+void restore_catalog_component_ids()
 {
     if (cels[0] && cels[0]->typeclass() == class_star)
     {
-        auto* first = static_cast<Star*>(cels[0]);
-        if (is_catalog_sun(*first)) first->alienorumid = "-26";
+        auto* sun = static_cast<Star*>(cels[0]);
+        if (is_catalog_sun(*sun)) sun->alienorumid = "-26";
     }
-    std::map<std::string, std::vector<Star*>> bins;
-    for (int i = 1; cels[i]; ++i)
+    for (int index = 0; cels[index]; ++index)
     {
-        if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
-        auto* star = static_cast<Star*>(cels[i]);
-        const std::string& id = star->alienorumid;
-        if (id.empty() || purple_catalog_id(id) || star->get_component() > 'A') continue;
-        if (id.back() >= 'B' && id.back() <= 'Z' && id[id.size() - 2] == ' ') continue;
-        const auto prefix_end = id.find(' ', id.find(' ') + 1);
-        bins[id.substr(0, prefix_end)].push_back(star);
-    }
-    for (auto& [prefix, stars] : bins)
-    {
-        const bool variable = prefix.front() == 'V';
-        const auto old_rank = [&](const Star* star)
-        {
-            return star->alienorumid.size() > prefix.size()
-                ? std::strtoul(star->alienorumid.c_str() + prefix.size() + 1, nullptr, 10) : 0ul;
-        };
-        std::sort(stars.begin(), stars.end(), [&](const Star* a, const Star* b)
-        {
-            if (!variable && old_rank(a) != old_rank(b)) return old_rank(a) < old_rank(b);
-            return catalog_ra_order(a, b);
-        });
-        number_catalog_id_bin(prefix, stars, false);
+        if (!cels[index]->deleted && cels[index]->typeclass() == class_star)
+            assign_catalog_component_ids(*static_cast<Star*>(cels[index]));
     }
 }
 
@@ -611,7 +550,7 @@ ConsBins fill_alienorum_ids()
                 sort_catalog_id_bin(stars, variable);
                 const std::string prefix = (variable ? "V" : std::to_string(magnitude))
                     + std::string(1, color) + " " + cons->abbrev;
-                number_catalog_id_bin(prefix, stars, true);
+                number_catalog_id_bin(prefix, stars);
             }
         }
     }

@@ -23,11 +23,14 @@ namespace alienorum
         std::unordered_map<std::string, std::vector<int>> aliases, gliese;
         std::unordered_map<int, std::vector<int>> greek, numbers;
         std::vector<int> white_dwarfs;
+        int first_star, sky_end;
+        std::vector<std::vector<int>> declination_bands;
 
         public:
         explicit ExactStarSearchIndex(int first_star = 0);
         void add(int index, const Star &star);
         std::vector<int> candidates(const char *term) const;
+        std::vector<int> sky_candidates(double declination, double radius);
     };
 
     class Serialization

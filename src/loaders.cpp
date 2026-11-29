@@ -1231,7 +1231,7 @@ void load_catalogs()
             cr.read_star_orbits_dat(cels);
             cr.read_stellar_rotation_catalog(cels);
             if (load_aborted()) return;
-            repair_missing_catalog_ids();
+            restore_catalog_component_ids();
             star_orbits_applied = true;
             if (!cr.bake_condensed_star_orbits())
                 std::cerr << "Could not save baked star orbits; continuing with the loaded data." << std::endl;
@@ -1482,6 +1482,7 @@ void load_catalogs()
     const int first_supplement_star = ncelobjs;
     const auto nearby_brown_dwarfs = condensed_brown_dwarfs_loaded ? 0u : load_brown_dwarf_supplement();
     std::cout << "Added " << nearby_brown_dwarfs << " objects from the nearby substellar census." << std::endl;
+    if (!magnitude_test) finalize_brown_catalog(false);
     std::future<void> satellite_data;
     if (!magnitude_test && !nosats)
     {
@@ -1548,8 +1549,6 @@ void load_catalogs()
         satellite_data.get();
         if (load_aborted()) return;
     }
-
-    if (!magnitude_test) finalize_brown_catalog();
 
     if (load_univ.size())
     {

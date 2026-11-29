@@ -81,6 +81,9 @@ namespace
 
     class KnownCatalogRegression : public ::testing::Test
     {
+        protected:
+        inline static std::vector<std::string> published_ids;
+
         public:
         static void SetUpTestSuite()
         {
@@ -89,6 +92,11 @@ namespace
             read_cons_lines();
             OfflineCatalogReader reader;
             ASSERT_GT(reader.read_condensed_star_cat(), 100000);
+            published_ids.clear();
+            for (int index = 0; cels[index]; ++index)
+            {
+                published_ids.push_back(static_cast<const Star*>(cels[index])->alienorumid);
+            }
             ExactStarSearchIndex lookup;
             std::map<int, std::vector<int>> planet_ids;
             unsigned int planets = 0;
@@ -982,4 +990,103 @@ TEST_F(KnownCatalogRegression, ObservedStellarCompanionsLinkToTheirOwnPrimaryAft
         EXPECT_EQ(current, primary) << "Following the companion's orbit did not reach its primary";
     };
     for (const auto& pair : pairs) check(pair);
+}
+
+TEST_F(KnownCatalogRegression, ExoplanetImportsPreservePublishedIdsAndCompanionsInheritPrimaryIds)
+{
+    set_center_objects();
+    size_t published_primaries = 0;
+    size_t bright_imported_primaries = 0;
+    size_t numbered_companions = 0;
+    size_t faint_or_unknown_companions = 0;
+    for (size_t index = 0; cels[index]; ++index)
+    {
+        if (cels[index]->deleted || cels[index]->typeclass() != class_star) continue;
+        auto* star = static_cast<Star*>(cels[index]);
+        const char component = star->get_component();
+        const Star* primary = component > 'A' ? star->multisys->get_member('A') : nullptr;
+        const bool published = index < published_ids.size();
+        if (published && (!primary || primary->deleted || !published_ids[index].empty()))
+        {
+            EXPECT_EQ(star->alienorumid, published_ids[index]) << star->name;
+        }
+        if (!primary || primary->deleted)
+        {
+            if (published)
+            {
+                if (!published_ids[index].empty()) ++published_primaries;
+            }
+            else
+            {
+                EXPECT_TRUE(star->alienorumid.empty()) << star->name;
+                if (std::isfinite(star->apparent_magnitude) && star->apparent_magnitude < 10)
+                    ++bright_imported_primaries;
+            }
+            continue;
+        }
+        if (primary->alienorumid.empty()) continue;
+        ++numbered_companions;
+        if (!(star->apparent_magnitude < 10)) ++faint_or_unknown_companions;
+        EXPECT_EQ(shown_alienorum_id(*star), primary->alienorumid + " " + component)
+            << star->name << " in " << primary->name;
+    }
+    EXPECT_GT(published_primaries, 100000u);
+    EXPECT_GT(bright_imported_primaries, 0u);
+    EXPECT_GT(numbered_companions, 1000u);
+    EXPECT_GT(faint_or_unknown_companions, 0u);
+}
+
+TEST_F(KnownCatalogRegression, LowercaseLatinBayerAliasesResolveToPublishedStars)
+{
+    ExactStarSearchIndex lookup;
+    const std::pair<const char*, const char*> aliases[] =
+    {
+        {"b Cen", "HIP 71865"},
+        {"e Eri", "HIP 15510"},
+        {"b01 Aqr", "HIP 115438"},
+        {"b1 Aqr", "HIP 115438"}
+    };
+    for (const auto& [alias, identifier] : aliases)
+    {
+        const int index = find_object(identifier, true, 9e29, 0, &lookup);
+        ASSERT_GE(index, 0) << identifier;
+        ASSERT_LT(static_cast<size_t>(index), published_ids.size()) << identifier;
+        EXPECT_EQ(find_object(alias, true, 9e29, 0, &lookup), index) << alias;
+        const auto& names = static_cast<const Star*>(cels[index])->catalog_aliases;
+        EXPECT_NE(std::find(names.begin(), names.end(), alias), names.end()) << alias;
+    }
+}
+
+TEST_F(KnownCatalogRegression, ExoplanetAliasesReuseTheirExistingStellarHosts)
+{
+    ExactStarSearchIndex lookup;
+    const int centauri = find_object("HIP 71865", true, 9e29, 0, &lookup);
+    ASSERT_GE(centauri, 0);
+    EXPECT_EQ(find_object("b Cen A", true, 9e29, 0, &lookup), centauri);
+    EXPECT_EQ(find_object("HD 129116", true, 9e29, 0, &lookup), centauri);
+
+    const int host = find_object("GJ 577", true, 9e29, 0, &lookup);
+    ASSERT_GE(host, 0);
+    EXPECT_EQ(find_object("TOI-1860 A", true, 9e29, 0, &lookup), host);
+    const int positional_host = find_object("40 G. Hyi", true, 9e29, 0, &lookup);
+    ASSERT_GE(positional_host, 0);
+    EXPECT_EQ(find_object("Gaia-RVOI-006", true, 9e29, 0, &lookup), positional_host);
+
+    size_t b_centauri_planets = 0;
+    for (int index = 0; cels[index]; ++index)
+    {
+        if (cels[index]->deleted) continue;
+        if (cels[index]->typeclass() == class_star && index != centauri)
+        {
+            EXPECT_STRNE(cels[index]->name, "b Cen A");
+            EXPECT_STRNE(cels[index]->name, "b Cen (AB) b");
+        }
+        if (cels[index]->typeclass() != class_planet) continue;
+        const auto* planet = static_cast<const Planet*>(cels[index]);
+        if (planet->catalog_designation != "b Cen AB b") continue;
+        ASSERT_NE(planet->orbit, nullptr);
+        EXPECT_EQ(planet->orbit->center, cels[centauri]);
+        ++b_centauri_planets;
+    }
+    EXPECT_EQ(b_centauri_planets, 1u);
 }

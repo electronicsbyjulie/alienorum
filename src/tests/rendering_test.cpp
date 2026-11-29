@@ -7017,6 +7017,7 @@ TEST_F(RenderingRegressionTest, ModelViewUsesNeighborhoodFiltersAndCutoffScale)
 
 TEST_F(RenderingRegressionTest, SystemViewKeepsAPlanetVisibleWhenItsHostRadiusIsUnknown)
 {
+    Star::load_main_seq_dat();
     system_bloom.assign(2, 10.0);
     set(bloomrad_cache, system_bloom.data());
     Star *host = make_star("DW Lyn");
@@ -11034,6 +11035,37 @@ TEST_F(RenderingRegressionTest, DeletingAnObjectRetiresItsCachedEclipseShadow)
     ASSERT_TRUE(caster->deleted);
     EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
 
+    refresh_eclipse_casters();
+    EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
+}
+
+TEST_F(RenderingRegressionTest, ReusingACatalogSlotDoesNotKeepTheFormerObjectsEclipse)
+{
+#if !ALIENORUM_GPU_SPHERES
+    GTEST_SKIP() << "GPU sphere shading is disabled.";
+#endif
+    auto* source = make_star("Light source");
+    source->cenobj = source;
+    auto* receiver = make_planet(source, "Receiver");
+    auto* caster = make_planet(source, "Caster");
+    receiver->location.local_position = Point(AU, 0, 0);
+    caster->location.local_position = Point(AU - 1e8, 0, 0);
+    caster->volumetric_mean_radius = 4 * earth_radius;
+    set(mycenobj, static_cast<CelestialObject*>(source));
+    set(selected, -1);
+    set(trackidx, -1);
+    set(editidx, -1);
+    refresh_eclipse_casters();
+    ASSERT_LT(eclipse_illumination(receiver), .01);
+
+    const int slot = caster->seqno;
+    delete caster;
+    cels[slot] = nullptr;
+    --ncelobjs;
+    auto* replacement = make_planet(source, "Replacement");
+    ASSERT_EQ(replacement->seqno, slot);
+    replacement->location.local_position = Point(AU - 1e8, 1e9, 0);
+    EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
     refresh_eclipse_casters();
     EXPECT_DOUBLE_EQ(eclipse_illumination(receiver), 1);
 }

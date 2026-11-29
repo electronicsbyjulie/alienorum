@@ -1334,6 +1334,8 @@ void set_center_objects()
             if (s->multisys)
             {
                 char comp = s->multisys->is_member(s);
+                if (comp == 'A' && !s->alienorumid.empty())
+                    assign_catalog_component_ids(*s);
                 if (comp > 'A' || s->multisys->num_members() > 1)
                 {
                     if (comp)
@@ -1356,6 +1358,9 @@ void set_center_objects()
                     else
                     {
                         s->set_component(s->multisys->next_available(), s);
+                        Star* primary = s->multisys->get_member('A');
+                        if (primary && !primary->deleted && !primary->alienorumid.empty())
+                            assign_catalog_component_ids(*primary);
                     }
                 }
             }
