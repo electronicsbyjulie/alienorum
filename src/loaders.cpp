@@ -1403,6 +1403,7 @@ void load_catalogs()
     if (!ihsc && !magnitude_test)
     {
         cout << "Applied " << cr.read_stellar_rotation_catalog(cels) << " stellar rotation periods." << endl;
+        cr.read_stellar_exonames();
     }
 
     if (load_aborted()) return;

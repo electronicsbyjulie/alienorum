@@ -217,6 +217,31 @@ TEST_F(StellarRotationTest, CondensedWriterKeepsVerifiedIdentityWhenOnlyTheAlias
     EXPECT_EQ(find_object("GJ 4366", true, 9e29, 1), gaia);
 }
 
+TEST_F(StellarRotationTest, CondensedStarsExposeExactExonamesBeforePlanetImport)
+{
+    target(12345);
+    {
+        std::ofstream names("exoname.dat");
+        names << std::left << std::setw(40) << "HD 12345" << "Local Star Name\n"
+              << std::setw(40) << "HD 12345 b" << "Local Planet Name\n";
+    }
+    CatalogReader reader;
+    ASSERT_EQ(reader.write_condensed_star_cat({}), 2);
+    delete_the_universe();
+    ASSERT_EQ(reader.read_condensed_star_cat(), 2);
+
+    const auto* restored = static_cast<const Star*>(cels[1]);
+    EXPECT_STREQ(restored->name, "HD 12345");
+    EXPECT_EQ(restored->local_name, "Local Star Name");
+    const ExactStarSearchIndex index;
+    EXPECT_EQ(find_object("local star name", true, 9e29, 0, &index), restored->seqno);
+    const auto found = search_objects("local star name");
+    ASSERT_TRUE(found.exact);
+    ASSERT_EQ(found.matches.size(), 1u);
+    EXPECT_EQ(found.matches.front().address, restored);
+    EXPECT_EQ(find_object("Local Planet Name", true, 9e29, 0, &index), -1);
+}
+
 TEST_F(StellarRotationTest, DurchmusterungZeroZonesHaveDistinctKeysAndRoundTrip)
 {
     EXPECT_EQ(bonn_survey_key("BD", 0, 120, '-'), "BD-00 00120");

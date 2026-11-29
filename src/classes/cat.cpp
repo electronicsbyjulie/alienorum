@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <limits>
 #include <string_view>
 #include <set>
 #include <string.h>
@@ -3931,6 +3932,39 @@ static Point stellar_sightline(const Star& star)
         + (location.system_center - sun.system_center) + (location.local_position - sun.local_position);
 }
 
+static int stellar_exoname_hd(const std::string& designation)
+{
+    if (designation.size() <= 2 || designation.compare(0, 2, "HD") != 0 ||
+        designation.find_first_not_of("0123456789 ", 2) != std::string::npos) return 0;
+    const long number = std::strtol(designation.c_str() + 2, nullptr, 10);
+    return number > 0 && number <= std::numeric_limits<int>::max() ? static_cast<int>(number) : 0;
+}
+
+static void apply_stellar_exoname(int hd, const std::string& name, const ExactStarSearchIndex* lookup = nullptr)
+{
+    if (name.empty()) return;
+    Star* star = hdcache && hd <= MAX_HD ? hdcache[hd] : nullptr;
+    if (!star)
+    {
+        const std::string designation = "HD " + std::to_string(hd);
+        const int index = find_object(designation.c_str(), true, 9e29, 1, lookup);
+        if (index >= 0 && cels[index]->typeclass() == class_star) star = static_cast<Star*>(cels[index]);
+    }
+    if (star && !star->deleted) star->local_name = name;
+}
+
+void CatalogReader::read_stellar_exonames()
+{
+    const alienorum::CatalogLock lock(catalog_mutex);
+    std::ifstream input("exoname.dat");
+    for (std::string line; std::getline(input, line);)
+    {
+        if (line.size() <= 40 || line.compare(0, 2, "HD") != 0) continue;
+        const int hd = stellar_exoname_hd(trim(line.substr(0, 39)));
+        if (hd > 0) apply_stellar_exoname(hd, trim(line.substr(40, 23)));
+    }
+}
+
 void CatalogReader::apply_exoplanet_names(const std::map<int, std::vector<int>>& planet_celids,
     const ExactStarSearchIndex *lookup)
 {
@@ -3999,58 +4033,18 @@ void CatalogReader::apply_exoplanet_names(const std::map<int, std::vector<int>>&
             if (buffer[0] == '#') continue;
             if (strlen(buffer) < 40) continue;
 
-            if (buffer[0] == 'H' && buffer[1] == 'D')
-            {
-                // A bare "HD nnnnnn" or "HDnnnnnn" designation names the star itself; anything trailing the
-                // number ("HD nnnnnn b") is one of its planets, and belongs to the pass below.
-                read_field_onebased(buffer, 1, 39, field);
-                std::string desig = trim(field);
-                int HD = 0;
-                if (desig.find_first_not_of("0123456789 ", 2) == std::string::npos)
-                {
-                    HD = atoi(&desig[2]);
-                }
-
-                if (HD > 0)
-                {
-                    read_field_onebased(buffer, 41, 63, field);
-                    std::string friendly = trim(field);
-                    Star* target_star = nullptr;
-                    if (HD <= MAX_HD && hdcache && hdcache[HD])
-                    {
-                        target_star = hdcache[HD];
-                    }
-                    else
-                    {
-                        std::string s_hd1 = "HD " + std::to_string(HD);
-                        std::string s_hd2 = "HD" + std::to_string(HD);
-                        int obj_idx = find_object(s_hd1.c_str(), true, 9e29, 1, lookup);
-                        if (obj_idx < 0)
-                        {
-                            obj_idx = find_object(s_hd2.c_str(), true, 9e29, 1, lookup);
-                        }
-                        if (obj_idx >= 0 && cels[obj_idx]->typeclass() == class_star)
-                        {
-                            target_star = (Star*)cels[obj_idx];
-                            if (HD <= MAX_HD && hdcache)
-                            {
-                                hdcache[HD] = target_star;
-                            }
-                        }
-                    }
-                    if (target_star)
-                    {
-                        target_star->local_name = friendly;
-                    }
-                    continue;
-                }
-            }
-
             read_field_onebased(buffer, 1, 39, field);
             std::string designation = trim(field);
 
             read_field_onebased(buffer, 41, 63, field);
             std::string friendly = trim(field);
+
+            const int hd = stellar_exoname_hd(designation);
+            if (hd > 0)
+            {
+                apply_stellar_exoname(hd, friendly, lookup);
+                continue;
+            }
 
             planet_names[designation] = friendly;
             planet_name_used[designation] = false;
@@ -8438,6 +8432,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
     }
     const int nearby_components = load_nearby_catalog_components(catalog_stars);
     repair_missing_catalog_ids();
+    read_stellar_exonames();
     return num_read + nearby_components;
 }
 
