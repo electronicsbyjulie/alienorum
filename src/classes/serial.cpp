@@ -229,6 +229,7 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
         }
         if (matched >= 0) return matched;
     }
+    const std::string requested_gaia = gaia_term.compare(0, 3, "WDJ") == 0 ? wd_identifier_key(gaia_term) : "";
     const std::string color_identity = wd_color_gaia_identifier(gaia_term);
     if (!color_identity.empty()) gaia_term = color_identity;
     if (gaia_term.compare(0, 3, "WDJ") == 0 &&
@@ -236,7 +237,7 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
     {
         for (int cursor = 0, index; (index = object_at(cursor)) >= 0; ++cursor)
         {
-            if (cels[index]->typeclass() != class_star)
+            if (cels[index]->deleted || cels[index]->typeclass() != class_star)
             {
                 continue;
             }
@@ -247,6 +248,20 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
             {
                 return index;
             }
+        }
+        // A TAP host can carry a WDJ designation as its name before Gaia metadata is available.
+        if (!requested_gaia.empty())
+        {
+            int matched = -1;
+            for (int cursor = 0, index; (index = object_at(cursor)) >= 0; ++cursor)
+            {
+                if (cels[index]->deleted || cels[index]->typeclass() != class_star) continue;
+                const auto* star = static_cast<const Star*>(cels[index]);
+                if (!star->gaia_wd_name.empty() || wd_identifier_key(star->name) != requested_gaia) continue;
+                if (matched >= 0) return -1;
+                matched = index;
+            }
+            if (matched >= 0) return matched;
         }
         // A host imported before the color-association pass may still have only its legacy identity.
         // Explicit Gaia records retain priority, and conflicting or ambiguous legacy records do not match.

@@ -344,6 +344,7 @@ ObjectSearchResponse alienorum::search_objects(const std::string& query, size_t 
     }
     else if (key.size() >= OBJECT_SEARCH_MIN_QUERY_LENGTH)
     {
+        const bool white_dwarf_query = key.compare(0, 2, "wd") == 0;
         const std::string numbers = numeric_part(key);
         const size_t end = query.find_last_not_of(" \t\r\n");
         char component = end != std::string::npos && end > 0
@@ -366,11 +367,16 @@ ObjectSearchResponse alienorum::search_objects(const std::string& query, size_t 
             : OBJECT_SEARCH_MAX_EDIT_DISTANCE;
         for (const auto& record : records)
         {
+            if (white_dwarf_query && cels[record.index]->typeclass() != class_star) continue;
             int best_distance = maximum + 1;
             double best_relative = 2;
             for (const auto& name : record.names)
             {
-                if (numeric_part(name) != numbers) continue;
+                if (white_dwarf_query)
+                {
+                    if (name.compare(0, 2, "wd") != 0 || wd_identifier_key(name).empty()) continue;
+                }
+                else if (numeric_part(name) != numbers) continue;
                 if (component && name.back() != component) continue;
                 const size_t length = std::max(key.size(), name.size());
                 const int limit = std::min(maximum, static_cast<int>(std::floor(length * OBJECT_SEARCH_MAX_RELATIVE_DISTANCE)));

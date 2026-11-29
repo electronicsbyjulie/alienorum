@@ -1866,11 +1866,13 @@ void do_find()
     close_object_search_results();
     auto result = search_objects(lookfor);
     lookfor_notfound = false;
-    if (result.state == ObjectSearchState::single)
+    const bool white_dwarf_suggestion = !result.exact && object_search_key(lookfor).compare(0, 2, "wd") == 0;
+    if (result.state == ObjectSearchState::single && !white_dwarf_suggestion)
     {
         lookfor_notfound = !apply_object_search_action(result.matches.front(), ObjectSearchAction::focus);
     }
-    else if (result.state == ObjectSearchState::multiple) open_object_search_results(std::move(result));
+    else if (result.state == ObjectSearchState::single || result.state == ObjectSearchState::multiple)
+        open_object_search_results(std::move(result));
     else if (result.state != ObjectSearchState::blank) lookfor_notfound = true;
 }
 

@@ -2738,6 +2738,40 @@ public:
     using CatalogReader::apply_stellar_abundances;
 };
 
+TEST_F(CatalogParsingTest, RepeatImportReusesWhiteDwarfWithDesignationStoredOnlyAsItsName)
+{
+    TestCatalogReader reader;
+    ExoRow row;
+    row.hostname = "WD J0404+1112";
+    row.st_spectype = "DA";
+    row.ra = 61.2204166667;
+    row.dec = 11.2164444444;
+    row.sy_dist = 395;
+    row.sy_vmag = 17.34;
+    bool added = false;
+    Star* original = reader.resolve_or_create_exostar(row, false, &added);
+    ASSERT_NE(original, nullptr);
+    ASSERT_TRUE(added);
+    EXPECT_TRUE(original->gaia_wd_name.empty());
+    const int first_count = ncelobjs;
+
+    ExactStarSearchIndex lookup;
+    EXPECT_EQ(find_object("WD J0404+1112", true), original->seqno);
+    EXPECT_EQ(find_object("wdj0404+1112", true, 9e29, 0, &lookup), original->seqno);
+    EXPECT_EQ(reader.resolve_or_create_exostar(row, true, &added, &lookup), original);
+    EXPECT_FALSE(added);
+    EXPECT_EQ(ncelobjs, first_count);
+
+    Star* duplicate = make_star("WDJ0404+1112");
+    EXPECT_EQ(find_object("WD J0404+1112", true), -1);
+    Star* gaia = make_star("Explicit Gaia record");
+    gaia->gaia_wd_name = "WDJ040453.00+111259.00";
+    EXPECT_EQ(find_object("WD J0404+1112", true), gaia->seqno);
+    gaia->deleted = duplicate->deleted = true;
+    EXPECT_EQ(find_object("WD J0404+1112", true), original->seqno);
+    delete_the_universe();
+}
+
 class OrbitalPlaneDefaultsTest : public StellarRotationTest
 {
 protected:

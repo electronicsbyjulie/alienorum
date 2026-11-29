@@ -92,6 +92,33 @@ TEST_F(ObjectSearchTest, LegacyWhiteDwarfDesignationTakesPriorityOverAnOverlappi
     EXPECT_EQ(gaia_result.matches.front().address, published);
 }
 
+TEST_F(ObjectSearchTest, WhiteDwarfNumberTyposOpenSuggestionsEvenForOneMatch)
+{
+    auto* white_dwarf = make_star("WD1330+643");
+    white_dwarf->WD = "WD1330+643";
+    white_dwarf->gaia_wd_name = "WDJ133215.94+640656.24";
+    make_star("HD 1330+648");
+    auto* deleted = make_star("WD1330+648");
+    deleted->deleted = true;
+
+    for (const char* query : {"wd1330+648", "wD j133215.94+640656.25"})
+    {
+        SCOPED_TRACE(query);
+        const auto result = search_objects(query);
+        EXPECT_FALSE(result.exact);
+        ASSERT_EQ(result.matches.size(), 1u);
+        EXPECT_EQ(result.matches.front().address, white_dwarf);
+        submit(query);
+        EXPECT_TRUE(object_search_results_open());
+        EXPECT_FALSE(lookfor_notfound);
+        EXPECT_EQ(selected, -1);
+    }
+
+    submit("wD 1330+643");
+    EXPECT_FALSE(object_search_results_open());
+    EXPECT_EQ(selected, white_dwarf->seqno);
+}
+
 TEST_F(ObjectSearchTest, AdoptedPlanetLettersTakePriorityOverSourceLettersForEveryHostAlias)
 {
     auto* host = make_star("82 Eridani");
