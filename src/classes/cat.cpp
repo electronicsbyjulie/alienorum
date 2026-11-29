@@ -5391,6 +5391,31 @@ static void calibrate_stellar_system_photometry(const json& system, const std::m
     }
 }
 
+static void inherit_companion_orbit_plane(Star& companion, const Rotation& previous_equator)
+{
+    Orbit& orbit = *companion.orbit;
+    // An inherited orbit follows the primary's plane with zero relative tilt.
+    orbit.heliocentric_inclination = orbit.heliocentric_node = 0;
+    orbit.inclination = orbit.ascending_node = 0;
+    const Rotation& primary_plane = orbit.center->location.local_system_plane;
+    companion.location.local_system_plane = companion.location.orbital_plane = primary_plane;
+    companion.lock_system_plane = false;
+
+    const bool separate_spin = companion.rot_axis_known || companion.has_rotation_model()
+        || (companion.user_edited && companion.known_poles)
+        || (companion.stellar_rotation.is_object() && companion.stellar_rotation.value("inclination_supplied", false));
+    if (separate_spin)
+    {
+        companion.location.equatorial_plane = previous_equator;
+    }
+    else
+    {
+        companion.location.equatorial_plane = primary_plane;
+        companion.lock_equatorial_plane = false;
+        companion.known_poles = false;
+    }
+}
+
 int CatalogReader::read_stellar_systems(CelestialObject** objects)
 {
     alienorum::CatalogLock catalog_lock(catalog_mutex);
@@ -5427,6 +5452,7 @@ int CatalogReader::read_stellar_systems(CelestialObject** objects)
                 object = new Star();
                 append_cel(object);
             }
+            const Rotation previous_equator = object->location.equatorial_plane;
             object->stellar_system = record;
             object->stellar_system["system"] = identity;
             object->has_custom_name = true;
@@ -5526,24 +5552,33 @@ int CatalogReader::read_stellar_systems(CelestialObject** objects)
                     orbit->semimajor_axis = cbrt(total_mass * pow(orbit->period / oneyear, 2)) * AU;
                 if (!orbit->period && orbit->semimajor_axis)
                     orbit->period = sqrt(pow(orbit->semimajor_axis / AU, 3) / total_mass) * oneyear;
-                orbit->heliocentric_inclination = elements.value("inclination_deg", 90.0) * fiftyseventh;
-                orbit->heliocentric_node = elements.value("node_deg", 0.0) * fiftyseventh;
-                const Rotation plane = system_plane_from_incl_and_node(orbit->heliocentric_inclination,
-                    orbit->heliocentric_node, root->location.system_center - objects[0]->location.system_center);
-                object->location.orbital_plane = object->location.local_system_plane = plane;
-                object->location.equatorial_plane = plane;
-                object->known_poles = elements.contains("inclination_deg") && elements.contains("node_deg");
-                object->lock_system_plane = true;
+                orbit->heliocentric_inclination_assumed = !elements.contains("inclination_deg");
+                orbit->heliocentric_node_assumed = !elements.contains("node_deg");
+                if (orbit->heliocentric_inclination_assumed && orbit->heliocentric_node_assumed)
+                {
+                    inherit_companion_orbit_plane(*object, previous_equator);
+                }
+                else
+                {
+                    orbit->heliocentric_inclination = elements.value("inclination_deg", 90.0) * fiftyseventh;
+                    orbit->heliocentric_node = elements.value("node_deg", 0.0) * fiftyseventh;
+                    const Rotation plane = system_plane_from_incl_and_node(orbit->heliocentric_inclination,
+                        orbit->heliocentric_node, root->location.system_center - objects[0]->location.system_center);
+                    object->location.orbital_plane = object->location.local_system_plane = plane;
+                    object->location.equatorial_plane = plane;
+                    object->known_poles = !orbit->heliocentric_inclination_assumed && !orbit->heliocentric_node_assumed;
+                    object->lock_system_plane = true;
+                    if (record.value("defines_system_plane", false))
+                    {
+                        root->location.local_system_plane = root->location.orbital_plane = plane;
+                        if (!root->lock_equatorial_plane) root->location.equatorial_plane = plane;
+                        root->lock_system_plane = true;
+                        root->known_poles = object->known_poles;
+                    }
+                }
                 object->stellar_system["orbit"]["period_estimated"] = !elements.contains("period_days");
                 object->stellar_system["orbit"]["sma_estimated"] = !elements.contains("sma_au");
-                object->stellar_system["orbit"]["node_assumed"] = !elements.contains("node_deg");
-                if (record.value("defines_system_plane", false))
-                {
-                    root->location.local_system_plane = root->location.orbital_plane = plane;
-                    if (!root->lock_equatorial_plane) root->location.equatorial_plane = plane;
-                    root->lock_system_plane = true;
-                    root->known_poles = object->known_poles;
-                }
+                object->stellar_system["orbit"]["node_assumed"] = orbit->heliocentric_node_assumed;
             }
             count++;
         }
@@ -5748,7 +5783,12 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
         const Point sightline = bdystr[0] == '('
             ? A->location.system_center - cels[0]->location.system_center
             : Point::from_ra_dec(A->right_ascension, A->declination, 1);
-        Rotation new_orbital_plane = system_plane_from_incl_and_node(inclination, ascending_node, sightline);
+        const bool system_plane_entry = bdyname == "(system inclination)" || bdyname == "(companion orbit)"
+            || strstr(bdystr, " disk") || strstr(bdystr, " disc") || strstr(bdystr, " belt");
+        const bool inherit_system_plane = !inclination_supplied && !node_supplied && !system_plane_entry && bdystr[0] != '(';
+        const Rotation new_orbital_plane = inherit_system_plane ? A->location.local_system_plane
+            : system_plane_from_incl_and_node(inclination, ascending_node, sightline);
+        if (!inherit_system_plane)
         {
             if (!A->lock_system_plane)
             {
@@ -5765,11 +5805,7 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
         }
 
         s = nullptr;
-        if (!strcmp(bdystr, "(system inclination)")
-                || strstr(bdystr, " disk") || strstr(bdystr, " disc")
-                || strstr(bdystr, " belt")
-                || !strcmp(bdystr, "(companion orbit)")
-           )
+        if (system_plane_entry)
         {
             A->has_disk = true;
             s = A;
@@ -5990,6 +6026,9 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
         s->orbit->center = A;
         s->orbit->heliocentric_inclination = inclination;
         s->orbit->heliocentric_node = ascending_node;
+        s->orbit->heliocentric_inclination_assumed = !inclination_supplied;
+        s->orbit->heliocentric_node_assumed = !node_supplied;
+        const Rotation previous_equator = s->location.equatorial_plane;
 
         char comp = 0;
         if (!A->multisys)
@@ -6066,6 +6105,11 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
             s->orbit->epoch = (f - 2000) * (oneyear / oneday) + J2000;
         }
 
+        if (inherit_system_plane)
+        {
+            inherit_companion_orbit_plane(*s, previous_equator);
+        }
+        else
         {
             s->location.equatorial_plane = s->location.orbital_plane = s->location.local_system_plane = new_orbital_plane;
             // std::cout << "Set " << s->name << " incl=" << (inclination * fiftyseven) << " node=" << (ascending_node * fiftyseven) << std::endl;
@@ -6591,7 +6635,7 @@ static std::string star_orbits_signature()
             hash *= 1099511628211ULL;
         }
     }
-    return "systems6-" + std::to_string(hash);
+    return "systems7-" + std::to_string(hash);
 }
 
 static std::string baked_star_link_key(const json& key)
@@ -6779,7 +6823,9 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
         };
         const int flags = (s->known_poles ? 1 : 0) | (s->lock_system_plane ? 2 : 0) |
             (s->lock_equatorial_plane ? 4 : 0) | (s->has_disk ? 8 : 0) |
-            (s->rot_axis_known ? 16 : 0) | (s->distance_known ? 32 : 0);
+            (s->rot_axis_known ? 16 : 0) | (s->distance_known ? 32 : 0) |
+            (s->orbit && s->orbit->heliocentric_inclination_assumed ? 64 : 0) |
+            (s->orbit && s->orbit->heliocentric_node_assumed ? 128 : 0);
         // Positional extension: identity, center, component, flags, three rotations,
         // spin angles, disk geometry, observer-frame spin, period, and full elements.
         json state = json::array({link_key(s), s->orbit && s->orbit->center ? link_key(static_cast<Star*>(s->orbit->center)) : std::string(),
@@ -8295,6 +8341,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
                 }
             }
         }
+        const int flags = state.at(3);
         if (!state.at(15).is_null())
         {
             if (!s->orbit) s->orbit = new Orbit();
@@ -8308,11 +8355,12 @@ int alienorum::CatalogReader::read_condensed_star_cat()
             s->orbit->epoch = elements.at(5);
             s->orbit->heliocentric_inclination = elements.at(6);
             s->orbit->heliocentric_node = elements.at(7);
+            s->orbit->heliocentric_inclination_assumed = flags & 64;
+            s->orbit->heliocentric_node_assumed = flags & 128;
             s->orbit->inclination = elements.at(8);
             s->orbit->ascending_node = elements.at(9);
             if (elements.size() > 10) s->orbit->photocentric_semimajor_axis = elements.at(10);
         }
-        const int flags = state.at(3);
         s->known_poles = flags & 1;
         s->lock_system_plane = flags & 2;
         s->lock_equatorial_plane = flags & 4;

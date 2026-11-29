@@ -10,6 +10,9 @@ void close_object_search_results();
 bool object_search_results_open();
 bool object_search_list_focused();
 void draw_object_search_results(ImGuiIO& io);
+void toggle_loaded_universe_objects_dialog();
+bool loaded_universe_objects_dialog_open();
+void draw_loaded_universe_objects_dialog();
 
 void draw_status_window(ImGuiIO &io);
 void draw_objinf_window(ImGuiIO &io);

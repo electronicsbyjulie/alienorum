@@ -46,6 +46,13 @@ namespace
     ObjectSearchResponse search_results;
     bool search_results_visible = false, search_list_focus = false;
     int search_result_row = -1;
+    bool loaded_universe_objects_visible = false;
+    ObjectSearchMatch loaded_universe_selection;
+
+    bool is_universe_object(const CelestialObject* object)
+    {
+        return object && !object->deleted && (object->user_added || object->user_edited);
+    }
 }
 
 void close_object_search_results()
@@ -155,6 +162,90 @@ void draw_object_search_results(ImGuiIO& io)
         is_mouse_over_window = true;
 
     if (!search_results_visible) close_object_search_results();
+}
+
+void toggle_loaded_universe_objects_dialog()
+{
+    loaded_universe_objects_visible = !loaded_universe_objects_visible;
+    if (!loaded_universe_objects_visible) loaded_universe_selection = {};
+}
+
+bool loaded_universe_objects_dialog_open() { return loaded_universe_objects_visible; }
+
+void draw_loaded_universe_objects_dialog()
+{
+    if (!loaded_universe_objects_visible) return;
+
+    ImGui::SetNextWindowSize(ImVec2(510, 360), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(300, 160), ImVec2(FLT_MAX, FLT_MAX));
+    const bool expanded = ImGui::Begin("Objects in Loaded Universes", &loaded_universe_objects_visible);
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) is_mouse_over_window = true;
+    if (expanded)
+    {
+        const std::lock_guard<std::recursive_mutex> lock(catalog_mutex);
+        const auto* target = resolve_object_search_match(loaded_universe_selection);
+        if (!is_universe_object(target)) target = nullptr;
+
+        std::vector<CelestialObject*> objects;
+        for (int i = 0; i < ncelobjs; ++i)
+        {
+            if (is_universe_object(cels[i])) objects.push_back(cels[i]);
+        }
+        std::sort(objects.begin(), objects.end(), [](const auto* left, const auto* right)
+        {
+            const int order = std::strcmp(left->name, right->name);
+            return order == 0 ? left->seqno < right->seqno : order < 0;
+        });
+
+        const float footer = ImGui::GetFrameHeightWithSpacing();
+        if (ImGui::BeginListBox("##loaded_universe_objects", ImVec2(-1, ImGui::GetContentRegionAvail().y - footer)))
+        {
+            if (objects.empty()) ImGui::TextUnformatted("No added or edited objects.");
+            if (!objects.empty() && ImGui::BeginTable("##loaded_universe_columns", 2))
+            {
+                ImGui::TableSetupColumn("Object");
+                ImGui::TableSetupColumn("Orbits");
+                ImGui::TableHeadersRow();
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(objects.size()));
+                while (clipper.Step())
+                {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+                    {
+                        auto* object = objects[row];
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::PushID(object);
+                        if (ImGui::Selectable(object->name, target == object, ImGuiSelectableFlags_SpanAllColumns))
+                        {
+                            loaded_universe_selection = capture_object_search_match(*object);
+                            target = object;
+                        }
+                        ImGui::PopID();
+                        ImGui::TableNextColumn();
+                        if (object->orbit && object->orbit->center) ImGui::TextUnformatted(object->orbit->center->name);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndListBox();
+        }
+
+        const std::pair<const char*, ObjectSearchAction> actions[] =
+        {
+            {"Select", ObjectSearchAction::select}, {"Track", ObjectSearchAction::track},
+            {"Go", ObjectSearchAction::go}, {"Edit", ObjectSearchAction::edit}
+        };
+        for (const auto& [label, action] : actions)
+        {
+            if (action != ObjectSearchAction::select) ImGui::SameLine();
+            ImGui::BeginDisabled(!target || (action == ObjectSearchAction::edit && target->typeclass() == class_unknown));
+            if (ImGui::Button(label)) apply_object_search_action(loaded_universe_selection, action);
+            ImGui::EndDisabled();
+        }
+    }
+    ImGui::End();
+    if (!loaded_universe_objects_visible) loaded_universe_selection = {};
 }
 
 void update_surface_edit_targets()
@@ -285,7 +376,7 @@ namespace
         {"SaveScene", "Save Scene", "Alienorum Scene{.scene}", true},
         {"OpenScene", "Open Scene", "Alienorum Scene{.scene},.*", false},
         {"SaveUniverseAs", "Save Universe As", "Universe files{.univ}", true},
-        {"ChooseFileDlgKey", "Load Universe", "Universe files{.univ,.json,.dat},.*", false}
+        {"ChooseFileDlgKey", "Load Universe", "Universe files{.univ},.*", false}
     };
 }
 
@@ -1154,7 +1245,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 && (star->stellar_rotation.value("inclination_assumed", false)
                     || star->stellar_rotation.value("node_assumed", false));
             const bool fictional_pole = star && star->fictional_origin.is_object();
-            if (cels[i]->known_poles || cls == class_star || cls == class_planet || cls == class_moon)
+            if (cels[i]->known_poles || estimated_pole || fictional_pole)
             {
                 const auto& equator = cels[i]->location.equatorial_plane;
                 Point pole = rotate3D(yaxis, center, equator.v, -equator.a);
@@ -1170,22 +1261,11 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 if (poleRA < 0) poleRA += 2 * _pi;
 
                 if (estimated_pole) ImGui::TextUnformatted("Estimated rotation pole");
-                else if (!cels[i]->known_poles && fictional_pole) ImGui::TextUnformatted("Fictional rotation pole");
-                else if (!cels[i]->known_poles) ImGui::TextUnformatted("Adopted rotation pole");
+                else if (fictional_pole) ImGui::TextUnformatted("Fictional rotation pole");
                 ImGui::Text("PoleRA:   %s", radians_to_hms(poleRA).c_str());
                 ImGui::Text("PoleDecl: %s", radians_to_degms(declination(pole)).c_str());
 
-                if (c) ImGui::Text("Rotation pole constellation: %s", c->name.c_str());
-                if (cels[i]->orbit)
-                {
-                    const auto& orbit = cels[i]->location.orbital_plane;
-                    const Point orbital_pole = rotate3D(yaxis, center, orbit.v, -orbit.a);
-                    if (const auto* orbital_constellation = identify_cons_from_coords(
-                        find_angle(orbital_pole.z, -orbital_pole.x), declination(orbital_pole)))
-                    {
-                        ImGui::Text("Orbital pole constellation: %s", orbital_constellation->name.c_str());
-                    }
-                }
+                if (c) ImGui::Text("PoleCons: %s", c->name.c_str());
             }
 
             ImGui::Separator();
@@ -2086,6 +2166,7 @@ void draw_objedit_window(ImGuiIO& io)
             }
 
             double edit_oblt = cel->effective_oblateness();
+            if (!edit_oblt && (tc == class_planet || tc == class_moon)) cel->oblateness = edit_oblt = ((Planet*)cel)->rotational_oblateness();
             ImGui::Text("%s", "Oblateness");
             ImGui::SameLine(col1);
             ImGui::SetNextItemWidth(txtwid);

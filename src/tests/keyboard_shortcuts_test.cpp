@@ -191,6 +191,7 @@ TEST(KeyboardShortcutCompatibility, PreservesPublishedMenuLabelsAndKeys)
 "Loosen Threshold","<"
 "Nearest Stars","Shift+N"
 "Next Theme","3"
+"Objects in Loaded Universes…","Shift+F4"
 "Open Scene…","Ctrl+Shift+O"
 "Orbits","Shift+O"
 "Populate Region...","Ctrl+P"
@@ -216,6 +217,7 @@ TEST(KeyboardShortcutCompatibility, PreservesPublishedMenuLabelsAndKeys)
 "Save Scene…","Ctrl+Shift+S"
 "Save Snapshot Without Interface","Shift+F12"
 "Save Snapshot","F12"
+"Save Universe As…","Ctrl+U"
 "Save Vantage Constellations","Shift+F5"
 "Save universe files","U"
 "Search...","F3"
@@ -532,6 +534,186 @@ TEST_F(KeyboardShortcutEvents, ModifiedFunctionKeysLeaveUnmodifiedCommandsIdle)
     press(ImGuiKey_F10);
     EXPECT_NE(local_tmstep, std::get<1>(saved));
     std::tie(show_tentative_exoplanets, local_tmstep) = saved;
+}
+
+class LoadedUniverseDialogEvents : public KeyboardShortcutEvents
+{
+    static constexpr auto state = []()
+    {
+        return std::tie(mouse_over_menu, menu_clicked, is_mouse_over_window, whereami, editidx, view_mode,
+            here, objedtwnd, viewchanged, zoom, global_brightness, viewer_locale, mycenobj, vplane_mode,
+            azimuth, altitude, azimuth_correction, npaz, randomize_txgen, show_taucalc);
+    };
+    const std::tuple<bool, bool, bool, int, int, ViewMode, CelestialLocation, bool, bool, double, double,
+        std::string, CelestialObject*, ViewerPlaneMode, double, double, double, double, bool, bool> prior = state();
+
+protected:
+    void TearDown() override
+    {
+        if (loaded_universe_objects_dialog_open()) toggle_loaded_universe_objects_dialog();
+        state() = prior;
+        KeyboardShortcutEvents::TearDown();
+    }
+};
+
+TEST_F(LoadedUniverseDialogEvents, TogglesAndListsOnlyLiveAddedOrEditedObjects)
+{
+    constexpr const char* title = "Objects in Loaded Universes";
+    auto* added = make_star("Custom star from first universe");
+    added->user_added = true;
+    added->source_universe = "first.univ";
+    auto* edited = make_star("Edited catalog star");
+    edited->user_edited = true;
+    auto* added_and_edited = make_star("Custom star from second universe");
+    added_and_edited->user_added = added_and_edited->user_edited = true;
+    added_and_edited->source_universe = "second.univ";
+    make_star("Untouched catalog star");
+    auto* deleted = make_star("Deleted custom star");
+    deleted->user_added = deleted->deleted = true;
+
+    press(ImGuiKey_F4, true, true);
+    EXPECT_FALSE(loaded_universe_objects_dialog_open());
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    io.AddKeyEvent(ImGuiKey_F4, true);
+    frame(true);
+    ASSERT_TRUE(loaded_universe_objects_dialog_open());
+    for (int i = 0; i < 60; ++i) frame(true);
+    EXPECT_TRUE(loaded_universe_objects_dialog_open());
+    io.AddKeyEvent(ImGuiKey_F4, false);
+    io.AddKeyEvent(ImGuiMod_Shift, false);
+    frame(false);
+
+    const auto draw_dialog = []()
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        draw_loaded_universe_objects_dialog();
+        const std::string contents = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::EndFrame();
+        return contents;
+    };
+    draw_dialog();
+    const auto contents = draw_dialog();
+    for (const auto* label : {"Custom star from first universe", "Edited catalog star", "Select", "Track", "Go", "Edit"})
+        EXPECT_NE(contents.find(label), std::string::npos) << contents;
+    const std::string second_name = "Custom star from second universe";
+    const auto second = contents.find(second_name);
+    ASSERT_NE(second, std::string::npos) << contents;
+    EXPECT_EQ(contents.find(second_name, second + second_name.size()), std::string::npos);
+    EXPECT_EQ(contents.find("Untouched catalog star"), std::string::npos);
+    EXPECT_EQ(contents.find("Deleted custom star"), std::string::npos);
+
+    added->deleted = true;
+    edited->user_edited = false;
+    added_and_edited->deleted = true;
+    EXPECT_NE(draw_dialog().find("No added or edited objects."), std::string::npos);
+
+    press(ImGuiKey_F4, false, true);
+    EXPECT_FALSE(loaded_universe_objects_dialog_open());
+    press(ImGuiKey_F4, false, true);
+    ASSERT_TRUE(loaded_universe_objects_dialog_open());
+    draw_dialog();
+    const auto* dialog = ImGui::FindWindowByName(title);
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->Flags & ImGuiWindowFlags_NoMove, 0);
+    const auto start = dialog->Pos;
+    io.AddMousePosEvent(start.x + 90, start.y + dialog->TitleBarHeight * 0.5f);
+    draw_dialog();
+    io.AddMouseButtonEvent(0, true);
+    draw_dialog();
+    io.AddMousePosEvent(start.x + 140, start.y + 40);
+    draw_dialog();
+    io.AddMouseButtonEvent(0, false);
+    draw_dialog();
+    EXPECT_GT(dialog->Pos.x, start.x);
+
+    io.AddMousePosEvent(dialog->Pos.x + dialog->Size.x - ImGui::GetStyle().FramePadding.x - ImGui::GetFontSize() * 0.5f,
+        dialog->Pos.y + dialog->TitleBarHeight * 0.5f);
+    draw_dialog();
+    io.AddMouseButtonEvent(0, true);
+    draw_dialog();
+    io.AddMouseButtonEvent(0, false);
+    draw_dialog();
+    EXPECT_FALSE(loaded_universe_objects_dialog_open());
+}
+
+TEST_F(LoadedUniverseDialogEvents, FileMenuOpensDialogAndButtonsActOnItsHighlightedObject)
+{
+    auto* host = make_star("Catalog host");
+    host->location.local_position = Point(1e11, 1e11, 1e11);
+    auto* planet = make_planet(host, "Custom world");
+    planet->location.local_position = Point(1e10, 1e10, 1e10);
+    planet->user_added = true;
+    selected = host->seqno;
+    whereami = editidx = -1;
+    objedtwnd = false;
+    view_mode = vm_spaceship;
+    vplane_mode = vplane_ICRF;
+
+    const auto draw = []()
+    {
+        ImGui::NewFrame();
+        show_menu();
+        draw_loaded_universe_objects_dialog();
+        ImGui::EndFrame();
+    };
+    auto& io = ImGui::GetIO();
+    const auto click = [&](ImVec2 position)
+    {
+        io.AddMousePosEvent(position.x, position.y);
+        draw();
+        io.AddMouseButtonEvent(0, true);
+        draw();
+        io.AddMouseButtonEvent(0, false);
+        draw();
+    };
+
+    ImGui::NewFrame();
+    if (ImGui::BeginMainMenuBar())
+    {
+        ImGui::OpenPopup("File");
+        ImGui::EndMainMenuBar();
+    }
+    show_menu();
+    ImGui::EndFrame();
+    draw();
+    const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    const auto* menu = popups.empty() ? nullptr : popups.back().Window;
+    ASSERT_NE(menu, nullptr);
+    const auto& style = ImGui::GetStyle();
+    click(ImVec2(menu->Pos.x + 25, menu->Pos.y + style.WindowPadding.y
+        + 8 * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetTextLineHeight() / 2));
+    ASSERT_TRUE(loaded_universe_objects_dialog_open());
+    draw();
+
+    const auto* dialog = ImGui::FindWindowByName("Objects in Loaded Universes");
+    ASSERT_NE(dialog, nullptr);
+    ASSERT_EQ(dialog->DC.ChildWindows.Size, 1);
+    auto* list = dialog->DC.ChildWindows.front();
+    const auto* table = ImGui::TableFindByID(list->GetID("##loaded_universe_columns"));
+    ASSERT_NE(table, nullptr);
+    click(ImVec2(table->OuterRect.Min.x + 25,
+        table->OuterRect.Min.y + table->InstanceDataFirst.LastTopHeadersRowHeight
+            + style.CellPadding.y + ImGui::GetTextLineHeight() / 2));
+    EXPECT_EQ(selected, host->seqno);
+
+    float x = dialog->WorkRect.Min.x;
+    const float y = dialog->DC.CursorPos.y - style.ItemSpacing.y - ImGui::GetFrameHeight() / 2;
+    for (const char* label : {"Select", "Track", "Go", "Edit"})
+    {
+        const float width = ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
+        click(ImVec2(x + width / 2, y));
+        switch (label[0])
+        {
+            case 'S': EXPECT_EQ(selected, planet->seqno); break;
+            case 'T': EXPECT_EQ(trackidx, planet->seqno); break;
+            case 'G': EXPECT_EQ(whereami, planet->seqno); break;
+            case 'E': EXPECT_TRUE(objedtwnd); EXPECT_EQ(editidx, planet->seqno); break;
+        }
+        x += width + style.ItemSpacing.x;
+    }
 }
 
 TEST_F(KeyboardShortcutEvents, ViewMenuShowsImperialUnitsBelowTheThemeControls)

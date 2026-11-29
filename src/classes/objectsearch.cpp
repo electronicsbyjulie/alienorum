@@ -392,10 +392,16 @@ ObjectSearchResponse alienorum::search_objects(const std::string& query, size_t 
         : response.total == 1 ? ObjectSearchState::single : ObjectSearchState::multiple;
     if (ncelobjs && cels[0])
     {
-        response.anchor = describe(*cels[0]);
-        response.anchor.token = target_token(cels[0]);
+        response.anchor = capture_object_search_match(*cels[0]);
     }
     return response;
+}
+
+ObjectSearchMatch alienorum::capture_object_search_match(CelestialObject& object)
+{
+    auto match = describe(object);
+    match.token = target_token(&object);
+    return match;
 }
 
 CelestialObject* alienorum::resolve_object_search_match(const ObjectSearchMatch& match)

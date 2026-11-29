@@ -2737,6 +2737,261 @@ public:
     using CatalogReader::apply_stellar_abundances;
 };
 
+class OrbitalPlaneDefaultsTest : public StellarRotationTest
+{
+protected:
+    CelestialObject* saved_center = nullptr;
+
+    void SetUp() override
+    {
+        StellarRotationTest::SetUp();
+        saved_center = mycenobj;
+        mycenobj = cels[0];
+    }
+
+    void TearDown() override
+    {
+        mycenobj = saved_center;
+        StellarRotationTest::TearDown();
+    }
+
+    std::string companion_row(const Star& primary, const Star& companion, const char* inclination, const char* node)
+    {
+        std::string line = row(primary.name, "80d", inclination, node);
+        std::string name = companion.name;
+        name.resize(23, ' ');
+        line.replace(24, 23, name);
+        line.append("0.4AU");
+        return line;
+    }
+
+    Planet* import_planet(TestCatalogReader& reader, Star* host, std::map<int, std::vector<int>>& planets,
+        double inclination = NAN)
+    {
+        ExoRow entry;
+        entry.hostname = host->name;
+        entry.pl_name = std::string(host->name) + " b";
+        entry.pl_orbper = 15;
+        entry.pl_msinie = 3;
+        entry.pl_orbincl = inclination;
+        unsigned int count = 0;
+        if (!reader.add_exoplanet_from_row(entry, host, planets, count) || count != 1) return nullptr;
+        return static_cast<Planet*>(cels[planets.at(host->seqno).front()]);
+    }
+
+    static Point pole(const Rotation& plane)
+    {
+        Point direction = rotate3D(yaxis, center, plane.v, -plane.a);
+        direction.scale(1);
+        return direction;
+    }
+
+    static Point expected_pole(const Star& host, double inclination, double node)
+    {
+        const double ra = host.right_ascension;
+        const double dec = host.declination;
+        const Point toward_sun = Point::from_ra_dec(ra, dec, -1);
+        const Point east(-cos(ra), 0, -sin(ra));
+        const Point north(sin(ra) * sin(dec), cos(dec), -cos(ra) * sin(dec));
+        return toward_sun * cos(inclination) + (east * cos(node) - north * sin(node)) * sin(inclination);
+    }
+
+    template<class Body> void expect_orbit_in_plane(Body& body, const Point& normal)
+    {
+        SCOPED_TRACE(body.name);
+        ASSERT_NE(body.orbit, nullptr);
+        ASSERT_NE(body.orbit->center, nullptr);
+        ASSERT_GT(body.orbit->period, 0);
+        for (const double phase : {0.0, 0.25})
+        {
+            SCOPED_TRACE(phase);
+            body.update_location(J2000_TIME_T + body.orbit->period * phase);
+            const Point offset = body.location.local_position - body.orbit->center->location.local_position;
+            ASSERT_GT(offset.magnitude(), 0);
+            EXPECT_NEAR(find_3D_angle(normal, offset, center), half_pi, 1e-6) << "orbital position";
+            const Point actual = pole(body.location.orbital_plane);
+            EXPECT_LT(std::min((actual - normal).magnitude(), (actual + normal).magnitude()), 1e-6) << "orbital plane";
+        }
+    }
+};
+
+TEST_F(OrbitalPlaneDefaultsTest, UnspecifiedStellarOrientationUsesEdgeOnSystemAndEquator)
+{
+    auto* star = target(99970);
+    star->location.equatorial_plane = Rotation{};
+    star->update_location(J2000_TIME_T);
+    ASSERT_FALSE(star->known_poles);
+    const Point equator_pole = pole(star->location.equatorial_plane);
+    const Point system_pole = pole(star->location.local_system_plane);
+    EXPECT_LT((system_pole - expected_pole(*star, half_pi, 0)).magnitude(), 1e-6);
+    EXPECT_LT((equator_pole - system_pole).magnitude(), 1e-6);
+
+    const Point sun_direction = cels[0]->location.system_center - star->location.system_center;
+    const double polaris_ra = (2 + 31.0 / 60 + 49.1 / 3600) * _pi / 12;
+    const double polaris_decl = (89 + 15.0 / 60 + 51.0 / 3600) * fiftyseventh;
+    const Point polaris_direction = Point::from_ra_dec(polaris_ra, polaris_decl, 431.42 * light_year)
+        - star->location.system_center;
+    EXPECT_NEAR(find_3D_angle(equator_pole, sun_direction, center), half_pi, 1e-6);
+    EXPECT_NEAR(find_3D_angle(equator_pole, polaris_direction, center), half_pi, fiftyseventh);
+}
+
+TEST_F(OrbitalPlaneDefaultsTest, UnspecifiedCompanionOrbitFollowsThePrimarySystemPlane)
+{
+    for (const bool supplied_system_plane : {false, true})
+    {
+        SCOPED_TRACE(supplied_system_plane);
+        auto* primary = target(supplied_system_plane ? 99972 : 99970);
+        auto* companion = target(supplied_system_plane ? 99973 : 99971);
+        std::ofstream input("catalogs/star_orbits.dat");
+        if (supplied_system_plane)
+        {
+            std::string system_row = row(primary->name, "", "53", "72");
+            system_row.replace(24, 23, "(system inclination)   ");
+            input << system_row << '\n';
+        }
+        input << companion_row(*primary, *companion, "", "") << '\n';
+        input.close();
+        CatalogReader reader;
+        ASSERT_EQ(reader.read_star_orbits_dat(cels), 1);
+        ASSERT_NE(companion->orbit, nullptr);
+        ASSERT_EQ(companion->orbit->center, primary);
+        const Point expected = expected_pole(*primary, supplied_system_plane ? 53 * fiftyseventh : half_pi,
+            supplied_system_plane ? 72 * fiftyseventh : 0);
+        EXPECT_LT((pole(primary->location.local_system_plane) - expected).magnitude(), 1e-6);
+        expect_orbit_in_plane(*companion, expected);
+    }
+}
+
+TEST_F(OrbitalPlaneDefaultsTest, UnspecifiedPlanetOrbitFollowsTheCompanionsSuppliedAngles)
+{
+    for (int scenario = 0; scenario < 3; ++scenario)
+    {
+        const bool has_inclination = scenario != 1;
+        const bool has_node = scenario != 0;
+        SCOPED_TRACE(testing::Message() << "companion inclination supplied=" << has_inclination
+            << ", node supplied=" << has_node);
+        auto* primary = target(99970 + 2 * scenario);
+        auto* companion = target(99971 + 2 * scenario);
+        std::ofstream("catalogs/star_orbits.dat")
+            << companion_row(*primary, *companion, has_inclination ? "67" : "", has_node ? "52" : "") << '\n';
+        TestCatalogReader reader;
+        ASSERT_EQ(reader.read_star_orbits_dat(cels), 1);
+        std::map<int, std::vector<int>> planets;
+        auto* planet = import_planet(reader, primary, planets);
+        ASSERT_NE(planet, nullptr);
+        reader.apply_exoplanet_names(planets);
+        const Point expected = expected_pole(*primary, (has_inclination ? 67 : 90) * fiftyseventh,
+            (has_node ? 52 : 0) * fiftyseventh);
+        expect_orbit_in_plane(*companion, expected);
+        expect_orbit_in_plane(*planet, expected);
+    }
+}
+
+TEST_F(OrbitalPlaneDefaultsTest, UnspecifiedCompanionOrbitFollowsThePlanetsSuppliedAngles)
+{
+    for (int scenario = 0; scenario < 3; ++scenario)
+    {
+        const bool has_inclination = scenario != 1;
+        const bool has_node = scenario != 0;
+        SCOPED_TRACE(testing::Message() << "planet inclination supplied=" << has_inclination
+            << ", node supplied=" << has_node);
+        auto* primary = target(99970 + 2 * scenario);
+        auto* companion = target(99971 + 2 * scenario);
+        std::ofstream("catalogs/star_orbits.dat") << companion_row(*primary, *companion, "", "") << '\n';
+        TestCatalogReader reader;
+        ASSERT_EQ(reader.read_star_orbits_dat(cels), 1);
+        std::map<int, std::vector<int>> planets;
+        auto* planet = import_planet(reader, primary, planets, has_inclination ? 63.0 : NAN);
+        ASSERT_NE(planet, nullptr);
+        if (has_node)
+        {
+            planet->orbit->heliocentric_node = 48 * fiftyseventh;
+            planet->orbit->heliocentric_node_assumed = false;
+        }
+        reader.apply_exoplanet_names(planets);
+        const Point expected = expected_pole(*primary, (has_inclination ? 63 : 90) * fiftyseventh,
+            (has_node ? 48 : 0) * fiftyseventh);
+        expect_orbit_in_plane(*planet, expected);
+        expect_orbit_in_plane(*companion, expected);
+    }
+}
+
+TEST_F(OrbitalPlaneDefaultsTest, UnspecifiedObliquityAlignsTheEquatorWithTheOrbit)
+{
+    auto* primary = target(99970);
+    auto* companion = target(99971);
+    std::ofstream("catalogs/star_orbits.dat") << companion_row(*primary, *companion, "58", "41") << '\n';
+    TestCatalogReader reader;
+    ASSERT_EQ(reader.read_star_orbits_dat(cels), 1);
+    std::map<int, std::vector<int>> planets;
+    auto* planet = import_planet(reader, primary, planets, 72);
+    ASSERT_NE(planet, nullptr);
+    reader.apply_exoplanet_names(planets);
+    companion->update_location(J2000_TIME_T);
+    planet->update_location(J2000_TIME_T);
+
+    auto* moon = new Moon();
+    std::strcpy(moon->name, "Moon with unspecified obliquity");
+    moon->mass = 7.342e22;
+    moon->volumetric_mean_radius = 1737400;
+    append_cel(moon);
+    moon->orbit = new Orbit();
+    moon->orbit->center = planet;
+    moon->orbit->semimajor_axis = 100000000;
+    moon->orbit->inclination = 23 * fiftyseventh;
+    moon->orbit->compute_period(moon->mass);
+    moon->update_location(J2000_TIME_T);
+
+    const CelestialObject* bodies[] = {companion, planet, moon};
+    for (const auto* body : bodies)
+    {
+        SCOPED_TRACE(body->typeclass());
+        EXPECT_DOUBLE_EQ(body->obliquity, 0);
+        const Point orbital = pole(body->location.orbital_plane);
+        EXPECT_GT((orbital - Point(0, 1, 0)).magnitude(), 0.1);
+        EXPECT_LT((pole(body->location.equatorial_plane) - orbital).magnitude(), 1e-6);
+    }
+}
+
+TEST_F(OrbitalPlaneDefaultsTest, ReloadedCompanionWithMissingAnglesCanInheritAPlanetsPlane)
+{
+    cels[0]->distance = 0;
+    auto* primary = target(99970);
+    auto* companion = target(99971);
+    std::ofstream("catalogs/star_orbits.dat") << companion_row(*primary, *companion, "", "") << '\n';
+    TestCatalogReader reader;
+    ASSERT_EQ(reader.read_star_orbits_dat(cels), 1);
+    ASSERT_TRUE(reader.bake_condensed_star_orbits());
+    mycenobj = nullptr;
+    delete_the_universe();
+    std::fill(hd.begin(), hd.end(), nullptr);
+    std::fill(hip.begin(), hip.end(), nullptr);
+    ASSERT_EQ(reader.read_condensed_star_cat(), 3);
+    ASSERT_TRUE(CatalogReader::condensed_star_orbits_loaded);
+    ASSERT_DOUBLE_EQ(cels[0]->location.system_center.magnitude(), 0);
+    mycenobj = cels[0];
+    primary = hd[99970];
+    companion = hd[99971];
+    ASSERT_NE(primary, nullptr);
+    ASSERT_NE(companion, nullptr);
+    ASSERT_NE(companion->orbit, nullptr);
+    ASSERT_EQ(companion->orbit->center, primary);
+    EXPECT_TRUE(companion->orbit->heliocentric_inclination_assumed);
+    EXPECT_TRUE(companion->orbit->heliocentric_node_assumed);
+
+    std::map<int, std::vector<int>> planets;
+    auto* planet = import_planet(reader, primary, planets, 63);
+    ASSERT_NE(planet, nullptr);
+    planet->orbit->heliocentric_node = 48 * fiftyseventh;
+    planet->orbit->heliocentric_node_assumed = false;
+    const Point expected = expected_pole(*primary, 63 * fiftyseventh, 48 * fiftyseventh);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        reader.apply_exoplanet_names(planets);
+        expect_orbit_in_plane(*companion, expected);
+    }
+}
+
 TEST_F(CatalogParsingTest, TransitMidpointPlacesPlanetBetweenObserverAndHost)
 {
     Star* host = make_star("Transit host");

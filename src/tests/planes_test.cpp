@@ -153,12 +153,18 @@ namespace
         SCOPED_TRACE(text);
         const auto* rotation = constellation_at(pole(object.location.equatorial_plane));
         ASSERT_NE(rotation, nullptr);
-        EXPECT_NE(text.find("Rotation pole constellation: " + rotation->name), std::string::npos);
-        if (object.orbit)
+        const auto* star = object.typeclass() == class_star ? static_cast<const Star*>(&object) : nullptr;
+        const bool estimated_pole = star && star->stellar_rotation.is_object()
+            && star->stellar_rotation.value("inclination_supplied", false)
+            && (star->stellar_rotation.value("inclination_assumed", false)
+                || star->stellar_rotation.value("node_assumed", false));
+        if (object.known_poles || estimated_pole)
         {
-            const auto* orbital = constellation_at(pole(object.location.orbital_plane));
-            ASSERT_NE(orbital, nullptr);
-            EXPECT_NE(text.find("Orbital pole constellation: " + orbital->name), std::string::npos);
+            EXPECT_NE(text.find("PoleCons: " + rotation->name), std::string::npos);
+        }
+        else
+        {
+            EXPECT_EQ(text.find("PoleCons:"), std::string::npos);
         }
     }
 

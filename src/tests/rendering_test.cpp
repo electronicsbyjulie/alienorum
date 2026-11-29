@@ -13969,6 +13969,53 @@ TEST_F(RenderingRegressionTest, ObjectPanelReportsTheEstimatedStellarNorthPoleAn
     EXPECT_NE(system.find("Obliq.:   60.00 deg"), std::string::npos) << system;
 }
 
+TEST_F(RenderingRegressionTest, ObjectPanelHidesPoleCoordinatesWithoutSpecifiedOrientation)
+{
+    auto* host = make_star("Star with known orientation");
+    host->known_poles = true;
+    auto* star = make_star("Star with unspecified orientation");
+    auto* planet = make_planet(host, "Planet with unspecified orientation");
+    auto* moon = new Moon();
+    std::strcpy(moon->name, "Moon with unspecified orientation");
+    moon->orbit = new Orbit();
+    moon->orbit->center = planet;
+    moon->cenobj = host;
+    append_cel(moon);
+
+    // Give the panel a real constellation lookup for the model pole.
+    Constellation polar_constellation{};
+    polar_constellation.name = "Ursa Minor";
+    polar_constellation.abbrev = "UMi";
+    polar_constellation.vantage_name = "Sun";
+    set(constellations, std::vector<Constellation>{polar_constellation});
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(here, CelestialLocation{});
+    set(vplane_mode, vplane_ICRF);
+    set(is_an_obj_under_cursor, -1);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(objinfwnd, true);
+
+    const CelestialObject* objects[] = {host, star, planet, moon};
+    for (auto mode : {vm_spaceship, vm_skymap})
+    {
+        view_mode = mode;
+        for (const auto* object : objects)
+        {
+            SCOPED_TRACE(object->name);
+            SCOPED_TRACE(vmtext[mode]);
+            is_an_obj_under_cursor = object->seqno;
+            const auto text = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+            ASSERT_NE(text.find(object->name), std::string::npos);
+            for (const char* field : {"PoleRA:", "PoleDecl:", "PoleCons:"})
+            {
+                EXPECT_EQ(text.find(field) != std::string::npos, object == host) << field;
+            }
+        }
+    }
+}
+
 TEST_F(RenderingRegressionTest, SystemObjectPanelRoundsRotationBeforeSplittingTheTime)
 {
     auto* world = surface();

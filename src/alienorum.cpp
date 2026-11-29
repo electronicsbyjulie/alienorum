@@ -842,6 +842,7 @@ int main (int argc, char** argv)
             if (objedtwnd) draw_objedit_window(io);
             if (explorer) draw_system_explorer(io);
             draw_object_search_results(io);
+            draw_loaded_universe_objects_dialog();
             if (addcelwnd) draw_addcel_window(io);
             draw_fictional_region();
             if (astwnd) draw_ast_window(io);

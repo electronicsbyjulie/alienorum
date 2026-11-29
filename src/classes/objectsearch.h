@@ -40,7 +40,8 @@ namespace alienorum
 
     std::string object_search_key(const std::string& text);
     ObjectSearchResponse search_objects(const std::string& query, size_t display_limit = OBJECT_SEARCH_MAX_RESULTS);
-    // Callers hold catalog_mutex while using the returned object.
+    // Callers hold catalog_mutex while accessing catalog objects.
+    ObjectSearchMatch capture_object_search_match(CelestialObject& object);
     CelestialObject* resolve_object_search_match(const ObjectSearchMatch& match);
     void retire_object_search_target(const CelestialObject* object);
 }

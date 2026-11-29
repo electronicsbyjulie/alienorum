@@ -443,6 +443,11 @@ void show_menu()
             if (ImGui::MenuItem("Save Universe As…", "Ctrl+U")) { process_key_cmd_ctrl_char('u'); menu_clicked = true; }
             if (ImGui::MenuItem("Load Default Universe", "F2")) { process_key_F2(); menu_clicked = true; }
             if (ImGui::MenuItem("Load Universe...", "F4")) { process_key_F4(); menu_clicked = true; }
+            if (ImGui::MenuItem("Objects in Loaded Universes…", "Shift+F4", loaded_universe_objects_dialog_open()))
+            {
+                process_key_shift_F4();
+                menu_clicked = true;
+            }
             if (ImGui::MenuItem("Import SSC Add-On...", "F6")) { process_key_F6(); menu_clicked = true; }
             if (ImGui::MenuItem("Overwrite Map Files On Import", nullptr, &last_ssc_import.overwrite_maps)) menu_clicked = true;
             if (ImGui::MenuItem("Write User Settings", "Shift+U")) { process_key_cmd_char('U'); menu_clicked = true; }
@@ -839,6 +844,7 @@ void process_key_cmd_char(char c)
         if (selected >= 0) editidx = selected;
         else if (trackidx >= 0) editidx = trackidx;
         else if (whereami >= 0) editidx = whereami;
+        if (!objedtwnd) reset_closed_object_editor();
         objedtwnd = editidx >= 0;
         if (objedtwnd)
         {
@@ -1406,8 +1412,17 @@ void process_keyboard_commands(ImGuiIO& io)
     }
     else if (modifiers == ImGuiMod_Shift)
     {
+        if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) process_key_shift_F1();
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) process_key_shift_F2();
+        if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) process_key_shift_F3();
+        if (ImGui::IsKeyPressed(ImGuiKey_F4, false)) process_key_shift_F4();
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) process_key_shift_F5();
+        if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) process_key_shift_F6();
+        if (ImGui::IsKeyPressed(ImGuiKey_F7, false)) process_key_shift_F7();
+        if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) process_key_shift_F8();
         if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) process_key_shift_F9();
+        if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) process_key_shift_F10();
+        if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) process_key_shift_F11();
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) process_key_shift_F12();
     }
     if (editing || object_search_list_focused()) return;
@@ -1681,10 +1696,18 @@ void process_key_F1()
     menu = !menu;
 }
 
+void process_key_shift_F1()
+{
+}
+
 void process_key_F2()
 {
     pending_default_universe = true;
     process_pending_universe_load();
+}
+
+void process_key_shift_F2()
+{
 }
 
 bool default_universe_load_pending()
@@ -1716,9 +1739,18 @@ void process_key_F3()
     lookfor[0] = 0;
 }
 
+void process_key_shift_F3()
+{
+}
+
 void process_key_F4()
 {
     open_view_file_dialog(ViewFileDialog::load_universe);
+}
+
+void process_key_shift_F4()
+{
+    toggle_loaded_universe_objects_dialog();
 }
 
 void process_key_shift_F5()
@@ -1749,14 +1781,26 @@ void process_key_F6()
     fdlg_shown = true;
 }
 
+void process_key_shift_F6()
+{
+}
+
 void process_key_F7()
 {
     show_favestars = !show_favestars;
 }
 
+void process_key_shift_F7()
+{
+}
+
 void process_key_F8()
 {
     toggle_tentative_exoplanets();
+}
+
+void process_key_shift_F8()
+{
 }
 
 void process_key_F9()
@@ -1791,10 +1835,18 @@ void process_key_F10()
     local_tmstep = !local_tmstep;
 }
 
+void process_key_shift_F10()
+{
+}
+
 void process_key_F11()
 {
     SDL_SetWindowFullscreen(window, fullscreen ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     fullscreen = !fullscreen;
+}
+
+void process_key_shift_F11()
+{
 }
 
 void process_key_F12()
