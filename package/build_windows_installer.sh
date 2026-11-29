@@ -6,6 +6,7 @@
 #   ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
 #
 # Also required (Ubuntu/Debian): apt install g++-mingw-w64-x86-64 nsis
+# Install the native Linux build dependencies and GoogleTest for the release checks.
 #
 # Usage: package/build_windows_installer.sh
 # Output: package/Alienorum-<version>-win64.exe (also left in build-win/)
@@ -59,6 +60,34 @@ fi
 # Install the current tracked stellar catalog, including its abundance metadata.
 gzip -dc catalogs/soles_alienorum.dat.gz > catalogs/soles_alienorum.dat.tmp
 mv catalogs/soles_alienorum.dat.tmp catalogs/soles_alienorum.dat
+
+test_log=$(mktemp)
+trap 'rm -f -- "$test_log"' EXIT
+
+echo "Running the full native test suite before building the Windows installer."
+if ! (
+    if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-offscreen}"
+    fi
+    export GTEST_FILTER='*' GTEST_TOTAL_SHARDS=1 GTEST_SHARD_INDEX=0 GTEST_REPEAT=1
+    export GTEST_COLOR=no GTEST_BRIEF=0 GTEST_FAIL_FAST=0 GTEST_BREAK_ON_FAILURE=0 GTEST_THROW_ON_FAILURE=0
+    nice -n 10 make -j2 tests
+) 2>&1 | tee "$test_log" || ! grep -Fxq '=== all test suites passed ===' "$test_log"; then
+    echo "Windows installer build stopped because the test suite did not pass." >&2
+    awk '
+        function report(name) {
+            if (name != "" && !reported[name]++) print "  " name
+        }
+        /^=== .* ===$/ { report(running); running = "" }
+        $1 == "[" && $3 == "]" {
+            if ($2 == "RUN") { report(running); running = $4 }
+            if ($2 == "FAILED" && $4 ~ /[.]/) report($4)
+            if ($4 == running && ($2 == "OK" || $2 == "FAILED" || $2 == "SKIPPED")) running = ""
+        }
+        END { report(running) }
+    ' "$test_log" >&2
+    exit 1
+fi
 
 nice -n 10 cmake -B build-win \
     -DCMAKE_TOOLCHAIN_FILE=vcpkg/scripts/buildsystems/vcpkg.cmake \

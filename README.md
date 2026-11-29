@@ -328,7 +328,7 @@ This is separate from the MSYS2 instructions above, which are for building and r
 One-time setup on the Linux build machine:
 
 ```
-sudo apt-get install -y g++-mingw-w64-x86-64 nsis
+sudo apt-get install -y g++-mingw-w64-x86-64 nsis libgtest-dev
 git clone https://github.com/microsoft/vcpkg.git
 ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
 ```
@@ -342,6 +342,7 @@ package/build_windows_installer.sh
 ```
 
 This will:
+* Run the full native Linux test suite before cross-compiling. Install the Linux build dependencies listed above. If any tests fail, the script lists them and stops.
 * Use vcpkg to fetch and build SDL2, SDL2_image, curl, libpng, libjpeg-turbo, and libarchive for the `x64-mingw-static` triplet (this step can take 20-40 minutes the first time; later runs are cached and fast).
 * Cross-compile `alienorum.exe` with mingw-w64, statically linked, so it carries no external DLL dependencies.
 * Package it with the runtime files listed in `package/runtime_files.txt` (see below) into an NSIS installer, written to `package/Alienorum-<version>-win64.exe`.
