@@ -14,6 +14,7 @@
 
 namespace alienorum
 {
+    class UniverseLoadProgress;
     // Scoped to one import. Candidate lists retain catalog order; find_object
     // still applies the identifier, component, and constellation rules.
     class ExactStarSearchIndex
@@ -52,9 +53,11 @@ namespace alienorum
             // Named region pairs share one index and are validated before import.
             static bool save_region_files(const std::string& index_path, CelestialObject** objects, bool only_edited, bool background, bool show_progress = false);
             static bool load_file(const std::string& path, CelestialObject** objects, unsigned int max,
-                bool as_user_added = true, bool use_published_orbits = false, std::string* out_error = nullptr);
+                bool as_user_added = true, bool use_published_orbits = false, std::string* out_error = nullptr,
+                UniverseLoadProgress* progress = nullptr);
             static bool load_document(json document, CelestialObject** objects, unsigned int max,
-                bool as_user_added = true, bool use_published_orbits = false, const std::string& source = {});
+                bool as_user_added = true, bool use_published_orbits = false, const std::string& source = {},
+                UniverseLoadProgress* progress = nullptr);
             static std::string filename_part(const std::string& text);
             static std::string plain_search_text(const std::string& text);
             static bool save_all(std::fstream &fs, CelestialObject **cels, bool only_edited = false);

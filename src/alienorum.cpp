@@ -514,8 +514,9 @@ int main (int argc, char** argv)
     bool is_mouse_down = false, was_mouse_down = false;
     double last_click = 0;
     ImVec2 last_click_pos;
-    int last_system_click_target = -1;
+    SystemViewClicks system_view_clicks;
     bool resumed_from_minimize = false;
+    GLuint universe_load_backdrop = 0;
     const auto advance_clock = [](double elapsed)
     {
         vmfr = velocity.magnitude() * target_frame_rate;
@@ -543,14 +544,12 @@ int main (int argc, char** argv)
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplSDL2_NewFrame();
             ImGui::NewFrame();
-            ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-            if (ImGui::Begin("Loading Universe", nullptr, ImGuiWindowFlags_AlwaysAutoResize
-                | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+            if (!universe_load_backdrop)
             {
-                ImGui::TextUnformatted(universe_load_status());
-                ImGui::ProgressBar(-static_cast<float>(ImGui::GetTime()), ImVec2(320, 0));
+                int width = 0, height = 0;
+                LoadTextureFromFile("assets" _FILESLASH "universe_loading_sky.png", &universe_load_backdrop, &width, &height);
             }
-            ImGui::End();
+            draw_universe_load_progress(universe_load_percent(), (ImTextureID)(intptr_t)universe_load_backdrop);
             ImGui::Render();
             glClearColor(0.03f, 0.04f, 0.08f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -732,19 +731,15 @@ int main (int argc, char** argv)
         }
         else
         {
+            menu_clicked = false;
             mouse_over_menu = menu && (io.MousePos.y < menu_ht);
             if (menu)
             {
                 show_menu();
             }
-            static bool just_clicked_menu = false;
-            if (menu_clicked)
-            {
-                just_clicked_menu = true;
-            }
             if (!draw_snapshot_scene(menu_clicked, take_snapshot, splash))
             {
-                goto _render;                       // Prevent click-selecting object behind menu and prevent crash if user reloads constellations.
+                goto _render;
             }
             scene_drawn = true;
 
@@ -754,25 +749,6 @@ int main (int argc, char** argv)
             if (!cels[1]) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2((int)io.DisplaySize.x, (int)io.DisplaySize.y), IM_COL32(78, 137, 225, 255));
 
             if (whtbkgd) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0), ImVec2(dispcx*2,dispcy*2), rgba_apply_redlight(IM_COL32(255,255,255,255)));
-            if (view_mode == vm_skymap && whereami >= 0)
-            {
-                std::string toplbl = std::string("sky map for ") + std::string(cels[whereami]->name);
-                ImGui::GetBackgroundDrawList()->AddText(ImVec2(5,5),
-                        rgba_apply_redlight(whtbkgd
-                            ? IM_COL32(0,0,0,255)
-                            : IM_COL32(255,255,255,255)),
-                    toplbl.c_str());
-            }
-            else if (view_mode == vm_sunclock && whereami >= 0)
-            {
-                std::string toplbl = std::string("sun clock for ") + std::string(cels[whereami]->name);
-                ImGui::GetBackgroundDrawList()->AddText(ImVec2(5,5),
-                        rgba_apply_redlight(whtbkgd
-                            ? IM_COL32(0,0,0,255)
-                            : IM_COL32(255,255,255,255)),
-                    toplbl.c_str());
-            }
-
             set_viewer_location_and_plane();
             compute_object_draw_coordinates();
             ExoConsGenerator::update_frame();
@@ -806,6 +782,7 @@ int main (int argc, char** argv)
                 draw_galaxy_band();                 // behind everything: it is the backdrop
                 if (show_grid) draw_ra_dec_lines();
                 if (show_consln) draw_cons_lines();
+                draw_coordinate_axes();
                 draw_objects();
                 draw_local_rings();
                 const bool local_clouds_shown = draw_cloudy_sky();
@@ -827,17 +804,8 @@ int main (int argc, char** argv)
                     }
                 }
                 draw_cached_labels();
-                if (view_mode == vm_system && mycenobj)
-                {
-                    const std::string title = std::string("system view for ") + mycenobj->name;
-                    ImDrawList* draw = ImGui::GetBackgroundDrawList();
-                    const ImU32 background = whtbkgd ? IM_COL32_WHITE : IM_COL32_BLACK;
-                    const ImU32 foreground = whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE;
-                    draw->AddRectFilled(ImVec2(0, 0), ImVec2(dispcx * 2, ImGui::GetFontSize() + 10),
-                        rgba_apply_redlight(background));
-                    draw->AddText(ImVec2(5, 5), rgba_apply_redlight(foreground), title.c_str());
-                }
             }
+            draw_view_title();
 
             publish_regenerated_clouds();
             if (earth_clouds_shown) refresh_earth_clouds();
@@ -878,12 +846,8 @@ int main (int argc, char** argv)
             draw_universe_save_progress(io);
 
             int system_click_target = -1;
-            if (just_clicked_menu)
-            {
-                is_click = false;
-                just_clicked_menu = false;
-            }
-            else if (!is_mouse_over_window && !mouse_over_menu && !io.WantCaptureMouse && !dragging)
+            is_click = false;
+            if (scene_accepts_mouse(io) && !dragging)
             {
                 is_click = io.MouseReleased[0];
                 // if (is_click) std::cout << "CLICK! Last click = " << (simnow - last_click) << " seconds ago." << std::endl;
@@ -904,16 +868,11 @@ int main (int argc, char** argv)
                 if (view_mode == vm_system) system_click_target = clicked_object;
             }
 
-            if (io.MouseReleased[ImGuiMouseButton_Left])
+            if (view_mode != vm_system) system_view_clicks.previous = -1;
+            else if (io.MouseReleased[ImGuiMouseButton_Left])
             {
-                if (system_click_target >= 0 && system_click_target == last_system_click_target
-                    && io.MouseClickedLastCount[ImGuiMouseButton_Left] == 2)
-                {
-                    process_key_cmd_char('o');
-                }
-                last_system_click_target = system_click_target;
+                system_view_clicks.release(system_click_target, io);
             }
-            else if (view_mode != vm_system) last_system_click_target = -1;
 
             if (is_dbl_click && is_surface_map_view(view_mode) && whereami >= 0)
             {
@@ -971,7 +930,7 @@ int main (int argc, char** argv)
             // cursor momentarily strays outside the window's rectangle mid-drag. Checked only here,
             // at the moment a drag would start: an in-progress sky pan is meant to survive the
             // cursor later crossing over a window, same as it always has for our own windows.
-            else if (is_mouse_down && !is_mouse_over_window && !io.WantCaptureMouse && !was_mouse_down) draggable = true;
+            else if (is_mouse_down && scene_accepts_mouse(io) && !was_mouse_down) draggable = true;
             else if (!is_mouse_down) dragging = draggable = false;
 
             if (draggable && (fabs(io.MousePos.x - lmx) >= mouse_drag_threshold || fabs(io.MousePos.y - lmy) >= mouse_drag_threshold)) dragging = true;
@@ -986,7 +945,7 @@ int main (int argc, char** argv)
             }
 
             // Scroll wheel to zoom
-            if (!is_mouse_over_window && !mouse_over_menu && !io.WantCaptureMouse)
+            if (scene_accepts_mouse(io))
             {
                 if (io.MouseWheel > 0)
                 {
@@ -1147,7 +1106,7 @@ int main (int argc, char** argv)
 
             draw_view_file_dialogs();
 
-            if (ImGuiFileDialog::Instance()->Display("ImportSscDlgKey", ImGuiWindowFlags_NoCollapse, ImVec2(720, 480)))
+            if (display_app_file_dialog("ImportSscDlgKey"))
             {
                 if (ImGuiFileDialog::Instance()->IsOk())
                 {
@@ -1155,14 +1114,14 @@ int main (int argc, char** argv)
                     last_ssc_import.read(filePathName);
                     set_center_objects();
                     refresh_star_visibilities();
-                    ssc_report_shown = true;
+                    open_app_dialog(ssc_report_shown);
                 }
 
                 ImGuiFileDialog::Instance()->Close();
                 fdlg_shown = false;
             }
 
-            if (ImGuiFileDialog::Instance()->Display("ChooseRiseSoundDlgKey", ImGuiWindowFlags_NoCollapse, ImVec2(720, 480)))
+            if (display_app_file_dialog("ChooseRiseSoundDlgKey"))
             {
                 if (ImGuiFileDialog::Instance()->IsOk())
                 {
@@ -1174,7 +1133,7 @@ int main (int argc, char** argv)
                 fdlg_shown = false;
             }
 
-            if (ImGuiFileDialog::Instance()->Display("ChooseSetSoundDlgKey", ImGuiWindowFlags_NoCollapse, ImVec2(720, 480)))
+            if (display_app_file_dialog("ChooseSetSoundDlgKey"))
             {
                 if (ImGuiFileDialog::Instance()->IsOk())
                 {
@@ -1358,6 +1317,7 @@ int main (int argc, char** argv)
 
             advance_clock(frame_dur);
         }
+        process_pending_constellation_reload();
     }
 
     abort_load = true;
@@ -1439,6 +1399,7 @@ int main (int argc, char** argv)
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
 
+    glDeleteTextures(1, &universe_load_backdrop);
     SDL_GL_DeleteContext(gl_context);
     SDL_DestroyWindow(window);
     // A stalled audio worker retains SDL ownership until process exit.

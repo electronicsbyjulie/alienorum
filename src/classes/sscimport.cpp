@@ -20,6 +20,7 @@
 //                                                       apart and the value is passed through)
 
 #include "sscimport.h"
+#include "../dialogs.h"
 #include "displayunits.h"
 #include "numeric.h"
 #include <algorithm>
@@ -2314,7 +2315,7 @@ void draw_ssc_import_window(ImGuiIO &io)
 {
     if (!ssc_report_shown) return;
 
-    ImGui::Begin("SSC Import", &ssc_report_shown, 0);
+    begin_app_dialog("SSC Import", ssc_report_shown);
 
     const SSCImportReport &rpt = last_ssc_import.report;
 

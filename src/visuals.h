@@ -166,6 +166,7 @@ void draw_galaxy_band();     // the disc the viewer is standing inside, wrapped 
 void draw_objects();
 void draw_system_view();
 void draw_sunclock();
+void draw_view_title();
 void find_horizon();
 float horizon_background_clip_y();
 void draw_local_rings();
@@ -173,6 +174,7 @@ void draw_horizon();
 void update_horizon_quality(double frame_seconds);
 void draw_sky_gradient();
 void draw_cons_lines();
+void draw_coordinate_axes();
 void draw_cached_labels();
 void draw_mouse_cursor(ImGuiIO &io);
 

@@ -5,6 +5,7 @@
 #include "../background_file.h"
 #include "../catalog_capture.h"
 #include "../universe_save_progress.h"
+#include "../universe_load_progress.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -692,7 +693,7 @@ namespace
         }
     }
 
-    json read_catalog(const std::string& bytes, const json& descriptor)
+    json read_catalog(const std::string& bytes, const json& descriptor, UniverseLoadRange progress)
     {
         if (digest(bytes) != descriptor.at("hash")) throw std::runtime_error("Stellar catalog checksum mismatch");
         std::istringstream input(bytes);
@@ -713,6 +714,7 @@ namespace
         std::set<std::string> original_parents;
         const std::string anchor_key = version == 1 ? header.at("center").at("key").get<std::string>()
             : "@" + header.at("center").at("id").get<std::string>();
+        const auto total = descriptor.at("count").get<size_t>();
         while (std::getline(input, line))
         {
             if (line.size() < 655 || line.size() > 1024 * 1024 || line.substr(468, 3) != "SC2")
@@ -769,6 +771,7 @@ namespace
                 if (extra.value("original_parent", false)) original_parents.insert(key);
             }
             records[key] = std::move(record);
+            progress.report(records.size(), total);
         }
         for (const auto& [key, parent] : parents)
         {
@@ -780,12 +783,12 @@ namespace
         }
         for (const std::string& key : original_parents) records[key]["!origcenname"] = records[key].at("orb").at("cen_name");
         if (!records.contains(anchor_key)) throw std::runtime_error("Stellar catalog has no center star");
-        if (records.size() != descriptor.at("count").get<size_t>() || records.size() != header.at("count").get<size_t>())
+        if (records.size() != total || records.size() != header.at("count").get<size_t>())
             throw std::runtime_error("Stellar catalog count mismatch");
         return records;
     }
 
-    json read_part(const fs::path& path, const std::string& generation, Repairs& repairs)
+    json read_part(const fs::path& path, const std::string& generation, Repairs& repairs, UniverseLoadRange progress)
     {
         std::string failure;
         for (const std::string& suffix : {std::string(), std::string(".bak")})
@@ -806,6 +809,7 @@ namespace
                 }
                 if (document.contains("$stellar_catalog"))
                 {
+                    progress.report(1, 5);
                     const json descriptor = document.at("$stellar_catalog");
                     if (descriptor.at("version") != 1) throw std::runtime_error("Unknown catalog descriptor");
                     if (descriptor.at("generation") != region_generation) throw std::runtime_error("Region and catalog generations differ");
@@ -816,7 +820,8 @@ namespace
                     {
                         try
                         {
-                            stars = read_catalog(read_bytes(catalog.string() + catalog_suffix), descriptor);
+                            stars = read_catalog(read_bytes(catalog.string() + catalog_suffix), descriptor,
+                                {progress.progress, progress.position(1, 5), progress.position(9, 10)});
                             if (!catalog_suffix.empty()) selected[catalog] = catalog.string() + catalog_suffix;
                             found = true;
                             break;
@@ -957,9 +962,10 @@ bool Serialization::finish_region_saves()
 }
 
 bool Serialization::load_file(const std::string& filename, CelestialObject** objects, unsigned int max,
-    bool as_user_added, bool use_published_orbits, std::string* out_error)
+    bool as_user_added, bool use_published_orbits, std::string* out_error, UniverseLoadProgress* progress)
 {
     finish_file_saves();
+    if (progress) progress->advance(3);
     fs::path path = fs::absolute(fs::u8path(filename));
     if (path.extension() == ".dat") path.replace_extension(".json");
     json records;
@@ -995,10 +1001,18 @@ bool Serialization::load_file(const std::string& filename, CelestialObject** obj
                 const std::string generation = manifest.at("generation");
                 records = version == 2 ? document : json::object();
                 records.erase("$universe");
-                for (const auto& part : manifest.at("parts"))
-                    merge_records(records, read_part(companion(path.parent_path(), part.get<std::string>()), generation, selected));
+                const auto& parts = manifest.at("parts");
+                const UniverseLoadRange reading{progress, 6, 34};
+                size_t part_index = 0;
+                for (const auto& part : parts)
+                {
+                    merge_records(records, read_part(companion(path.parent_path(), part.get<std::string>()), generation, selected,
+                        {progress, reading.position(part_index, parts.size()), reading.position(part_index + 1, parts.size())}));
+                    reading.report(++part_index, parts.size());
+                }
             }
-            else if (document.contains("$region") || document.contains("$stellar_catalog")) records = read_part(path, std::string(), selected);
+            else if (document.contains("$region") || document.contains("$stellar_catalog"))
+                records = read_part(path, std::string(), selected, {progress, 6, 34});
             else records = document;
             if (!suffix.empty())
             {
@@ -1017,7 +1031,8 @@ bool Serialization::load_file(const std::string& filename, CelestialObject** obj
         std::cerr << "Universe import failed: " << failure << std::endl;
         return false;
     }
-    if (!load_document(std::move(records), objects, max, as_user_added, use_published_orbits, path.filename().u8string()))
+    if (progress) progress->advance(34);
+    if (!load_document(std::move(records), objects, max, as_user_added, use_published_orbits, path.filename().u8string(), progress))
     {
         if (out_error) *out_error = "The file could not be loaded as a universe.";
         return false;

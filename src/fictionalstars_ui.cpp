@@ -1,4 +1,5 @@
 #include "fictionalstars_ui.h"
+#include "dialogs.h"
 #include "classes/fictionalstars.h"
 #include "globals.h"
 #include "housekeeping.h"
@@ -426,12 +427,11 @@ int fictional_default_galaxy()
 
 void open_fictional_region()
 {
+    open_app_dialog(dialog.open);
     if (dialog.running)
     {
-        dialog.open = true;
         return;
     }
-    dialog.open = true;
     dialog.refresh_photos();
     dialog.region.region_id = fictional_region_id();
     dialog.region.identity = fictional_population_id();
@@ -480,7 +480,7 @@ void draw_fictional_region()
         + 4*ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ScrollbarSize;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(display.x-40, display.y-40));
     ImGui::SetNextWindowSize(ImVec2(std::min(display.x-40, controls_width*2+32), 0), ImGuiCond_Always);
-    ImGui::Begin("Populate Region", &dialog.open);
+    begin_app_dialog("Populate Region", dialog.open);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) is_mouse_over_window = true;
     ImGui::BeginTable("Population controls", 2, ImGuiTableFlags_SizingStretchSame);
     ImGui::TableNextColumn();

@@ -9205,6 +9205,52 @@ TEST_F(RenderingRegressionTest, DarkDiscDitherPreservesFractionalNightLighting)
     ImGui::NewFrame();
 }
 
+TEST_F(RenderingRegressionTest, CoordinateAxesRemainVisibleWithConstellationsOff)
+{
+    make_star();
+    make_star("Second star");
+    set(show_consln, false);
+    set(show_axes, false);
+    set(labels2draw, std::vector<DrawLabel>{});
+    set(global_font, ImGui::GetFont());
+    set(view_mode, vm_spaceship);
+    set(azimuth, 0.0);
+    set(azimuth_correction, 0.0);
+    set(altitude, 0.0);
+    process_key_cmd_char('|');
+    draw_coordinate_axes();
+    const auto forward = std::find_if(labels2draw.begin(), labels2draw.end(),
+        [](const DrawLabel& axis) { return axis.text == "+Z"; });
+    ASSERT_NE(forward, labels2draw.end());
+    draw_cached_labels();
+    EXPECT_GT(ImGui::GetBackgroundDrawList()->VtxBuffer.Size, 0);
+    process_key_cmd_char('|');
+    draw_coordinate_axes();
+    EXPECT_TRUE(labels2draw.empty());
+}
+
+TEST_F(RenderingRegressionTest, GpuDiscRendersFromJustAboveAnEllipsoidsPole)
+{
+    SphereImpostorInput input{};
+    input.cz = 1.01;
+    input.r = input.axis_x = 4;
+    input.axis_y = 1;
+    input.axis_z = 3;
+    input.basisX[0] = 1;
+    input.basisY[2] = -1;
+    input.self_luminous = true;
+    input.fallback_color = IM_COL32_WHITE;
+    input.daylight_tint[0] = input.daylight_tint[1] = input.daylight_tint[2] = 1;
+    impostor_begin_frame();
+    ASSERT_TRUE(queue_sphere_impostor(input, 1, dispcx, dispcy, dispcx, nullptr, nullptr, nullptr, nullptr));
+    const auto pixels = render();
+    const size_t center_pixel = (render_height / 2 * render_width + render_width / 2) * 4;
+    EXPECT_GT(pixels[center_pixel], 200);
+    ImGui::NewFrame();
+    input.cz = .99;
+    EXPECT_FALSE(queue_sphere_impostor(input, 1, dispcx, dispcy, dispcx, nullptr, nullptr, nullptr, nullptr));
+}
+
 TEST_F(RenderingRegressionTest, GpuSphereUsesProjectedSkyRows)
 {
     set(sky_grad, std::map<int, RGB3>{});

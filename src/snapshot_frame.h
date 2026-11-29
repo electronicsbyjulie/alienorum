@@ -5,9 +5,9 @@
 
 namespace alienorum
 {
-    inline bool draw_snapshot_scene(bool menu_clicked, bool snapshot_requested, bool splash)
+    inline bool draw_snapshot_scene(bool, bool, bool splash)
     {
-        return !splash && (!menu_clicked || snapshot_requested);
+        return !splash;
     }
 
     inline void render_snapshot_layer(const ImDrawData& frame, int first, int end)

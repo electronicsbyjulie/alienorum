@@ -5,6 +5,12 @@
 #include "globals.h"
 #include "classes/objectsearch.h"
 
+void open_app_dialog(bool& visible);
+void toggle_app_dialog(bool& visible);
+bool begin_app_dialog(const char* title, bool& visible, ImGuiWindowFlags flags = 0);
+void open_app_file_dialog(const char* key, const char* title, const char* filter, const IGFD::FileDialogConfig& config);
+bool display_app_file_dialog(const char* key);
+
 void open_object_search_results(alienorum::ObjectSearchResponse results);
 void close_object_search_results();
 bool object_search_results_open();
@@ -30,6 +36,7 @@ void draw_favestars_window(ImGuiIO &io);
 void draw_comet_window(ImGuiIO &io);
 void draw_sat_window(ImGuiIO &io);
 void draw_universe_save_progress(ImGuiIO &io);
+void draw_universe_load_progress(int percentage, ImTextureID backdrop = ImTextureID_Invalid);
 void draw_app_window_template(ImGuiIO &io);
 void draw_sky_worlds_dialog();
 

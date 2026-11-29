@@ -1,13 +1,30 @@
 
-Clicking File -> Save Snapshot does not save a snapshot of the view; it saves a mostly blank image containing only the menu.
+Loading a universe blanks the screen and shows a yellow rectangle moving repeatedly along a longer grayish rectangle, giving the user no idea how far along the loading is. We should show a PROPER PROGRESS BAR, that is, ONE THAT SHOWS AN INCREASING PERCENTAGE, and either let the user continue to use the app while it's loading or show a canned still frame of stars and constellations.
 
-File -> Save Snapshot Without Interface saves a blank image.
+Ctrl+G and Ctrl+I do not work when whereami is negative.
 
-Loading a universe appears to hang for a few minutes, until it succeeds and then the program becomes responsive again. We should load universe files in a background worker thread and display a progress bar.
+When tracking an object, the N panel is not updated until the user moves the mouse in a non-window part of the view.
 
-Clouds are not always blending with surface texture maps in generated extragalactic planets. For an example, load the F096960 universe, go to F-256705, allow the default texture generation, and view planets g and h in system view and spaceship view.
+Double-clicking in system view often does not register; it takes several tries to get it to work. The UI seems to have trouble with it if the two clicks are particularly close together.
 
-Objects in Loaded Universes dialog allows the header to scroll with the data and does not say what each object is, e.g. star, planet, etc.
+Object -> Search does not focus the search textbox in the S panel, though F3 works fine.
 
-Reload Constellations from outside the 10 l.y. heliocentric bubble erases exocons lines and does not restore them.
+Clicking any menu item besides the two snapshot items causes the view to blank for a frame.
 
+Populate Region dialog does not move to front when first invoked, and can therefore appear behind other dialogs such as favorite stars. Same for Add Object and Add Asteroids. Hmmm, it looks like the AI-added ones are broken and the developer-added ones work fine. Go figure. Let's audit ALL the dialogs to ensure that each one chooses the frontmost z-index when invoked.
+
+We should gray out the Object -> Delete Object menu item if there is no selected/tracked object or if the selected/tracked object is not user-added.
+
+The menu obscures any text at the top of the view that reads "Sky map for [object]" or "System view for [star]". We should move screen contents down a line when menus are shown and there is top text.
+
+When taking off from a surface using + or the menu item, the camera starts out below the object's surface until it clears. It should start out from the viewer's eye height above the local surface, accounting for oblateness/len/wid/hei and bump maps.
+
+We should gray out the planetfall menu item when whereami < 0 or cels[whereami] is a star.
+
+We should gray out the sun clock, bump map, and thermal menu items when whereami < 0 or cels[whereami] is incompatible with texture maps.
+
+We should gray out the celestial atlas and solar system menu items when whereami < 0.
+
+We should gray out the Earth-up menu item when whereami < 0 or cels[whereami] is not artificial.
+
+Coordinate axes mysteriously disappear when constellation lines are turned off.

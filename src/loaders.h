@@ -25,7 +25,7 @@ std::string default_universe_path();
 bool load_universe(std::string universe_fname = {}, std::string* error = nullptr);
 void queue_universe_load(std::string path);
 bool update_universe_load();
-const char* universe_load_status();
+int universe_load_percent();
 void finish_universe_load();
 void load_catalogs();
 void read_cons_lines();

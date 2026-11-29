@@ -1150,15 +1150,18 @@ static Point ring_plane_normal(CelestialObject *cel)
         center, xaxis, altitude);
 }
 
-static Point sphere_axes(CelestialObject* cel, double equatorial_radius)
+static std::pair<double, double> observer_surface_radii(CelestialObject* body, const Point& axes, double distance)
 {
-    if (cel->typeclass() == class_moon)
-    {
-        const auto* moon = static_cast<Moon*>(cel);
-        if (moon->width > zero_isnt_really_zero && moon->height > zero_isnt_really_zero
-            && moon->depth > zero_isnt_really_zero) return Point(moon->width, moon->height, moon->depth) * .5;
-    }
-    return Point(equatorial_radius, equatorial_radius * (1 - cel->effective_oblateness()), equatorial_radius);
+    if (distance <= 0 || axes.x <= 0 || axes.y <= 0 || axes.z <= 0)
+        return {body->volumetric_mean_radius, body->volumetric_mean_radius};
+    Point local = rotate3D(center - body->tmprel, center, body->location.equatorial_plane.v, body->location.equatorial_plane.a);
+    local = rotate3D(local, center, yaxis, body->timeofday());
+    const Point unit(local.x / axes.x, local.y / axes.y, local.z / axes.z);
+    const double radial = distance / unit.magnitude();
+    if (!body->surf_map || uses_gaseous_map(body->type)) return {radial, radial};
+    const double latitude = atan2(unit.y, hypot(unit.x, unit.z));
+    const double longitude = atan2(-unit.x, unit.z);
+    return {radial, radial + body->surf_map->elevation_at_bilinear(latitude, longitude)};
 }
 
 static Point viewer_direction_to_body(CelestialObject* cel, Point direction)
@@ -1198,7 +1201,18 @@ int draw_sphere_gpu(CelestialObject* cel, double arad)
     if (view_mode == vm_system) camera_space = display_space = Point(0, 0, R * 10);
 
     const cel_obj_class cls = cel->typeclass();
-    const Point axes = sphere_axes(cel, R);
+    Point axes = object_surface_axes(cel);
+    if (whereami < 0 && view_mode == vm_spaceship && (cls == class_planet || cls == class_moon)
+        && cel->surf_map && !uses_gaseous_map(cel->type))
+    {
+        const double distance = cel->tmprel.magnitude();
+        if (distance < std::max({axes.x, axes.y, axes.z}))
+        {
+            // A camera over a valley can sit inside the reference ellipsoid.
+            const auto [datum, terrain] = observer_surface_radii(cel, axes, distance);
+            if (terrain > 0 && terrain < distance && distance < datum) axes *= terrain / datum;
+        }
+    }
     const double bounding_r = std::max({axes.x, axes.y, axes.z});
     spawn_texture_load(cel);
 
@@ -1619,7 +1633,10 @@ int draw_sphere(CelestialObject* cel, double arad)
 
     ImGuiIO& io = ImGui::GetIO();
 
-    if ((d < cel->volumetric_mean_radius || (cls == class_satellite && d < 100)))
+    const bool planetary = cls == class_planet || cls == class_moon;
+    const bool inside_surface = planetary && (d < cel->volumetric_mean_radius || took_off_from == cel->seqno)
+        ? d < observer_surface_radii(cel, object_surface_axes(cel), d).second : d < cel->volumetric_mean_radius;
+    if (inside_surface || (cls == class_satellite && d < 100))
     {
         if (velocity.magnitude() && took_off_from != cel->seqno)
         {
@@ -1700,7 +1717,7 @@ int draw_sphere(CelestialObject* cel, double arad)
     cel->drawnxmin = cel->drawnxmax = cel->drawnx;
     cel->drawnymin = cel->drawnymax = cel->drawny;
     if (sphresolution < 0.001/sphere_quality) sphresolution = 0.001/sphere_quality;
-    bool wireframe = (view_mode != vm_system) && (dragging || d < cel->volumetric_mean_radius);
+    bool wireframe = (view_mode != vm_system) && (dragging || inside_surface);
     if (whereami<0 || cels[whereami]->type != artificial) cel->onscreen = false;
 
     bool use_gpu_disc = false, use_gpu_ring = false;
@@ -2421,7 +2438,7 @@ static FlareDisc projected_flare_disc(CelestialObject* body, double radius)
     const FlareDisc round{xycoord, radius * fade_in(radius, .5, 4.0)};
     const double shape_weight = fade_in(radius, 1.0, 12.0);
     if (shape_weight == 0) return round;
-    const Point axes = sphere_axes(body, body->get_equatorial_radius());
+    const Point axes = object_surface_axes(body);
     if (!(axes.x > 0 && axes.y > 0 && axes.z > 0) || (axes.x == axes.y && axes.y == axes.z)) return round;
     const auto stretch = [&](Point p) { return Point(p.x * axes.x, p.y * axes.y, p.z * axes.z); };
     const auto dot = [](Point a, Point b) { return a.x*b.x + a.y*b.y + a.z*b.z; };
@@ -5550,12 +5567,46 @@ static void draw_sunclock_surface(CelestialObject *cel)
 
 }
 
+static float view_title_top()
+{
+    return menu ? static_cast<float>(menu_ht) : 0.0f;
+}
+
+void draw_view_title()
+{
+    const char* prefix = nullptr;
+    switch (view_mode)
+    {
+        case vm_skymap: prefix = "sky map for "; break;
+        case vm_sunclock: prefix = "sun clock for "; break;
+        case vm_system: prefix = "system view for "; break;
+        case vm_bumpmap: prefix = "bump map for "; break;
+        case vm_thermal: prefix = "thermal map for "; break;
+        default: return;
+    }
+    const auto* object = view_mode == vm_system ? mycenobj
+        : (cels && whereami >= 0 && whereami < ncelobjs ? cels[whereami] : nullptr);
+    if (!object) return;
+
+    const std::string title = std::string(prefix) + object->name;
+    const float top = view_title_top();
+    auto* draw = ImGui::GetBackgroundDrawList();
+    const ImU32 background = rgba_apply_redlight(whtbkgd ? IM_COL32_WHITE : IM_COL32_BLACK);
+    const ImU32 foreground = rgba_apply_redlight(whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE);
+    if (view_mode == vm_system)
+    {
+        draw->AddRectFilled(ImVec2(0, top), ImVec2(ImGui::GetIO().DisplaySize.x, top + ImGui::GetFontSize() + 10), background);
+    }
+    else draw->AddText(ImVec2(6, top + 6), background, title.c_str());
+    draw->AddText(ImVec2(5, top + 5), foreground, title.c_str());
+}
+
 static void draw_bump_map_surface(Map* map)
 {
     auto* draw = ImGui::GetBackgroundDrawList();
     if (!map || !map->has_bump_data())
     {
-        draw->AddText(ImVec2(5, 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No bump map available");
+        draw->AddText(ImVec2(5, view_title_top() + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No bump map available");
         return;
     }
 
@@ -5614,7 +5665,7 @@ static void draw_thermal_map_surface(CelestialObject* body)
     const double reference = star ? star->thermal_reference_temperature() : body->temperature;
     if (!planetary && (!star || !std::isfinite(reference) || reference <= 0))
     {
-        draw->AddText(ImVec2(5, 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No temperature estimate available");
+        draw->AddText(ImVec2(5, view_title_top() + 25), whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE, "No temperature estimate available");
         return;
     }
 
@@ -5734,10 +5785,6 @@ void draw_sunclock()
     {
         if (view_mode == vm_bumpmap) draw_bump_map_surface(cel->surf_map);
         else draw_thermal_map_surface(cel);
-        const std::string title = std::string(view_mode == vm_bumpmap ? "bump map for " : "thermal map for ") + cel->name;
-        auto* draw = ImGui::GetBackgroundDrawList();
-        draw->AddText(ImVec2(6, 6), IM_COL32_BLACK, title.c_str());
-        draw->AddText(ImVec2(5, 5), IM_COL32_WHITE, title.c_str());
     }
     else
     {
@@ -11579,35 +11626,39 @@ void draw_cons_lines()
         }
     }
 
-    if (show_axes)
+}
+
+void draw_coordinate_axes()
+{
+    if (!show_axes || !cels[1] || view_mode == vm_system || view_mode == vm_model) return;
+    const bool airy_rock = view_mode == vm_horizon && whereami > 0 && uses_rocky_map(cels[whereami]->type)
+        && static_cast<Planet*>(cels[whereami])->get_surface_pressure();
+    Point axisdir[6] = {xaxis, yaxis, zaxis, center-xaxis, center-yaxis, center-zaxis};
+    for (int i = 0; i < 6; ++i)
     {
-        Point axisdir[6] = {xaxis, yaxis, zaxis, center-xaxis, center-yaxis, center-zaxis};
-        for (i = 0; i < 6; ++i)
+        Point direction = to_viewer_plane(axisdir[i]);
+        if (airy_rock) direction = refract_true_point(direction);
+        const Cartesian2D cart(direction, azimuth + azimuth_correction, altitude, zoom);
+        DrawLabel label;
+        label.font = global_font;
+        label.fontsz = 64;
+        label.text = (i < 3 ? "+" : "-");
+        switch (i % 3)
         {
-            Point direction = to_viewer_plane(axisdir[i]);
-            if (airy_rock) direction = refract_true_point(direction);
-            const Cartesian2D cart(direction, azimuth + azimuth_correction, altitude, zoom);
-            DrawLabel label;
-            label.font = global_font;
-            label.fontsz = 64;
-            label.text = (i < 3 ? "+" : "-");
-            switch (i % 3)
-            {
-                case 0: label.text += "X"; label.color = IM_COL32(255, 0, 0, 255); break;
-                case 1: label.text += "Y"; label.color = IM_COL32(0, 255, 0, 255); break;
-                case 2: label.text += "Z"; label.color = IM_COL32(0, 0, 255, 255); break;
-            }
-            const ImVec2 size = label_size(label);
-            label.pos = ImVec2(dispcx + cart.x * dispcx - size.x * .5f,
-                dispcy + cart.y * dispcx - size.y * .5f);
-            if (!label_on_screen(label.pos, size)) continue;
-            #if cache_labels
-            labels2draw.push_back(label);
-            #else
-            ImGui::GetBackgroundDrawList()->AddText(label.font, label.fontsz, label.pos,
-                rgba_apply_redlight(label.color), label.text.c_str());
-            #endif
+            case 0: label.text += "X"; label.color = IM_COL32(255, 0, 0, 255); break;
+            case 1: label.text += "Y"; label.color = IM_COL32(0, 255, 0, 255); break;
+            case 2: label.text += "Z"; label.color = IM_COL32(0, 0, 255, 255); break;
         }
+        const ImVec2 size = label_size(label);
+        label.pos = ImVec2(dispcx + cart.x * dispcx - size.x * .5f,
+            dispcy + cart.y * dispcx - size.y * .5f);
+        if (!label_on_screen(label.pos, size)) continue;
+        #if cache_labels
+        labels2draw.push_back(label);
+        #else
+        ImGui::GetBackgroundDrawList()->AddText(label.font, label.fontsz, label.pos,
+            rgba_apply_redlight(label.color), label.text.c_str());
+        #endif
     }
 }
 

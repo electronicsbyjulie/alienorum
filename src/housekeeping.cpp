@@ -34,6 +34,19 @@ Point viewer_displacement(const Point& motion, double elapsed_seconds)
     return displacement*(elapsed_seconds*target_frame_rate);
 }
 
+Point object_surface_axes(CelestialObject* body)
+{
+    if (body->typeclass() == class_moon)
+    {
+        const auto* moon = static_cast<const Moon*>(body);
+        if (moon->width > zero_isnt_really_zero && moon->height > zero_isnt_really_zero
+            && moon->depth > zero_isnt_really_zero)
+            return Point(moon->width, moon->height, moon->depth) * .5;
+    }
+    const double equator = body->get_equatorial_radius();
+    return Point(equator, equator * (1 - body->effective_oblateness()), equator);
+}
+
 void set_viewer_surface_location(bool also_set_plane)
 {
     CelestialObject *cel = cels[whereami];
@@ -64,17 +77,7 @@ void set_viewer_surface_location(bool also_set_plane)
         cel->missing_rotation_reported = false;
     }
 
-    bool dwh = false;
-    if (cel->typeclass() == class_moon)
-        dwh = (((Moon*)cel)->depth > zero_isnt_really_zero
-            && ((Moon*)cel)->width > zero_isnt_really_zero
-            && ((Moon*)cel)->height > zero_isnt_really_zero);
-
-    double obl = 1.0 - cel->effective_oblateness(), equatorial_radius;
-    if (dwh)
-        equatorial_radius = pow(((Moon*)cel)->depth * ((Moon*)cel)->width, 0.5) * .5;
-    else
-        equatorial_radius = cel->get_equatorial_radius();
+    const Point axes = object_surface_axes(cel);
 
     double observer_height = 0;
     if (view_mode == vm_horizon)
@@ -112,16 +115,11 @@ void set_viewer_surface_location(bool also_set_plane)
         key[index++] = viewer_lat;
         key[index++] = viewer_lon;
         key[index++] = rotation_phase;
-        key[index++] = obl;
-        key[index++] = equatorial_radius;
+        key[index++] = axes.x;
+        key[index++] = axes.y;
+        key[index++] = axes.z;
         key[index++] = observer_height;
         key[index++] = also_set_plane;
-        if (dwh)
-        {
-            key[index++] = static_cast<Moon*>(cel)->width;
-            key[index++] = static_cast<Moon*>(cel)->height;
-            key[index++] = static_cast<Moon*>(cel)->depth;
-        }
         if (context.body == cel && context.key == key)
         {
             here = context.observer;
@@ -136,15 +134,10 @@ void set_viewer_surface_location(bool also_set_plane)
         }
     }
 
-    Point cursor = Point::from_ra_dec(viewer_lon, viewer_lat, dwh ? 1 : equatorial_radius, 0);
-
-    if (dwh)
-    {
-        cursor.x *= ((Moon*)cel)->width * .5;
-        cursor.y *= ((Moon*)cel)->height * .5;
-        cursor.z *= ((Moon*)cel)->depth * .5;
-    }
-    else cursor.y *= obl;
+    Point cursor = Point::from_ra_dec(viewer_lon, viewer_lat, 1, 0);
+    cursor.x *= axes.x;
+    cursor.y *= axes.y;
+    cursor.z *= axes.z;
     if (observer_height != 0)
     {
         cursor.scale(fmax(0.01, cursor.magnitude() + observer_height));
@@ -247,6 +240,17 @@ void set_viewer_location_and_plane()
     {
         view_mode = vm_spaceship;
         save_viewer_latlon = true;
+        if (vplane_mode == vplane_ICRF)
+        {
+            here.equatorial_plane = {};
+        }
+        else if (vplane_mode == vplane_galactic)
+        {
+            here.equatorial_plane = cels && inside_galaxy_idx >= 0 && inside_galaxy_idx < ncelobjs
+                && cels[inside_galaxy_idx] && !cels[inside_galaxy_idx]->deleted
+                ? cels[inside_galaxy_idx]->location.equatorial_plane
+                : align_points_3d(galactic_north, yaxis, center);
+        }
         return;
     }
 

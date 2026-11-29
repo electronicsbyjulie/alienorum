@@ -24,7 +24,14 @@ using namespace alienorum;
 namespace
 {
     bool pending_default_universe = false;
+    bool pending_constellation_reload = false;
     constexpr ImGuiKeyChord imperial_units_shortcut = ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_M;
+
+    void open_asteroid_dialog()
+    {
+        open_app_dialog(astwnd);
+        if (!astorb_loaded.load() && !astorb_loading.load()) start_astorb_background_load();
+    }
 
     void draw_imperial_units_menu_item()
     {
@@ -43,11 +50,32 @@ static ViewMode next_surface_map_view(ViewMode mode)
     return vm_sunclock;
 }
 
+static const CelestialObject* active_observer()
+{
+    if (!cels || whereami < 0 || whereami >= ncelobjs || !cels[whereami] || cels[whereami]->deleted) return nullptr;
+    return cels[whereami];
+}
+
+bool observer_supports_view(ViewMode mode)
+{
+    const auto* observer = active_observer();
+    if (mode == vm_skymap) return observer != nullptr;
+    if (mode == vm_system) return observer && mycenobj;
+    if (mode != vm_horizon && !is_surface_map_view(mode)) return true;
+    if (!observer) return false;
+    const auto cls = observer->typeclass();
+    return cls == class_planet || cls == class_moon || (is_surface_map_view(mode) && cls == class_star);
+}
+
+bool observer_supports_earth_up()
+{
+    const auto* observer = active_observer();
+    return observer && observer->type == artificial;
+}
+
 static void enter_surface_map_view(ViewMode mode)
 {
-    if (whereami < 0 || whereami >= ncelobjs || !cels[whereami]) return;
-    const auto cls = cels[whereami]->typeclass();
-    if (cls != class_star && cls != class_planet && cls != class_moon) return;
+    if (!observer_supports_view(mode)) return;
 
     if (!is_surface_map_view(view_mode))
     {
@@ -283,6 +311,23 @@ int identify_object_under_cursor(ImGuiIO& io)
     return -1;
 }
 
+bool scene_accepts_mouse(const ImGuiIO& io)
+{
+    return !menu_clicked && !is_mouse_over_window && !mouse_over_menu && !io.WantCaptureMouse;
+}
+
+void SystemViewClicks::release(int target, const ImGuiIO& io)
+{
+    const double now = ImGui::GetTime();
+    const bool pair = target >= 0 && target == previous
+        && now - released_at <= io.MouseDoubleClickTime
+        && distance(position, io.MousePos) <= io.MouseDoubleClickMaxDist;
+    previous = pair ? -1 : target;
+    position = io.MousePos;
+    released_at = now;
+    if (pair) process_key_cmd_char('o');
+}
+
 void pan_with_crosshairs(ImGuiIO& io)
 {
     if (trackidx >= 0 && view_mode != vm_system) return;
@@ -432,6 +477,7 @@ void show_menu()
     menu_clicked = false;
     if (ImGui::BeginMainMenuBar())
     {
+        menu_ht = static_cast<int>(std::ceil(ImGui::GetWindowHeight()));
         if (ImGui::BeginMenu("File"))
         {
             mouse_over_menu = true;
@@ -454,7 +500,7 @@ void show_menu()
 
             if (ImGui::MenuItem("Reload Constellations", "F5"))
             {
-                process_key_F5();
+                pending_constellation_reload = true;
                 menu_clicked = true;
             }
             if (ImGui::MenuItem("Save Vantage Constellations", "Shift+F5"))
@@ -472,14 +518,14 @@ void show_menu()
             if (ImGui::MenuItem("Clear Selection", "Shift+S")) { process_key_cmd_char('S'); menu_clicked = true; }
             if (ImGui::MenuItem("Clear Tracking", "Shift+T")) { process_key_cmd_char('T'); menu_clicked = true; }
             int sel = (selected >= 0) ? selected : trackidx;
-            bool star_selected = (sel >= 0 && cels[sel] && cels[sel]->typeclass() == class_star);
+            const bool has_object = cels && sel >= 0 && sel < ncelobjs && cels[sel] && !cels[sel]->deleted;
+            const bool star_selected = has_object && cels[sel]->typeclass() == class_star;
             if (ImGui::MenuItem("Add to Favorite Stars", "Ctrl+D", false, star_selected))
             {
                 process_key_cmd_ctrl_char('d');
                 menu_clicked = true;
             }
             ImGui::Separator();
-            bool has_object = (sel >= 0 && cels[sel]);
             bool rise_alert_active = (has_object && cels[sel]->alert_rise);
             bool set_alert_active = (has_object && cels[sel]->alert_set);
             if (ImGui::MenuItem("Alert on Rise", "[", rise_alert_active, has_object))
@@ -511,10 +557,14 @@ void show_menu()
             if (ImGui::MenuItem("Populate Region...", "Ctrl+P")) { open_fictional_region(); menu_clicked = true; }
             if (ImGui::MenuItem("Add Object...", "Shift+A")) { process_key_cmd_char('A'); menu_clicked = true; }
             if (ImGui::MenuItem("Add Satellite...", "^")) { process_key_cmd_char('^'); menu_clicked = true; }
-            if (ImGui::MenuItem("Add Asteroid...", ".")) { process_key_cmd_char('.'); menu_clicked = true; }
-            if (ImGui::MenuItem("Add Comet...", ";")) { process_key_cmd_char(';'); menu_clicked = true; }
+            if (ImGui::MenuItem("Add Asteroid...", ".")) { open_asteroid_dialog(); menu_clicked = true; }
+            if (ImGui::MenuItem("Add Comet...", ";")) { open_app_dialog(cometwnd); menu_clicked = true; }
             if (ImGui::MenuItem("Edit Object...", "Shift+E")) { process_key_cmd_char('E'); menu_clicked = true; }
-            if (ImGui::MenuItem("Delete Object", "Del")) { process_key_delete(); menu_clicked = true; }
+            if (ImGui::MenuItem("Delete Object", "Del", false, has_object && sel > 0 && cels[sel]->user_added))
+            {
+                process_key_delete();
+                menu_clicked = true;
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Spacetime"))
@@ -587,17 +637,30 @@ void show_menu()
             if (ImGui::MenuItem("Fullscreen", "F11", fullscreen)) { process_key_F11(); menu_clicked = true; }
             ImGui::Separator();
             if (ImGui::MenuItem(vmtext[0], "&", view_mode == vm_spaceship)) { process_key_cmd_char('&'); menu_clicked = true; }
-            if (ImGui::MenuItem(vmtext[1], "_", view_mode == vm_horizon)) { process_key_cmd_char('_'); menu_clicked = true; }
+            if (ImGui::MenuItem(vmtext[1], "_", view_mode == vm_horizon, observer_supports_view(vm_horizon)))
+            {
+                process_key_cmd_char('_');
+                menu_clicked = true;
+            }
             for (ViewMode mode : {vm_sunclock, vm_bumpmap, vm_thermal})
             {
-                if (ImGui::MenuItem(vmtext[mode], next_surface_map_view(view_mode) == mode ? "$" : nullptr, view_mode == mode))
+                if (ImGui::MenuItem(vmtext[mode], next_surface_map_view(view_mode) == mode ? "$" : nullptr,
+                    view_mode == mode, observer_supports_view(mode)))
                 {
                     enter_surface_map_view(mode);
                     menu_clicked = true;
                 }
             }
-            if (ImGui::MenuItem(vmtext[3], "\\", view_mode == vm_skymap)) { process_key_cmd_char('\\'); menu_clicked = true; }
-            if (ImGui::MenuItem(vmtext[4], "Ctrl+V", view_mode == vm_system)) { process_key_cmd_ctrl_char('v'); menu_clicked = true; }
+            if (ImGui::MenuItem(vmtext[3], "\\", view_mode == vm_skymap, observer_supports_view(vm_skymap)))
+            {
+                process_key_cmd_char('\\');
+                menu_clicked = true;
+            }
+            if (ImGui::MenuItem(vmtext[4], "Ctrl+V", view_mode == vm_system, observer_supports_view(vm_system)))
+            {
+                process_key_cmd_ctrl_char('v');
+                menu_clicked = true;
+            }
             if (ImGui::MenuItem(vmtext[vm_model], ":", view_mode == vm_model, whereami >= 0))
             {
                 enter_model_view();
@@ -612,7 +675,11 @@ void show_menu()
                 if (ImGui::MenuItem("Galactic", "Ctrl+G", vplane_mode == vplane_galactic)) { process_key_cmd_ctrl_char('g'); menu_clicked = true; }
                 ImGui::EndMenu();
             }
-            if (ImGui::MenuItem("Earth-Up (for satellites)", "Shift+J", satview_upsidedown)) { process_key_cmd_char('J'); menu_clicked = true; }
+            if (ImGui::MenuItem("Earth-Up (for satellites)", "Shift+J", satview_upsidedown, observer_supports_earth_up()))
+            {
+                process_key_cmd_char('J');
+                menu_clicked = true;
+            }
             if (ImGui::MenuItem("Previous Theme", "#")) { process_key_cmd_char('#'); menu_clicked = true; }
             if (ImGui::MenuItem("Next Theme", "3")) { process_key_cmd_char('3'); menu_clicked = true; }           
             ImGui::Separator();
@@ -826,7 +893,7 @@ void process_key_cmd_char(char c)
         cls = cels[addcenidx]->typeclass();
         if (cls == class_planet) cboceltyp_selected_idx = 6;
         else if (cls == class_moon) cboceltyp_selected_idx = 7;
-        addcelwnd = true;
+        open_app_dialog(addcelwnd);
         break;
 
         case 'b': global_brightness *= 1.1; viewchanged = true; break;
@@ -837,7 +904,7 @@ void process_key_cmd_char(char c)
         case 'D': step_simulation_time(-daystep); break;
 
         case 'e':
-        explorer = !explorer;
+        toggle_app_dialog(explorer);
         break;
 
         case 'E':
@@ -845,15 +912,16 @@ void process_key_cmd_char(char c)
         else if (trackidx >= 0) editidx = trackidx;
         else if (whereami >= 0) editidx = whereami;
         if (!objedtwnd) reset_closed_object_editor();
-        objedtwnd = editidx >= 0;
-        if (objedtwnd)
+        if (editidx >= 0)
         {
+            open_app_dialog(objedtwnd);
             CelestialObject *cel = cels[editidx];
             if (cel->type == star) cbo_edt_units = 1;
             else if (uses_gaseous_map(cel->type)) cbo_edt_units = 2;
             else if (uses_rocky_map(cel->type)) cbo_edt_units = 3;
             else cbo_edt_units = 0;
         }
+        else objedtwnd = false;
         break;
 
         case 'f': cbolbls_selected_idx = lbltype_Flamsteed; show_labels = true; break;
@@ -866,14 +934,14 @@ void process_key_cmd_char(char c)
         case 'i': step_simulation_time(1.0/1440, false); break;
         case 'I': step_simulation_time(-1.0/1440, false); break;
         case 'j': show_sats = !show_sats; break;
-        case 'J': satview_upsidedown = !satview_upsidedown; break;
+        case 'J': if (observer_supports_earth_up()) satview_upsidedown = !satview_upsidedown; break;
         case 'k': label_galaxies = !label_galaxies; break;
         case 'K': show_galaxy_band = !show_galaxy_band; break;
         case 'l': show_labels = !show_labels; break;
         case 'L': cbolbls_selected_idx = lbltype_planethz; show_labels = true; break;
         case 'm': step_simulation_time(monthstep); break;
         case 'M': step_simulation_time(-monthstep); break;
-        case 'n': objinfwnd = !objinfwnd; break;
+        case 'n': toggle_app_dialog(objinfwnd); break;
         case 'N': cbolbls_selected_idx = lbltype_nearby; show_labels = true; break;
 
         case 'o':
@@ -949,7 +1017,7 @@ void process_key_cmd_char(char c)
         break;
 
         case 'R': redlight_mode = !redlight_mode; apply_default_style(); break;
-        case 's': statuswnd = !statuswnd; break;
+        case 's': toggle_app_dialog(statuswnd); break;
         case 'S': selected = -1; if (view_mode == vm_system) view_mode = vm_spaceship; break;
 
         case 't':
@@ -1026,7 +1094,7 @@ void process_key_cmd_char(char c)
         case 'z': redo_proper_motions = true; step_simulation_time(yearstep*100); break;
         case 'Z': redo_proper_motions = true; step_simulation_time(-yearstep*100); break;
 
-        case '0': neighborhood = !neighborhood; break;
+        case '0': toggle_app_dialog(neighborhood); break;
 
         case '1':
         show_consln = show_grid = show_labels = label_favestars = label_galaxies = fancy_star_col = true;
@@ -1056,6 +1124,11 @@ void process_key_cmd_char(char c)
         case '8': azimuth = _pi; viewchanged = true; break;                // look south, or away from equinox
 
         case '+':
+        if (view_mode == vm_horizon && observer_supports_view(vm_horizon))
+        {
+            set_viewer_surface_location(true);
+            velocity = Point();
+        }
         if (view_mode == vm_model)
         {
             view_mode = vm_spaceship;
@@ -1096,20 +1169,18 @@ void process_key_cmd_char(char c)
             }
             whereami = -1;
             viewer_locale = "";
+            if (view_mode == vm_horizon) view_mode = vm_spaceship;
         }
         viewchanged = true;
         break;
 
         case '.':
         {
-            astwnd = !astwnd;
-            if (astwnd && !astorb_loaded.load() && !astorb_loading.load())
-            {
-                start_astorb_background_load();
-            }
+            if (astwnd) toggle_app_dialog(astwnd);
+            else open_asteroid_dialog();
             break;
         }
-        case ';': cometwnd = !cometwnd; break;
+        case ';': toggle_app_dialog(cometwnd); break;
         case ',': frames_without_mousemove = 1000; break;
         case '|': show_axes = !show_axes; break;
         case '!': show_consln = show_grid = show_labels = label_favestars = lbl_localsys = show_orbits = label_galaxies = show_axes = fancy_star_col = false; break;
@@ -1136,7 +1207,7 @@ void process_key_cmd_char(char c)
         break;
 
         case '^':
-        satwnd = true;
+        open_app_dialog(satwnd);
         thread_check_sats();
         break;
 
@@ -1166,22 +1237,12 @@ void process_key_cmd_char(char c)
         case '~': global_gamma -= 0.01; set_gamma(global_gamma); break;
 
         case '_':
-        if (whereami >= 0)
+        if (observer_supports_view(vm_horizon))
         {
-            cel_obj_class cls = cels[whereami]->typeclass();
-            // TODO: The below if block allows standing on the surfaces of planets, moons, asteroids, and KBOs.
-            // It is a goal to allow standing on a comet, but this will involve significant changes to the code
-            // that currently relies on cels[whereami] to be an instance of Planet or a derived class. Attempting
-            // with the code as-is causes a segfault. Further, a comet's coma is a greenish haze, and we are going
-            // to want that haze to be displayed either as an atmosphere in draw_sky_gradient() or as a GPU effect.
-            // So comet surface standing is turned off for the time being.
-            if (cls == class_planet || cls == class_moon)
-            {
-                view_mode = vm_horizon;
-                show_localsys = true;
-                viewchanged = true;
-                altitude = _pi / 10;
-            }
+            view_mode = vm_horizon;
+            show_localsys = true;
+            viewchanged = true;
+            altitude = _pi / 10;
         }
         break;
 
@@ -1190,7 +1251,14 @@ void process_key_cmd_char(char c)
         break;
 
         case '&': view_mode = vm_spaceship; viewer_lat = viewer_home_lat; viewer_lon = viewer_home_lon; viewer_tz = viewer_home_tz; save_viewer_latlon = viewchanged = true; break;
-        case '\\': view_mode = vm_skymap; zoom=1; altitude=0; azimuth=0; break;
+        case '\\':
+        if (observer_supports_view(vm_skymap))
+        {
+            view_mode = vm_skymap;
+            zoom = 1;
+            altitude = azimuth = 0;
+        }
+        break;
         case ':': enter_model_view(); break;
 
         case '[':
@@ -1322,8 +1390,8 @@ void process_key_cmd_ctrl_char(char c)
         case 'p': open_fictional_region(); break;
         case 'e': vplane_mode = vplane_ecliptic; break;
         case 'f': activate_find_shore(); break;
-        case 'g': vplane_mode = vplane_galactic; break;
-        case 'i': vplane_mode = vplane_ICRF; break;
+        case 'g': vplane_mode = vplane_galactic; viewchanged = true; break;
+        case 'i': vplane_mode = vplane_ICRF; viewchanged = true; break;
         case 'I': dynamic_surface_ice = !dynamic_surface_ice; viewchanged = true; break;
         case 'j': fancy_star_col = !fancy_star_col; viewchanged = true; break;
         case 'l': vplane_mode = vplane_local; break;
@@ -1347,7 +1415,7 @@ void process_key_cmd_ctrl_char(char c)
         case 'u': open_view_file_dialog(ViewFileDialog::save_universe_as); break;
     
         case 'v':
-        if (!mycenobj) return;
+        if (!observer_supports_view(vm_system)) return;
         trackidx = -1;
         zoom = 1;
         view_mode = vm_system;
@@ -1773,11 +1841,18 @@ void process_key_F5()
     reload_thread = std::thread(reload_stuff);
 }
 
+void process_pending_constellation_reload()
+{
+    if (!pending_constellation_reload) return;
+    pending_constellation_reload = false;
+    process_key_F5();
+}
+
 void process_key_F6()
 {
     IGFD::FileDialogConfig config;
     config.path = ".";
-    ImGuiFileDialog::Instance()->OpenDialog("ImportSscDlgKey", "Import SSC Add-On", ".ssc", config);
+    open_app_file_dialog("ImportSscDlgKey", "Import SSC Add-On", ".ssc", config);
     fdlg_shown = true;
 }
 
@@ -1787,7 +1862,7 @@ void process_key_shift_F6()
 
 void process_key_F7()
 {
-    show_favestars = !show_favestars;
+    toggle_app_dialog(show_favestars);
 }
 
 void process_key_shift_F7()
@@ -1805,7 +1880,7 @@ void process_key_shift_F8()
 
 void process_key_F9()
 {
-    show_sky_worlds = !show_sky_worlds;
+    toggle_app_dialog(show_sky_worlds);
 }
 
 void process_key_shift_F9()
@@ -1818,7 +1893,7 @@ void process_select_rise_sound()
 {
     IGFD::FileDialogConfig config;
     config.path = ".";
-    ImGuiFileDialog::Instance()->OpenDialog("ChooseRiseSoundDlgKey", "Choose Rise Sound (.wav)", ".wav", config);
+    open_app_file_dialog("ChooseRiseSoundDlgKey", "Choose Rise Sound (.wav)", ".wav", config);
     fdlg_shown = true;
 }
 
@@ -1826,7 +1901,7 @@ void process_select_set_sound()
 {
     IGFD::FileDialogConfig config;
     config.path = ".";
-    ImGuiFileDialog::Instance()->OpenDialog("ChooseSetSoundDlgKey", "Choose Set Sound (.wav)", ".wav", config);
+    open_app_file_dialog("ChooseSetSoundDlgKey", "Choose Set Sound (.wav)", ".wav", config);
     fdlg_shown = true;
 }
 
@@ -1916,7 +1991,7 @@ bool apply_object_search_action(const ObjectSearchMatch& match, ObjectSearchActi
         case ObjectSearchAction::edit:
             if (object->typeclass() == class_unknown) return false;
             editidx = match.index;
-            objedtwnd = true;
+            open_app_dialog(objedtwnd);
             break;
     }
     return true;

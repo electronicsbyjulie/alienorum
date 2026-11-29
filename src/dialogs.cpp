@@ -48,11 +48,57 @@ namespace
     int search_result_row = -1;
     bool loaded_universe_objects_visible = false;
     ObjectSearchMatch loaded_universe_selection;
+    const bool* focus_dialog = nullptr;
+    std::string focus_file_dialog;
 
     bool is_universe_object(const CelestialObject* object)
     {
         return object && !object->deleted && (object->user_added || object->user_edited);
     }
+}
+
+void open_app_dialog(bool& visible)
+{
+    visible = true;
+    focus_dialog = &visible;
+}
+
+void toggle_app_dialog(bool& visible)
+{
+    if (visible)
+    {
+        visible = false;
+        if (focus_dialog == &visible) focus_dialog = nullptr;
+    }
+    else open_app_dialog(visible);
+}
+
+bool begin_app_dialog(const char* title, bool& visible, ImGuiWindowFlags flags)
+{
+    if (focus_dialog == &visible)
+    {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+        focus_dialog = nullptr;
+    }
+    return ImGui::Begin(title, &visible, flags);
+}
+
+void open_app_file_dialog(const char* key, const char* title, const char* filter, const IGFD::FileDialogConfig& config)
+{
+    ImGuiFileDialog::Instance()->OpenDialog(key, title, filter, config);
+    if (ImGuiFileDialog::Instance()->IsOpened(key)) focus_file_dialog = key;
+}
+
+bool display_app_file_dialog(const char* key)
+{
+    auto* picker = ImGuiFileDialog::Instance();
+    if (focus_file_dialog == key && picker->IsOpened(key))
+    {
+        ImGui::SetNextWindowFocus();
+        focus_file_dialog.clear();
+    }
+    return picker->Display(key, ImGuiWindowFlags_NoCollapse, ImVec2(720, 480));
 }
 
 void close_object_search_results()
@@ -66,7 +112,7 @@ void open_object_search_results(ObjectSearchResponse results)
 {
     search_results = std::move(results);
     search_result_row = -1;
-    search_results_visible = true;
+    open_app_dialog(search_results_visible);
 }
 
 bool object_search_results_open() { return search_results_visible; }
@@ -85,7 +131,7 @@ void draw_object_search_results(ImGuiIO& io)
         }
     }
     ImGui::SetNextWindowSize(ImVec2(563, 380), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Search Results", &search_results_visible))
+    if (begin_app_dialog("Search Results", search_results_visible))
     {
         if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) is_mouse_over_window = true;
         const float footer = 1.0 * ImGui::GetFrameHeightWithSpacing();
@@ -166,7 +212,7 @@ void draw_object_search_results(ImGuiIO& io)
 
 void toggle_loaded_universe_objects_dialog()
 {
-    loaded_universe_objects_visible = !loaded_universe_objects_visible;
+    toggle_app_dialog(loaded_universe_objects_visible);
     if (!loaded_universe_objects_visible) loaded_universe_selection = {};
 }
 
@@ -178,7 +224,7 @@ void draw_loaded_universe_objects_dialog()
 
     ImGui::SetNextWindowSize(ImVec2(510, 360), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(300, 160), ImVec2(FLT_MAX, FLT_MAX));
-    const bool expanded = ImGui::Begin("Objects in Loaded Universes", &loaded_universe_objects_visible);
+    const bool expanded = begin_app_dialog("Objects in Loaded Universes", loaded_universe_objects_visible);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) is_mouse_over_window = true;
     if (expanded)
     {
@@ -392,7 +438,7 @@ void open_view_file_dialog(ViewFileDialog command)
     IGFD::FileDialogConfig config;
     config.path = ".";
     config.flags = picker.confirm_overwrite ? ImGuiFileDialogFlags_ConfirmOverwrite : ImGuiFileDialogFlags_None;
-    ImGuiFileDialog::Instance()->OpenDialog(picker.key, picker.title, picker.filter, config);
+    open_app_file_dialog(picker.key, picker.title, picker.filter, config);
     fdlg_shown = true;
 }
 
@@ -401,7 +447,7 @@ void draw_view_file_dialogs()
     auto* picker = ImGuiFileDialog::Instance();
     for (size_t i = 0; i < std::size(view_file_pickers); ++i)
     {
-        if (!picker->Display(view_file_pickers[i].key, ImGuiWindowFlags_NoCollapse, ImVec2(720, 480))) continue;
+        if (!display_app_file_dialog(view_file_pickers[i].key)) continue;
         if (picker->IsOk())
         {
             const auto path = picker->GetFilePathName();
@@ -500,7 +546,7 @@ void draw_sky_worlds_dialog()
     ImGui::SetNextWindowPos(ImVec2(screen->WorkPos.x + screen->WorkSize.x - 24,
         screen->WorkPos.y + screen->WorkSize.y - 40), ImGuiCond_FirstUseEver, ImVec2(1, 1));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), screen->WorkSize);
-    if (ImGui::Begin("Sky & Worlds (F9)", &show_sky_worlds,
+    if (begin_app_dialog("Sky & Worlds (F9)", show_sky_worlds,
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
     {
         ImGui::BeginGroup();
@@ -570,7 +616,12 @@ void draw_status_window(ImGuiIO& io)            // the S panel
 {
     if (!cels[1]) return;
     int stattop = menu ? menu_ht : 0, statleft = 0;
-    ImGui::Begin("Status (S)", &statuswnd, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
+    if (focus_findbox)
+    {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+    }
+    begin_app_dialog("Status (S)", statuswnd, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
 
     /////////////////////////////////////////////////////
 
@@ -935,10 +986,9 @@ void draw_status_window(ImGuiIO& io)            // the S panel
             for (int n = 0; n < NUM_VIEWMODES; n++)
             {
                 const auto mode = static_cast<ViewMode>(n);
-                const auto cls = cels[whereami]->typeclass();
-                if (is_surface_map_view(mode) && cls != class_star && cls != class_planet && cls != class_moon) continue;
                 const bool is_selected = (n == view_mode);
-                if (ImGui::Selectable(vmtext[n], is_selected))
+                const auto flags = observer_supports_view(mode) ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled;
+                if (ImGui::Selectable(vmtext[n], is_selected, flags))
                 {
                     if (mode == vm_model) enter_model_view();
                     else
@@ -1029,7 +1079,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
                 ImGui::SameLine();
                 if (ImGui::Button("...##locwnd"))
                 {
-                    locwnd = true;
+                    open_app_dialog(locwnd);
                 }
 
                 double vlon_edit = viewer_lon * fiftyseven;
@@ -1138,14 +1188,20 @@ static void draw_elevation_readout(double elevation)
 void draw_objinf_window(ImGuiIO& io)                // the N panel
 {
     if (!cels[1]) return;
-    ImGui::Begin("Object (N)", &objinfwnd, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
+    begin_app_dialog("Object (N)", objinfwnd, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
 
-    if (trackidx >= 0)
+    const auto visible_object = [](int index)
+    {
+        return index >= 0 && index < ncelobjs && cels[index] && !cels[index]->deleted;
+    };
+    const bool tracking = visible_object(trackidx) && (view_mode == vm_system || trackidx != whereami);
+    const int info_index = tracking ? trackidx : visible_object(is_an_obj_under_cursor) ? is_an_obj_under_cursor : -1;
+    if (tracking)
     {
         ImGui::TextColored(ImVec4(1, 0, 0, 1), "TRACKING");
     }
 
-    if (is_a_locale_under_cursor)
+    if (!tracking && is_a_locale_under_cursor)
     {
         objname = is_a_locale_under_cursor->name;
         ImGui::Text("%s", objname.c_str());
@@ -1168,7 +1224,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         }
         #endif
     }
-    else if (is_an_obj_under_cursor >= 0 || (is_surface_map_view(view_mode) && whereami >= 0))
+    else if (info_index >= 0 || (is_surface_map_view(view_mode) && whereami >= 0))
     {
         int i = -1;
         double lmag = 9999;
@@ -1178,10 +1234,9 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         std::stringstream oss;
         Star *s = nullptr;
 
-        if (is_an_obj_under_cursor >= 0)
+        if (info_index >= 0)
         {
-            i = is_an_obj_under_cursor;
-            cels[i]->typeclass();
+            i = info_index;
             cls = cels[i]->typeclass();
             lmag = vmag_cache[i];
             am_satellite = (whereami>0) && (cels[whereami]->type == artificial);
@@ -1596,7 +1651,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         }
 
         #ifdef DEBUG
-        ImGui::Text("index:    %d", is_an_obj_under_cursor);
+        ImGui::Text("index:    %d", info_index);
         #endif
     }
     else
@@ -1639,7 +1694,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
 void draw_addcel_window(ImGuiIO& io)
 {
     if (!cels[1]) return;
-    ImGui::Begin("Add Object", &addcelwnd);
+    begin_app_dialog("Add Object", addcelwnd);
 
     ImGui::Text("New object orbiting %s", cels[addcenidx]->name);
 
@@ -1765,7 +1820,7 @@ void draw_addcel_window(ImGuiIO& io)
                     pl->sync_host_statistics();
                 }
                 editidx = ncelobjs-1;
-                objedtwnd = true;
+                open_app_dialog(objedtwnd);
                 addcelwnd = false;
             }
         }
@@ -1834,7 +1889,7 @@ void draw_objedit_window(ImGuiIO& io)
         orb ? orb->semimajor_axis : 0, orb ? orb->eccentricity : 0, cel->cenobj, cel->deleted);
     const auto statistics_before = std::make_tuple(cel->mass, cel->temperature, cel->absolute_magnitude);
 
-    ImGui::Begin("Edit Object", &objedtwnd, 0);
+    begin_app_dialog("Edit Object", objedtwnd, 0);
 
     double col1 = 123, col2 = 403, col3 = 517, txtwid = 167;
     cel_obj_class tc = cel->typeclass();
@@ -3503,7 +3558,7 @@ void draw_objedit_window(ImGuiIO& io)
 void draw_system_explorer(ImGuiIO& io)
 {
     if (!cels[1]) return;
-    ImGui::Begin("System Explorer", &explorer, 0);
+    begin_app_dialog("System Explorer", explorer, 0);
 
     if (last_xplored_cen != mycenobj) xplorfor[0] = 0;
     last_xplored_cen = mycenobj;
@@ -3714,7 +3769,7 @@ void draw_system_explorer(ImGuiIO& io)
         if (celidx_sel_in_sysxplor >= 0)
         {
             editidx = celidx_sel_in_sysxplor;
-            objedtwnd = true;
+            open_app_dialog(objedtwnd);
         }
     }
     ImGui::SameLine();
@@ -3854,7 +3909,7 @@ const std::vector<int>& stellar_neighborhood_stars()
 void draw_stellar_neighborhood(ImGuiIO &io)
 {
     if (!cels[1]) return;
-    ImGui::Begin("Stellar Neighborhood", &neighborhood, 0);
+    begin_app_dialog("Stellar Neighborhood", neighborhood, 0);
 
     const auto previous = std::make_tuple(neighborhood_type, neighborhood_order, onlyplt, onlyhz, onlyknp, neighbly, minpl);
     const auto type_position = std::find(neighborhood_types.begin(), neighborhood_types.end(), neighborhood_type);
@@ -4048,7 +4103,7 @@ void draw_loc_window(ImGuiIO & io)
     int item_highlighted_idx = -1;
     double sellat = viewer_lat, sellon = viewer_lon, seltz=0;
     std::string selloc = viewer_locale;
-    ImGui::Begin("Locales", &locwnd, 0);
+    begin_app_dialog("Locales", locwnd, 0);
 
     ImGui::Text("%s", "Search:");
     ImGui::SameLine();
@@ -4145,7 +4200,7 @@ void draw_ast_window(ImGuiIO & io)
     }
     static std::vector<std::string> astlistlines;
     static bool was_loading = false;
-    ImGui::Begin("Add Asteroids", &astwnd, 0);
+    begin_app_dialog("Add Asteroids", astwnd, 0);
     const bool focus_search = ImGui::IsWindowAppearing()
         || (was_loading && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
 
@@ -4353,7 +4408,7 @@ void draw_ast_window(ImGuiIO & io)
 void draw_sat_window(ImGuiIO& io)
 {
     if (!cels[1]) return;
-    ImGui::Begin("Add Satellite", &satwnd, 0);
+    begin_app_dialog("Add Satellite", satwnd, 0);
 
     static std::string mesg = "";
     ImGui::Text("%s", "Search:");
@@ -4551,7 +4606,7 @@ void draw_sat_window(ImGuiIO& io)
 void draw_favestars_window(ImGuiIO & io)
 {
     if (!cels[1]) return;
-    ImGui::Begin("Favorite Stars", &show_favestars, 0);
+    begin_app_dialog("Favorite Stars", show_favestars, 0);
 
     if (!favestars.size())
     {
@@ -4648,7 +4703,7 @@ void draw_comet_window(ImGuiIO & io)
 {
     if (!cels[1]) return;
     static std::vector<std::string> cometlistlines;
-    ImGui::Begin("Add Comets", &cometwnd, 0);
+    begin_app_dialog("Add Comets", cometwnd, 0);
 
     static std::string mesg = "";
     ImGui::Text("%s", "Search:");
@@ -4792,6 +4847,34 @@ void draw_comet_window(ImGuiIO & io)
         is_mouse_over_window = true;
 }
 
+void draw_universe_load_progress(int percentage, ImTextureID backdrop)
+{
+    const auto* viewport = ImGui::GetMainViewport();
+    if (backdrop != ImTextureID_Invalid)
+    {
+        // Fill the viewer with a centered crop of the 1920 by 1080 still.
+        constexpr float image_aspect = 1920.0f / 1080.0f;
+        const float aspect = viewport->Size.x / std::max(1.0f, viewport->Size.y);
+        const float crop_x = 0.5f * (1.0f - std::min(1.0f, aspect / image_aspect));
+        const float crop_y = 0.5f * (1.0f - std::min(1.0f, image_aspect / std::max(aspect, 0.001f)));
+        ImGui::GetBackgroundDrawList()->AddImage(backdrop, viewport->Pos,
+            ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+            ImVec2(crop_x, crop_y), ImVec2(1.0f - crop_x, 1.0f - crop_y));
+    }
+    ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Pos.y + viewport->Size.y * 0.88f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("Loading Universe", nullptr, ImGuiWindowFlags_AlwaysAutoResize
+        | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+    {
+        const char* status = percentage < 3 ? "Preparing import..." : percentage < 34 ? "Reading universe files..."
+            : percentage < 58 ? "Decoding objects..." : percentage < 76 ? "Resolving orbits..."
+            : percentage < 92 ? "Installing universe objects..." : percentage < 100 ? "Updating the catalog..." : "Universe loaded";
+        ImGui::TextUnformatted(status);
+        ImGui::ProgressBar(percentage / 100.0f, ImVec2(std::clamp(viewport->Size.x - 32.0f, 1.0f, 420.0f), 0));
+    }
+    ImGui::End();
+}
+
 void draw_universe_save_progress(ImGuiIO &io)
 {
     const auto progress = alienorum::universe_save_progress();
@@ -4802,6 +4885,7 @@ void draw_universe_save_progress(ImGuiIO &io)
     bool open = true;
     ImGui::Begin("Saving the universe...", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse
         | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    if (ImGui::IsWindowAppearing()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
     ImGui::TextUnformatted(progress->phase == alienorum::UniverseSavePhase::preparing
         ? "Preparing to save..." : "Saving universe...");
     ImGui::TextUnformatted(progress->step.c_str());

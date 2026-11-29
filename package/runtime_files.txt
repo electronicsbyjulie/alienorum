@@ -15,6 +15,7 @@ assets/icon_full_seethru.png
 assets/sounds/rise.wav
 assets/sounds/set.wav
 assets/themes.json
+assets/universe_loading_sky.png
 catalogs/Milky_Way.dat
 catalogs/NASA/classification_model.json
 catalogs/WD_colors.dat

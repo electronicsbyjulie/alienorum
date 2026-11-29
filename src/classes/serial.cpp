@@ -14,6 +14,7 @@
 #include <limits>
 #include "cat.h"
 #include "serial.h"
+#include "../universe_load_progress.h"
 #include "cons.h"
 #include "wdcolor.h"
 #include "savemodels.h"
@@ -1792,7 +1793,7 @@ bool Serialization::load_all(std::fstream& fs, CelestialObject **cels, unsigned 
 }
 
 bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned int max, bool aua,
-    bool use_published_orbits, const std::string& source)
+    bool use_published_orbits, const std::string& source, UniverseLoadProgress* progress)
 {
     try
     {
@@ -1839,8 +1840,11 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
         unsigned int additions = 0;
 
         // Parse every record before changing live objects. Their addresses remain stable on merge.
+        const UniverseLoadRange decoding{progress, 34, 58};
+        size_t decoded = 0;
         for (const auto& record : records.items())
         {
+            decoding.report(decoded++, records.size());
             json data = compact ? expand_record(record.value(), allobj) : expand_output_record(record.value());
             if (!data.is_object() || !data.contains("!name") || !data.at("!name").is_string()
                 || !data.contains("typeclass") || !data.at("typeclass").is_number_integer())
@@ -1977,6 +1981,7 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
             } while (pending.size() < prior_count);
         }
         if (additions >= max - count) throw std::runtime_error("Universe object limit exceeded");
+        decoding.report(decoded, records.size());
 
         std::map<std::string, std::vector<CelestialObject*>> names, exact_names;
         const auto add_name = [&](const std::string& name, CelestialObject* object)
@@ -2015,8 +2020,11 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
             // Unknown planetary surface codes do not change the body's place in the hierarchy.
             return object->typeclass() == class_planet || object->typeclass() == class_moon ? rocky : object->type;
         };
+        const UniverseLoadRange resolving{progress, 58, 76};
+        size_t resolved = 0;
         for (auto& entry : pending)
         {
+            resolving.report(resolved++, pending.size());
             Orbit* orbit = entry.parsed->orbit ? entry.parsed->orbit : entry.target->orbit;
             if (!orbit) continue;
             const std::string& name = orbit->center_name;
@@ -2062,8 +2070,11 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
         }
 
         std::vector<int> loaded;
+        resolving.report(resolved, pending.size());
+        const UniverseLoadRange publishing{progress, 76, 86};
         for (auto& entry : pending)
         {
+            publishing.report(loaded.size(), pending.size());
             const bool is_new = entry.target == entry.parsed.get();
             if (is_new)
             {
@@ -2086,6 +2097,7 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
         }
 
         // All parents now exist, regardless of record order. Establish system roots before deriving locations.
+        publishing.report(loaded.size(), pending.size());
         for (int index : loaded)
         {
             CelestialObject* object = cels[index];
@@ -2122,8 +2134,11 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
             static_cast<Planet*>(object)->refresh_host_display_designation();
         }
         std::set<CelestialObject*> updated;
+        const UniverseLoadRange positioning{progress, 86, 92};
+        size_t positioned = 0;
         for (int index : loaded)
         {
+            positioning.report(positioned++, loaded.size());
             std::vector<CelestialObject*> path;
             CelestialObject* object = cels[index];
             while (object && updated.insert(object).second)
@@ -2162,6 +2177,7 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
                 SaveModels::restore(*static_cast<Planet*>(cels[index]));
         }
         Planet::rebuild_host_statistics();
+        positioning.report(positioned, loaded.size());
         std::lock_guard<std::mutex> lock(mtx);
         loading_msg = "Loaded " + std::to_string(loaded.size()) + " universe objects.";
         return true;

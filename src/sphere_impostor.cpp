@@ -1188,7 +1188,24 @@ void main()
         double cx = in.cx, cy = in.cy, cz = in.cz, r = in.r;
         if (r <= 0 || lzoom <= 0) return false;
         if (in.axis_x <= 0 || in.axis_y <= 0 || in.axis_z <= 0) return false;   // shader divides by each
-        if (cx*cx + cy*cy + cz*cz <= r*r) return false;   // camera genuinely inside the sphere
+        if (cx*cx + cy*cy + cz*cz <= r*r)
+        {
+            // The bounding sphere encloses the entire ellipsoid, including the space over its poles.
+            const double basis_z[] =
+            {
+                in.basisX[1] * in.basisY[2] - in.basisX[2] * in.basisY[1],
+                in.basisX[2] * in.basisY[0] - in.basisX[0] * in.basisY[2],
+                in.basisX[0] * in.basisY[1] - in.basisX[1] * in.basisY[0]
+            };
+            const double axes[] = {in.axis_x, in.axis_y, in.axis_z};
+            double normalized_distance_squared = 0;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                const double offset = (cx * in.basisX[axis] + cy * in.basisY[axis] + cz * basis_z[axis]) / axes[axis];
+                normalized_distance_squared += offset * offset;
+            }
+            if (normalized_distance_squared <= 1) return false;
+        }
 
         // The quad has to cover the glowing air outside the body as well as the body itself, or
         // the atmosphere branch in the fragment shader would be clipped off at exactly the

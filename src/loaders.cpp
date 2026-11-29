@@ -4,6 +4,7 @@
 #include "classes/cloudclimate.h"
 #include "classes/texturegeneration.h"
 #include "background_file.h"
+#include "universe_load_progress.h"
 
 #include "loaders.h"
 #include "housekeeping.h"
@@ -1006,7 +1007,7 @@ bool save_universe_as(const std::string& path, bool show_progress)
     return ok;
 }
 
-bool load_universe(std::string universe_fname, std::string* error)
+static bool import_universe(std::string universe_fname, std::string* error, UniverseLoadProgress* progress)
 {
     if (error) error->clear();
     if (universe_fname.empty()) universe_fname = default_universe_path();
@@ -1017,8 +1018,9 @@ bool load_universe(std::string universe_fname, std::string* error)
         mtx.lock();
         loading_msg = "Loading Universe file...";
         mtx.unlock();
-        if (Serialization::load_file(universe_fname, cels, MAX_CELOBJS, true, true, error))
+        if (Serialization::load_file(universe_fname, cels, MAX_CELOBJS, true, true, error, progress))
         {
+            if (progress) progress->advance(94);
             {
                 const std::lock_guard<std::mutex> lock(mtx);
                 loading_msg = "Updating universe objects...";
@@ -1031,6 +1033,7 @@ bool load_universe(std::string universe_fname, std::string* error)
             }
             ncelobjs = i;
             refresh_star_visibilities();
+            if (progress) progress->advance(96);
 
             std::error_code json_error, catalog_error;
             const auto ftime_json = std::filesystem::last_write_time(universe_fname, json_error);
@@ -1043,9 +1046,11 @@ bool load_universe(std::string universe_fname, std::string* error)
                 resave_json = true;
             }
             set_center_objects();
+            if (progress) progress->advance(98);
             if (resave_json) save_universe();
             refresh_star_visibilities();
             link_astorb_with_cels();
+            if (progress) progress->advance(100);
 
             return true;
         }
@@ -1061,6 +1066,11 @@ bool load_universe(std::string universe_fname, std::string* error)
     }
 }
 
+bool load_universe(std::string universe_fname, std::string* error)
+{
+    return import_universe(std::move(universe_fname), error, nullptr);
+}
+
 namespace
 {
     struct UniverseLoadResult
@@ -1071,7 +1081,7 @@ namespace
 
     std::optional<std::string> queued_universe;
     std::future<UniverseLoadResult> universe_load;
-    std::atomic<const char*> universe_load_message{"Preparing to load universe..."};
+    UniverseLoadProgress universe_load_progress;
 }
 
 void queue_universe_load(std::string path)
@@ -1085,7 +1095,7 @@ bool update_universe_load()
     if (queued_universe && load_completed.load() && !is_reloading.load() && !splash)
     {
         auto path = std::exchange(queued_universe, std::nullopt);
-        universe_load_message = "Preparing to load universe...";
+        universe_load_progress.reset();
         try
         {
             universe_load = std::async(std::launch::async, [path = std::move(*path)]()
@@ -1098,8 +1108,7 @@ bool update_universe_load()
                     if (save_tex_thread.joinable()) save_tex_thread.join();
                     if (batch_sat_thread.joinable()) batch_sat_thread.join();
                     const alienorum::CatalogLock lock(catalog_mutex);
-                    universe_load_message = "Loading universe objects...";
-                    if (!abort_load && load_universe(path, &result.error))
+                    if (!abort_load && import_universe(path, &result.error, &universe_load_progress))
                     {
                         result.path = std::filesystem::u8path(path).filename().u8string();
                     }
@@ -1129,13 +1138,14 @@ bool update_universe_load()
     {
         load_univ = std::move(result.path);
         if (window) SDL_SetWindowTitle(window, (load_univ + " - Alienorum").c_str());
+        return true;
     }
     return false;
 }
 
-const char* universe_load_status()
+int universe_load_percent()
 {
-    return universe_load_message.load();
+    return universe_load_progress.percent();
 }
 
 void finish_universe_load()

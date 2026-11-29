@@ -7,8 +7,18 @@
 void center_selected();
 void center_tracked();
 void enter_model_view();
+bool observer_supports_view(ViewMode mode);
+bool observer_supports_earth_up();
 // Return the object selected by this click, or -1.
 int identify_object_under_cursor(ImGuiIO &io);
+bool scene_accepts_mouse(const ImGuiIO& io);
+struct SystemViewClicks
+{
+    int previous = -1;
+    ImVec2 position;
+    double released_at = 0;
+    void release(int target, const ImGuiIO& io);
+};
 void pan_with_crosshairs(ImGuiIO &io);
 void steer(Point axis, double rate);
 void show_menu();
@@ -40,6 +50,7 @@ void process_key_shift_F3();
 void process_key_F4();
 void process_key_shift_F4();
 void process_key_shift_F5();
+void process_pending_constellation_reload();
 void process_key_F5();
 void process_key_F6();
 void process_key_shift_F6();

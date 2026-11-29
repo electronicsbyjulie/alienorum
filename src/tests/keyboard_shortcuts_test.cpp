@@ -13,8 +13,11 @@
 #include "universe_fixture.h"
 #include "../classes/satellite.h"
 #include "../dialogs.h"
+#include "../fictionalstars_ui.h"
 #include "../housekeeping.h"
 #include "../inputs.h"
+#include "../snapshot_frame.h"
+#include "../visuals.h"
 
 namespace
 {
@@ -305,6 +308,472 @@ protected:
         frame(false);
     }
 };
+
+class AppInteractionEvents : public KeyboardShortcutEvents
+{
+    std::vector<std::function<void()>> restore;
+
+protected:
+    template<class T, class U>
+    void set(T& value, const U& next)
+    {
+        restore.push_back([&value, previous = value]() { value = previous; });
+        value = next;
+    }
+
+    void TearDown() override
+    {
+        for (auto step = restore.rbegin(); step != restore.rend(); ++step) (*step)();
+        KeyboardShortcutEvents::TearDown();
+    }
+
+    void click_object_menu_item(int row, const std::function<void()>& draw_panels = {})
+    {
+        const auto draw = [&]()
+        {
+            ImGui::NewFrame();
+            show_menu();
+            if (draw_panels) draw_panels();
+            ImGui::EndFrame();
+        };
+        ImGui::NewFrame();
+        if (ImGui::BeginMainMenuBar())
+        {
+            ImGui::OpenPopup("Object");
+            ImGui::EndMainMenuBar();
+        }
+        show_menu();
+        ImGui::EndFrame();
+        draw();
+        const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        const auto* popup = popups.empty() ? nullptr : popups.back().Window;
+        ASSERT_NE(popup, nullptr);
+        const auto& style = ImGui::GetStyle();
+        const float y = row < 0 ? popup->Pos.y + popup->Size.y - style.WindowPadding.y
+            - ImGui::GetTextLineHeight() / 2 : popup->Pos.y + style.WindowPadding.y
+            + row * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetTextLineHeight() / 2;
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(popup->Pos.x + 28, y);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw();
+        if (!ImGui::GetCurrentContext()->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, false);
+    }
+};
+
+TEST_F(AppInteractionEvents, InFlightControlShortcutsApplyGalacticAndIcrfPlanes)
+{
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(vplane_mode, vplane_local);
+    set(inside_galaxy_idx, -1);
+    set(here, CelestialLocation{});
+    set(save_viewer_latlon, false);
+    set(viewchanged, false);
+    here.local_position = Point(12, 34, 56);
+    here.system_center = Point(2 * light_year, 0, 0);
+    const auto position = here;
+    press(ImGuiKey_G, true);
+    set_viewer_location_and_plane();
+    const auto north = to_viewer_plane(galactic_north);
+    EXPECT_EQ(vplane_mode, vplane_galactic);
+    EXPECT_NEAR(north.y / north.magnitude(), 1, 1e-12);
+    EXPECT_DOUBLE_EQ(here.distance_to(position), 0);
+    press(ImGuiKey_I, true);
+    set_viewer_location_and_plane();
+    EXPECT_EQ(vplane_mode, vplane_ICRF);
+    EXPECT_DOUBLE_EQ(here.equatorial_plane.a, 0);
+    EXPECT_DOUBLE_EQ(here.distance_to(position), 0);
+}
+
+TEST_F(AppInteractionEvents, TrackedObjectUpdatesTheInfoPanelWithoutMouseMovement)
+{
+    auto* previous = make_star("Previous hovered object");
+    auto* tracked = make_star("Current tracked object");
+    double magnitudes[] = {3, 4};
+    set(vmag_cache, magnitudes + 0);
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(trackidx, tracked->seqno);
+    set(is_an_obj_under_cursor, previous->seqno);
+    set(is_mouse_over_window, true);
+    set(objinfwnd, true);
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    draw_objinf_window(ImGui::GetIO());
+    const std::string contents = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::EndFrame();
+    EXPECT_NE(contents.find("TRACKING"), std::string::npos) << contents;
+    EXPECT_NE(contents.find(tracked->name), std::string::npos) << contents;
+    EXPECT_EQ(contents.find(previous->name), std::string::npos) << contents;
+}
+
+TEST_F(AppInteractionEvents, SystemViewVisitsAnObjectAfterTwoStationarySceneClicks)
+{
+    auto* host = make_star("System view host");
+    auto* target = make_planet(host, "Double click target");
+    double magnitudes[] = {1, 3};
+    set(vmag_cache, magnitudes + 0);
+    set(whereami, host->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(host));
+    set(view_mode, vm_system);
+    set(trackidx, -1);
+    set(selected, -1);
+    set(is_click, false);
+    set(dragged, false);
+    set(is_an_obj_under_cursor, -1);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(zoom, 1.0);
+    set(global_brightness, default_brightness);
+    host->cenobj = target->cenobj = host;
+    invalidate_frame_objects();
+    frame_pick_candidates();
+    target->drawnx = target->drawny = 300;
+    target->drawnxmin = target->drawnymin = 292;
+    target->drawnxmax = target->drawnymax = 308;
+    SystemViewClicks clicks;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(300, 300);
+    const auto release = [&](bool over_scene)
+    {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame(false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        ImGui::NewFrame();
+        is_click = io.MouseReleased[ImGuiMouseButton_Left];
+        EXPECT_TRUE(is_click);
+        clicks.release(over_scene ? identify_object_under_cursor(io) : -1, io);
+        ImGui::EndFrame();
+    };
+    // The first release belongs to the UI at the same screen coordinates.
+    release(false);
+    release(true);
+    EXPECT_EQ(whereami, host->seqno);
+    EXPECT_EQ(selected, target->seqno);
+    release(true);
+    EXPECT_EQ(whereami, target->seqno);
+    EXPECT_EQ(view_mode, vm_spaceship);
+}
+
+TEST_F(AppInteractionEvents, ObjectSearchMenuFocusesTheStatusTextbox)
+{
+    make_star();
+    make_star("Another primary");
+    set(themes, std::vector<std::string>{default_theme});
+    set(themes_selected_idx, 0);
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(statuswnd, false);
+    set(focus_findbox, false);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    auto& io = ImGui::GetIO();
+    const auto draw = [&]() { if (statuswnd) draw_status_window(io); };
+    click_object_menu_item(0, draw);
+    ASSERT_TRUE(statuswnd);
+    for (int tick = 0; tick < 2; ++tick)
+    {
+        ImGui::NewFrame();
+        draw();
+        ImGui::EndFrame();
+    }
+    auto* status = ImGui::FindWindowByName("Status (S)");
+    ASSERT_NE(status, nullptr);
+    EXPECT_EQ(ImGui::GetActiveID(), status->GetID("##find"));
+}
+
+TEST_F(AppInteractionEvents, OrdinaryMenuClickKeepsTheSceneAndShieldsItsObjects)
+{
+    auto* host = make_star();
+    set(selected, host->seqno);
+    set(splash, false);
+    set(take_snapshot, false);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    set(is_mouse_over_window, false);
+    set(statuswnd, false);
+    set(focus_findbox, false);
+    click_object_menu_item(0);
+    ASSERT_TRUE(menu_clicked);
+    EXPECT_TRUE(focus_findbox);
+    EXPECT_EQ(selected, host->seqno);
+    EXPECT_TRUE(alienorum::draw_snapshot_scene(menu_clicked, take_snapshot, splash));
+    mouse_over_menu = false;
+    ImGui::GetIO().WantCaptureMouse = false;
+    EXPECT_FALSE(scene_accepts_mouse(ImGui::GetIO()));
+}
+
+TEST_F(AppInteractionEvents, OpeningDialogsPlacesThemAboveAnExistingWindow)
+{
+    auto* host = make_star();
+    make_planet(host, "Dialog target");
+    set(selected, host->seqno);
+    set(addcenidx, -1);
+    set(addcelwnd, false);
+    set(astwnd, false);
+    set(fdlg_shown, false);
+    const bool previous_loaded = astorb_loaded.exchange(true);
+    const auto draw = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::Begin("Covering Window");
+        ImGui::End();
+        if (addcelwnd) draw_addcel_window(ImGui::GetIO());
+        if (astwnd) draw_ast_window(ImGui::GetIO());
+        draw_fictional_region();
+        draw_view_file_dialogs();
+        ImGui::EndFrame();
+    };
+    draw();
+    const auto check_front = [&](const char* title)
+    {
+        draw();
+        auto* dialog = ImGui::FindWindowByName(title);
+        auto* cover = ImGui::FindWindowByName("Covering Window");
+        ASSERT_NE(dialog, nullptr);
+        ASSERT_NE(cover, nullptr);
+        EXPECT_GT(ImGui::FindWindowDisplayIndex(dialog), ImGui::FindWindowDisplayIndex(cover));
+        EXPECT_EQ(ImGui::GetCurrentContext()->NavWindow, dialog);
+        ImGui::SetWindowFocus("Covering Window");
+    };
+    process_key_cmd_char('A');
+    check_front("Add Object");
+    process_key_cmd_char('A');
+    check_front("Add Object");
+    process_key_cmd_char('.');
+    check_front("Add Asteroids");
+    process_key_cmd_ctrl_char('p');
+    check_front("Populate Region");
+    process_key_cmd_ctrl_char('p');
+    check_front("Populate Region");
+    close_fictional_region();
+    process_key_F4();
+    check_front("Load Universe##ChooseFileDlgKey");
+    ImGuiFileDialog::Instance()->Close();
+    astorb_loaded = previous_loaded;
+}
+
+TEST_F(AppInteractionEvents, DeleteMenuOnlyActivatesForALiveUserAddedTarget)
+{
+    auto* host = make_star();
+    auto* catalog = make_planet(host, "Catalog world");
+    auto* authored = make_planet(host, "User world");
+    authored->user_added = true;
+    set(whereami, host->seqno);
+    set(selected, -1);
+    set(trackidx, -1);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    click_object_menu_item(-1);
+    EXPECT_FALSE(menu_clicked);
+    selected = catalog->seqno;
+    trackidx = authored->seqno;
+    click_object_menu_item(-1);
+    EXPECT_FALSE(menu_clicked);
+    EXPECT_FALSE(catalog->deleted);
+    EXPECT_FALSE(authored->deleted);
+    selected = -1;
+    click_object_menu_item(-1);
+    EXPECT_TRUE(menu_clicked);
+    EXPECT_TRUE(authored->deleted);
+}
+
+TEST_F(AppInteractionEvents, ViewTitlesMoveByTheHeightOfTheMenuBar)
+{
+    auto* star = make_star("Title target");
+    set(whereami, star->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(star));
+    set(view_mode, vm_skymap);
+    set(menu, false);
+    set(menu_ht, 0);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    for (const auto mode : {vm_skymap, vm_system, vm_sunclock, vm_bumpmap, vm_thermal})
+    {
+        SCOPED_TRACE(mode);
+        view_mode = mode;
+        menu = false;
+        ImGui::NewFrame();
+        draw_view_title();
+        const auto& original = ImGui::GetBackgroundDrawList()->VtxBuffer;
+        ASSERT_GT(original.Size, 4);
+        std::vector<ImDrawVert> baseline(original.begin(), original.end());
+        ImGui::EndFrame();
+
+        menu = true;
+        ImGui::NewFrame();
+        show_menu();
+        ASSERT_GT(menu_ht, 0);
+        draw_view_title();
+        const auto& moved = ImGui::GetBackgroundDrawList()->VtxBuffer;
+        ASSERT_EQ(static_cast<size_t>(moved.Size), baseline.size());
+        for (int i = 0; i < moved.Size; ++i)
+        {
+            EXPECT_FLOAT_EQ(moved[i].pos.x, baseline[i].pos.x);
+            EXPECT_FLOAT_EQ(moved[i].pos.y, baseline[i].pos.y + menu_ht);
+        }
+        ImGui::EndFrame();
+    }
+}
+
+TEST_F(AppInteractionEvents, PlanetfallRequiresAPlanetOrMoon)
+{
+    auto* star = make_star();
+    auto* planet = make_planet(star);
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(show_localsys, false);
+    set(viewchanged, false);
+    set(altitude, 0.0);
+    for (int observer : {-1, star->seqno, planet->seqno})
+    {
+        whereami = observer;
+        view_mode = vm_spaceship;
+        EXPECT_EQ(observer_supports_view(vm_horizon), observer == planet->seqno);
+        type('_');
+        EXPECT_EQ(view_mode, observer == planet->seqno ? vm_horizon : vm_spaceship);
+    }
+}
+
+TEST_F(AppInteractionEvents, MapViewsRequireACompatibleObserver)
+{
+    auto* star = make_star();
+    auto* planet = make_planet(star);
+    auto* satellite = new Satellite;
+    ASSERT_TRUE(append_cel(satellite));
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(viewchanged, false);
+    set(altitude, 0.0);
+    set(azimuth, 0.0);
+    set(zoom, 1.0);
+    for (int observer : {-1, satellite->seqno, star->seqno, planet->seqno})
+    {
+        whereami = observer;
+        const bool compatible = observer == star->seqno || observer == planet->seqno;
+        view_mode = vm_spaceship;
+        for (const auto mode : {vm_sunclock, vm_bumpmap, vm_thermal})
+        {
+            EXPECT_EQ(observer_supports_view(mode), compatible);
+            type('$');
+            EXPECT_EQ(view_mode, compatible ? mode : vm_spaceship);
+        }
+    }
+}
+
+TEST_F(AppInteractionEvents, CelestialAtlasAndSolarSystemRequireAnAnchoredObserver)
+{
+    auto* star = make_star();
+    make_planet(star);
+    set(whereami, -1);
+    set(mycenobj, static_cast<CelestialObject*>(star));
+    set(view_mode, vm_spaceship);
+    set(statuswnd, true);
+    set(lbl_localsys, false);
+    set(system_view_yaw, 0.0);
+    set(system_view_pitch, 0.0);
+    set(zoom, 1.0);
+    set(altitude, 0.0);
+    set(azimuth, 0.0);
+    for (int observer : {-1, star->seqno})
+    {
+        whereami = observer;
+        view_mode = vm_spaceship;
+        const bool anchored = observer >= 0;
+        EXPECT_EQ(observer_supports_view(vm_skymap), anchored);
+        process_key_cmd_char('\\');
+        EXPECT_EQ(view_mode, anchored ? vm_skymap : vm_spaceship);
+        EXPECT_EQ(observer_supports_view(vm_system), anchored);
+        process_key_cmd_ctrl_char('v');
+        EXPECT_EQ(view_mode, anchored ? vm_system : vm_spaceship);
+    }
+}
+
+TEST_F(AppInteractionEvents, EarthUpOnlyAppliesWhenObservingASatellite)
+{
+    auto* star = make_star();
+    auto* satellite = new Satellite;
+    ASSERT_TRUE(append_cel(satellite));
+    set(whereami, -1);
+    set(satview_upsidedown, false);
+    for (int observer : {-1, star->seqno, satellite->seqno})
+    {
+        whereami = observer;
+        EXPECT_EQ(observer_supports_earth_up(), observer == satellite->seqno);
+        type('J');
+        EXPECT_EQ(satview_upsidedown, observer == satellite->seqno);
+    }
+}
+
+TEST_F(AppInteractionEvents, TakeoffStartsAtEyeHeightAboveTheMappedSurface)
+{
+    class ElevationMap : public Map
+    {
+    public:
+        explicit ElevationMap(double elevation)
+        {
+            image_width = image_height = 4;
+            allocated = 16;
+            lon_scale = image_width / (2 * _pi);
+            lat_scale = image_height / _pi;
+            bump_data = new double[allocated];
+            std::fill_n(bump_data, allocated, elevation);
+            touch_gen();
+        }
+    };
+    auto* star = make_star();
+    auto* planet = make_planet(star);
+    auto* moon = new Moon;
+    ASSERT_TRUE(append_cel(moon));
+    moon->type = rocky;
+    moon->width = 8000;
+    moon->height = 2000;
+    moon->depth = 4000;
+    planet->volumetric_mean_radius = 10000;
+    planet->oblateness = .25;
+    planet->orbit->period = 50 * oneday;
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(viewchanged, false);
+    set(viewer_lat, half_pi);
+    set(viewer_lon, 0.0);
+    set(viewer_eye_height, 2.0);
+    set(altitude, half_pi);
+    set(azimuth, 0.0);
+    set(azimuth_correction, 0.0);
+    set(npaz, 0.0);
+    set(npdummy.location, CelestialLocation{});
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(viewer_locale, std::string());
+    for (auto* body : {static_cast<Planet*>(moon), planet})
+    {
+        body->location.local_position = Point(100, 200, 300);
+        body->surf_map = new ElevationMap(body == moon ? -30 : 75);
+        const double polar_radius = body == moon ? moon->height / 2
+            : planet->volumetric_mean_radius * std::pow(1 - planet->oblateness, 2.0 / 3.0);
+        const double elevation = body == moon ? -30 : 75;
+        whereami = body->seqno;
+        view_mode = vm_horizon;
+        here = body->location;
+        velocity = Point();
+        type('+');
+        EXPECT_EQ(whereami, -1);
+        EXPECT_EQ(took_off_from, body->seqno);
+        EXPECT_EQ(view_mode, vm_spaceship);
+        EXPECT_NEAR(here.local_position.x, 100, 1e-8);
+        EXPECT_NEAR(here.local_position.y, 200 + polar_radius + elevation + viewer_eye_height, 1e-8);
+        EXPECT_NEAR(here.local_position.z, 300, 1e-8);
+        EXPECT_GT(velocity.y, 0);
+    }
+}
 
 TEST(ViewModeLabels, InterfaceCopyKeepsViewNamesLowercase)
 {

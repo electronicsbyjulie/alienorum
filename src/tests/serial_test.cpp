@@ -1,3 +1,4 @@
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "../classes/objectsearch.h"
 #include <cmath>
 #include <cstdio>
@@ -12,6 +13,9 @@
 #include "../classes/shore.h"
 #include "../loaders.h"
 #include "../inputs.h"
+#include "../dialogs.h"
+#include "../universe_load_progress.h"
+#include "imgui_internal.h"
 #include "universe_fixture.h"
 
 using namespace alienorum;
@@ -40,6 +44,29 @@ protected:
         UniverseFixture::TearDown();
     }
 };
+
+TEST_F(SceneFileTest, UniverseLoadShowsPercentageAndScalesTheStillToTheViewer)
+{
+    for (const auto size : {ImVec2(800, 600), ImVec2(1000, 400)})
+    {
+        ImGui::GetIO().DisplaySize = size;
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        draw_universe_load_progress(65, (ImTextureID)1);
+        const std::string label = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        EXPECT_NE(label.find("65%"), std::string::npos) << label;
+        const auto& vertices = ImGui::GetBackgroundDrawList()->VtxBuffer;
+        ASSERT_EQ(vertices.Size, 4);
+        EXPECT_FLOAT_EQ(vertices[0].pos.x, 0);
+        EXPECT_FLOAT_EQ(vertices[0].pos.y, 0);
+        EXPECT_FLOAT_EQ(vertices[2].pos.x, size.x);
+        EXPECT_FLOAT_EQ(vertices[2].pos.y, size.y);
+        EXPECT_NEAR((vertices[2].uv.x - vertices[0].uv.x) * 1920.0 / size.x,
+            (vertices[2].uv.y - vertices[0].uv.y) * 1080.0 / size.y, 1e-5);
+        ImGui::EndFrame();
+    }
+}
 
 TEST_F(SceneFileTest, SceneRejectsAnUnresolvedObserverBeforeChangingTheView)
 {
@@ -1007,6 +1034,60 @@ TEST_F(SerializationTest, UniverseImportKeepsPollingWhileTheWorkerWaitsForTheCat
     EXPECT_EQ(load_univ, std::filesystem::path(path).filename().string());
     EXPECT_NE(file_command_error.find("Universe file not found"), std::string::npos);
     EXPECT_EQ(ncelobjs, 2);
+    delete_the_universe();
+}
+
+TEST_F(SerializationTest, UniverseLoadProgressAdvancesWithWorkAndResetsForTheNextImport)
+{
+    StartupShortcutState startup;
+    splash = false;
+    load_completed = true;
+    is_reloading = false;
+    done = abort_load = false;
+    const auto file = temp_universe("load_progress");
+    struct RestoreProgress
+    {
+        std::string path;
+        std::string universe = load_univ, error = file_command_error;
+        ~RestoreProgress()
+        {
+            finish_universe_load();
+            load_univ = universe;
+            file_command_error = error;
+            std::filesystem::remove(path);
+        }
+    } restore{file};
+    auto* host = make_star("Progress test primary");
+    write_file("load_progress", {{"primary", host->to_json()}});
+    delete_the_universe();
+
+    UniverseLoadProgress progress;
+    const UniverseLoadRange reading{&progress, 6, 34};
+    reading.report(2, 4);
+    EXPECT_EQ(progress.percent(), 20);
+    reading.report(1, 4);
+    EXPECT_EQ(progress.percent(), 20);
+    std::string error;
+    EXPECT_TRUE(Serialization::load_file(file, cels, MAX_CELOBJS, true, false, &error, &progress)) << error;
+    EXPECT_EQ(progress.percent(), 92);
+    delete_the_universe();
+
+    queue_universe_load(file);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    int previous = 0;
+    while (update_universe_load())
+    {
+        const int percent = universe_load_percent();
+        EXPECT_GE(percent, previous);
+        previous = percent;
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+        std::this_thread::yield();
+    }
+    EXPECT_EQ(previous, 100);
+    queue_universe_load(file + ".missing");
+    EXPECT_TRUE(update_universe_load());
+    EXPECT_EQ(universe_load_percent(), 0);
+    finish_universe_load();
     delete_the_universe();
 }
 
