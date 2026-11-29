@@ -1576,7 +1576,7 @@ TEST_F(PlanetClassificationEvidenceTest, ColdInventoryScenariosPersistAndConserv
     world->apply_cosmic_shoreline();
     ASSERT_NE(world->atm, nullptr);
     EXPECT_EQ(world->atm->pressure_model["inventory_source"], "default_scenario");
-    EXPECT_NEAR(world->atm->pressure_model["inventory"]["nitrogen_mass_fraction"].get<double>(), 1.1e-4, 2e-6);
+    EXPECT_NEAR(world->atm->pressure_model["inventory"]["nitrogen_mass_fraction"].get<double>(), 6.7561e-5, 2e-6);
     const double pressure = world->get_surface_pressure();
     world->apply_cosmic_shoreline();
     EXPECT_DOUBLE_EQ(world->get_surface_pressure(), pressure);

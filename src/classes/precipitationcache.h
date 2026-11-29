@@ -19,7 +19,7 @@ namespace alienorum
         size_t ground_pixel_samples = 0;
         bool ground_cache_active = false, ground_cache_hit = false;
         const char* ground_cache_reason = "unused";
-        size_t particles = 0, flakes = 0;
+        size_t particles = 0, flakes = 0, rain_streaks = 0;
     };
     inline PrecipitationStats precipitation_stats;
 

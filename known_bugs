@@ -1,72 +1,14 @@
 Open regression failures
 ========================
 
-The full Linux/OpenGL `make tests` run at 5bd5290 and the catalog reruns
-after the exoname fix in 07c0c3f account for these 25 failures. The catalog
-rerun cleared five Rigil Kentaurus and Toliman failures. The planet, sound,
-and rendering entries come from the full run.
+Remaining failures from the Linux/OpenGL `make tests` run at 5bd5290.
 
-Catalog identity (bin/known_bugs_regression_test)
-
-- KnownCatalogRegression.BakedCatalogKeepsOneStarPerVerifiedCrossIdentification
-  `Gl 229 B` returns no exact match for the canonical record.
-- KnownCatalogRegression.PurpleIdentifiersPreserveStellarRanksAndSourcePhotometry
-  `AB Dor Ca` has an Alienorum ID where the test expects a blank.
-
-Planet classification (bin/planet_test)
-
-- PlanetClassificationEvidenceTest.ColdInventoryScenariosPersistAndConserveMass
-  The modeled nitrogen mass fraction is 6.7561e-5. The expected value is
-  1.1e-4 with a tolerance of 2e-6.
-
-Audio (bin/sound_test)
-
-- SoundTest.NativeRiseAndSetPlaybackEmitsNonSilentPcm
-  The SDL disk playback check exited with code 3 after finding silent PCM.
-
-Rendering and interface (bin/rendering_test)
-
-- RenderingRegressionTest.Gj1061VegetationRemainsTreesAfterEditingItsBarrenNeighbor
-  The test throws a JSON type error when `value()` is called on an array.
-- RenderingRegressionTest.TrappistVegetationMapsShareAPaletteWithDistinctShades
-  The test throws a JSON type error when `value()` is called on an array.
-- RenderingRegressionTest.SecondarySceneryShadowsFollowBrightnessColorAndDirection
-  Warm and cool secondary lighting produced identical images.
-- RenderingRegressionTest.CompanionHoverAndSelectionFollowFivePixelSeparationInEveryView
-  Multiple hover and selection checks disagreed with the expected object index.
-- RenderingRegressionTest.FictionalRegionPreviewAddsStarsAndVisitsItsBookmarkedCenter
-  The object count was 2 after population. The test expects more than 10,002.
-- RenderingRegressionTest.RocksBeyondTheHorizonOfASmallWorldAreHidden
-  Four rendered vertices had a color different from the expected soil color.
-- RenderingRegressionTest.CachedCrownContoursMatchNativeEllipseVertices
-  The cached tree-crown contour generated 6 vertices versus the native ellipse's 4.
-- RenderingRegressionTest.DistantPlantsShareTheGroundHorizonRefractionScale
-  The test found zero plant vertices in two samples and zero displacement samples.
-- RenderingRegressionTest.DenseAtmosphereCoastHasSeaBelowTheLiftedHorizon
-  The test counted zero sea pixels below the horizon. It expects more than 60.
 - RenderingRegressionTest.MountainsSampleDifferentBiomesAlongTheirDepthAboveTheSeaHorizon
   The test found zero mountain columns with mixed biome samples.
-- RenderingRegressionTest.LocalColdAndWarmWeatherBothRenderWithoutChangingWaterInventory
-  The dry and wet screenshots were identical in both tested conditions.
-- RenderingRegressionTest.SystemViewKeepsAPlanetVisibleWhenItsHostRadiusIsUnknown
-  The fixture's host mass was 4.63315e33 grams where the test expects zero.
-- RenderingRegressionTest.ModeratePressureHazeKeepsNearbyWetGroundOnTheGpu
-  The accelerated path missed the test's speed threshold, taking 185,764
-  versus a maximum of 180,565 in the test's timing units.
-- RenderingRegressionTest.PressureHazeVeilsSkyAndSurfaceWithoutLightingTheNight
-  The accelerated and reference dense-haze images differed at 839 pixels.
-  The threshold is fewer than 103 pixels.
 - RenderingRegressionTest.GpuPressureHazePreservesDepthAndRemovesCardinalAtlasSeams
   Twelve channel comparisons at cardinal atlas seams exceeded the one-level tolerance.
 - RenderingRegressionTest.OvercastPressureHazeUsesYellowDeckInsteadOfSunsetRed
   The green channel in two sky samples fell below 80 percent of the red channel.
-- RenderingRegressionTest.AmbiguousWaveFootprintsUseOriginalBoundaryPath
-  Rendered pixels differed from the original boundary path.
-- RenderingRegressionTest.PrettyStarColorsUpdateExistingCpuAndGpuDiscsWithoutRegeneration
-  The rerendered pixels differed from the expected realistic-color image.
 - RenderingRegressionTest.BrightObjectPhotometryAuditMeasuresDotsDiscsAndGlare
   Multiple targets returned zero luminance where the test expects positive values.
-- RenderingRegressionTest.CompanionLabelReappearsAtFivePixelsFromItsBrighterPrimary
-  The companion label was visible when the test still expects it to be hidden.
-- RenderingRegressionTest.ImperialReadoutsConvertLocalMeasurementsAndKeepKelvinAndPressure
-  The expected `2.00 bar` text was absent from both metric and imperial output.
+

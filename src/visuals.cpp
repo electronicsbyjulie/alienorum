@@ -6015,7 +6015,19 @@ static std::vector<SceneryShadowLight> scenery_shadow_lights(CelestialObject* wo
         const double flux = pow(magnbase, -magnitude) * (1 - eclipse_obscuration(source));
         if (!(flux > 0) || !std::isfinite(flux)) return;
         const Point horizontal = rotate3D(to_viewer_plane(source->tmprel), center, yaxis, -azimuth_correction);
-        Color color = water_light_color(source);
+        Color color;
+        auto* star = source->typeclass() == class_star ? static_cast<Star*>(source) : nullptr;
+        if (star && !star->is_white_dwarf() && !star->is_mira_variable()
+            && !is_m_color_source(star) && !brown_color_source(star, color))
+        {
+            // Use the photometric hue for the light removed by a shadow.
+            color = Color::color_from_magnitude_indices(0, star->BV_color,
+                star->VR_color != 0 ? star->VR_color : star->BV_color);
+        }
+        else
+        {
+            color = water_light_color(source);
+        }
         const double luminance = color.luminance();
         if (!(luminance > 0)) return;
         lights.push_back({elevation, atan2(horizontal.x, horizontal.z), flux,
@@ -6304,6 +6316,7 @@ static void draw_planetary_rain(Planet *p)
         ImVec2 p_tail((float)sx_tail, (float)sy_tail);
 
         ImGui::GetBackgroundDrawList()->AddLine(p_tail, p_head, pcol, line_w);
+        ++precipitation_stats.rain_streaks;
 
         // Ground impact splash ripple
         if (cur_y < y_ground + 0.28)

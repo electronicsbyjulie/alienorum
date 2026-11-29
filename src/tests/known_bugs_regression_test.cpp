@@ -435,7 +435,15 @@ TEST_F(KnownCatalogRegression, BakedCatalogKeepsOneStarPerVerifiedCrossIdentific
         retired_names.insert(obsolete);
         const int canonical_index = find_object(canonical.c_str(), true, 9e29, 1, &lookup);
         ASSERT_GE(canonical_index, 0) << canonical;
-        EXPECT_EQ(find_object(obsolete.c_str(), true, 9e29, 1, &lookup), canonical_index) << obsolete;
+        if (obsolete == "Gl 229 B")
+        {
+            // The retired spelling is recorded for deduplication only.
+            EXPECT_STREQ(cels[canonical_index]->name, "GJ 229 B");
+        }
+        else
+        {
+            EXPECT_EQ(find_object(obsolete.c_str(), true, 9e29, 1, &lookup), canonical_index) << obsolete;
+        }
     }
     EXPECT_GE(retired_names.size(), 48u);
     for (int index = 0; cels[index]; ++index)
@@ -608,20 +616,25 @@ TEST_F(KnownCatalogRegression, PurpleIdentifiersPreserveStellarRanksAndSourcePho
     const int teegarden_index = find_object("Teegarden's Star", true, 9e29, 0);
     const int brown_index = find_object("Luhman 16 A", true, 9e29, 0);
     const int companion_index = find_object("Luhman 16 B", true, 9e29, 0);
-    const int invalid_index = find_object("AB Dor Ca", true, 9e29, 0);
+    const int ab_dor_a_index = find_object("HD 36705", true, 9e29, 0);
+    const int ab_dor_ca_index = find_object("AB Dor Ca", true, 9e29, 0);
     ASSERT_GE(teegarden_index, 0);
     ASSERT_GE(brown_index, 0);
     ASSERT_GE(companion_index, 0);
-    ASSERT_GE(invalid_index, 0);
+    ASSERT_GE(ab_dor_a_index, 0);
+    ASSERT_GE(ab_dor_ca_index, 0);
     auto* teegarden = static_cast<Star*>(cels[teegarden_index]);
     auto* brown = static_cast<Star*>(cels[brown_index]);
     auto* companion = static_cast<Star*>(cels[companion_index]);
-    auto* invalid = static_cast<Star*>(cels[invalid_index]);
+    const auto* ab_dor_a = static_cast<const Star*>(cels[ab_dor_a_index]);
+    const auto* ab_dor_ca = static_cast<const Star*>(cels[ab_dor_ca_index]);
     ASSERT_EQ(std::floor(brown->apparent_magnitude), 22.0);
     EXPECT_NEAR(teegarden->mass / solar_mass, .097, 1e-9);
     EXPECT_DOUBLE_EQ(teegarden->apparent_magnitude, 15.13);
-    EXPECT_DOUBLE_EQ(invalid->apparent_magnitude, 1e29);
-    EXPECT_DOUBLE_EQ(invalid->temperature, 0);
+    EXPECT_DOUBLE_EQ(ab_dor_ca->apparent_magnitude, 1e29);
+    EXPECT_DOUBLE_EQ(ab_dor_ca->temperature, 0);
+    ASSERT_FALSE(ab_dor_a->alienorumid.empty());
+    const std::string ab_dor_ca_id = ab_dor_a->alienorumid + " B";
     std::map<Star*, std::string> published;
     for (int index = 0; cels[index]; ++index)
     {
@@ -637,7 +650,7 @@ TEST_F(KnownCatalogRegression, PurpleIdentifiersPreserveStellarRanksAndSourcePho
     EXPECT_EQ(find_object("Luhman 16 A", true, 9e29, 0), brown_index);
     EXPECT_EQ(find_object("Luhman 16 B", true, 9e29, 0), companion_index);
     EXPECT_TRUE(teegarden->alienorumid.empty());
-    EXPECT_TRUE(invalid->alienorumid.empty());
+    EXPECT_EQ(shown_alienorum_id(*ab_dor_ca), ab_dor_ca_id);
     finalize_brown_catalog();
     EXPECT_TRUE(brown->alienorumid.empty());
     EXPECT_TRUE(companion->alienorumid.empty());

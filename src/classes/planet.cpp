@@ -2560,17 +2560,17 @@ double Planet::temperature_at_pressure(double pressure_pa)
         frost, modeled ? &inventory : nullptr);
 }
 
-// The altitude-independent half of atmospheric_refraction(), computed once per epoch per planet
-// rather than once per object per frame. See RefractionConstants in planet.h for why.
+// Cache the altitude-independent terms for the current epoch, pressure, and temperature.
 const alienorum::Planet::RefractionConstants& alienorum::Planet::refraction_constants()
 {
-    double pressure_now = get_surface_pressure();
-    if (refr_cache.valid && refr_cache.key_jd == JDnow && refr_cache.key_pressure == pressure_now)
+    const double pressure_now = get_surface_pressure();
+    if (refr_cache.valid && refr_cache.key_jd == JDnow && refr_cache.key_pressure == pressure_now
+        && refr_cache.temperature_k == temperature)
         return refr_cache;
 
-    temperature = estimate_surface_temperature();       // Kelvins
+    const double temperature_k = estimate_surface_temperature();
     double P_hpa = pressure_now * 0.01;                 // Pascals to hPa (millibars)
-    double T_c = temperature - 273.15;
+    double T_c = temperature_k - 273.15;
 
     // 1. Calculate pressure modifier first
     double pressure_ratio = P_hpa / 1013.25;
@@ -2626,7 +2626,6 @@ double alienorum::Planet::atmospheric_refraction(double alt_rad)
 {
     const RefractionConstants &c = refraction_constants();
 
-    temperature = c.temperature_k;
     double h_true_deg = alt_rad * fiftyseven;
 
     // Saemundsson's formula, then steps 2 and 3 together: clamp the altitude, then run it. Same
