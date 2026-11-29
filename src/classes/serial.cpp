@@ -151,6 +151,7 @@ void ExactStarSearchIndex::add(int index, const Star &star)
     }
     if (star.HD) record(aliases, stellar_alias_key("HD " + std::to_string(star.HD)));
     if (star.HIP) record(aliases, stellar_alias_key("HIP " + std::to_string(star.HIP)));
+    for (const auto& number : star.supplemental_catalog_numbers()) record(aliases, stellar_alias_key(number));
     for (const auto &alias : star.catalog_aliases) record(aliases, stellar_alias_key(alias));
     for (const std::string &alias : {star.local_name, std::string(star.Bayer),
         std::string(star.Flamsteed), star.alienorumid})
@@ -410,6 +411,20 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
     bool is_Gould = (search_term[0] >= '0' && search_term[0] <= '9')
         ? looks_like_Gould(search_term) : false;
     const int bayer_index = is_Bayer ? grkno_from_abbrev(search_term) : -1;
+    std::string supplemental_catalog_number;
+    if (os)
+    {
+        const auto key = stellar_alias_key(search_term);
+        for (const std::string_view prefix : {"HR", "SAO", "SB9", "CCDM", "BD+", "BD-", "CD+", "CD-", "CP+", "CP-"})
+        {
+            if (key.compare(0, prefix.size(), prefix) == 0 && key.size() > prefix.size() &&
+                std::isdigit(static_cast<unsigned char>(key[prefix.size()])))
+            {
+                supplemental_catalog_number = key;
+                break;
+            }
+        }
+    }
 
     // These constellation-scoped maps are O(log n) lookups, so try them before paying
     // for the full linear scan below.
@@ -450,7 +465,7 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
         if (os && (cels[i]->typeclass() != class_star)) continue;
         Star* s = (Star*)cels[i];
         if (!strcmp(cels[i]->name, search_term)
-            || (cels[i]->typeclass() == class_star && s->alienorumid.size() && !strcmp(s->alienorumid.c_str(), search_term)))
+            || (cels[i]->typeclass() == class_star && !s->alienorumid.empty() && !strcasecmp(s->alienorumid.c_str(), search_term)))
         {
             result = i;
             break;
@@ -463,6 +478,11 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
         }
         if (cels[i]->typeclass() == class_star)
         {
+            if (!supplemental_catalog_number.empty())
+            {
+                for (const auto& number : s->supplemental_catalog_numbers())
+                    if (stellar_alias_key(number) == supplemental_catalog_number) return i;
+            }
             for (const std::string& alias : {s->local_name, std::string(s->Bayer), std::string(s->Flamsteed)})
             {
                 if (!alias.empty() && !strcasecmp(alias.c_str(), search_term)) return i;
@@ -706,7 +726,8 @@ int find_object(const char *term, bool stars, double limit, int distance, const 
                     planet = object;
                 }
                 if (planet < 0 && catalog_planet >= 0 && cels[catalog_planet]->orbit
-                    && cels[catalog_planet]->orbit->center == cels[host]) return catalog_planet;
+                    && cels[catalog_planet]->orbit->center == cels[host] &&
+                    static_cast<const Planet*>(cels[catalog_planet])->display_designation.empty()) return catalog_planet;
                 // A known host with no such planet must not match another system.
                 return planet;
             }

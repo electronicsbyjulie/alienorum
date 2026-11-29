@@ -1128,6 +1128,7 @@ void load_catalogs()
             cr.read_star_orbits_dat(cels);
             cr.read_stellar_rotation_catalog(cels);
             if (load_aborted()) return;
+            repair_missing_catalog_ids();
             star_orbits_applied = true;
             if (!cr.bake_condensed_star_orbits())
                 std::cerr << "Could not save baked star orbits; continuing with the loaded data." << std::endl;

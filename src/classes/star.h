@@ -161,6 +161,7 @@ namespace alienorum
 
         double estimate_radius(bool skip_mainseq = true);
         bool apply_published_wd_color();
+        std::vector<std::string> supplemental_catalog_numbers() const;
         bool resolve_wd_color(Color &linear_rgb, std::string *source = nullptr);
 
         static double temperature_from_BV(double BV);

@@ -2065,7 +2065,7 @@ namespace
         // Compact projection of the complete Gaia WD candidate catalog; match only WD source
         // records, rather than adding the candidate population itself. Positions in WDJname
         // are already at epoch J2000. See CDS J/MNRAS/508/3877, note G1.
-        const char *url = "https://vizier.cds.unistra.fr/viz-bin/asu-tsv?"
+        const char *url = "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?"
             "-source=J%2FMNRAS%2F508%2F3877%2Fmaincat&"
             "-out=WDJname,GaiaEDR3,Plx,e_Plx,pmRA,pmDE,Gmag,BPmag,RPmag&"
             "-out.max=unlimited&Plx=%3E0";
@@ -8436,7 +8436,9 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         estimate_catalog_absolute_magnitude(*star, true, orbit_source_without_magnitude);
         reconcile_catalog_companion_photometry(*star);
     }
-    return num_read + load_nearby_catalog_components(catalog_stars);
+    const int nearby_components = load_nearby_catalog_components(catalog_stars);
+    repair_missing_catalog_ids();
+    return num_read + nearby_components;
 }
 
 void CatalogReader::read_field_onebased(const char *buffer, size_t start, int end, char *out)

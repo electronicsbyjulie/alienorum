@@ -17,6 +17,7 @@
 #include "../classes/sscimport.h"
 #include "../classes/shore.h"
 #include "../classes/exoplanetstatus.h"
+#include "../classes/objectsearch.h"
 #include "../loaders.h"
 #include "../globals.h"
 #include "../housekeeping.h"
@@ -3034,7 +3035,8 @@ TEST_F(CatalogParsingTest, MetalPoorRvCatalogPlanetsUseChemistryAfterCacheAndInc
     Star::load_main_seq_dat();
     std::ifstream input("catalogs/exoplanets.json");
     ASSERT_TRUE(input.good());
-    const json catalog = json::parse(input);
+    const json catalog = catalog_records(json::parse(input));
+    ASSERT_TRUE(catalog.is_array());
     for (const char* target : {"tau Cet f", "82 Eri d"})
     {
         auto found = std::find_if(catalog.begin(), catalog.end(), [&](const json& row)
@@ -3042,10 +3044,16 @@ TEST_F(CatalogParsingTest, MetalPoorRvCatalogPlanetsUseChemistryAfterCacheAndInc
             return row.value("pl_name", "") == target;
         });
         ASSERT_NE(found, catalog.end());
+        const auto minimum_mass = found->find("pl_msinie");
+        ASSERT_NE(minimum_mass, found->end());
+        ASSERT_TRUE(minimum_mass->is_number());
+        ASSERT_GT(minimum_mass->get<double>(), 0.0);
+        const bool tau = std::string(target) == "tau Cet f";
+        const double disk_inclination = (tau ? 35 : 50) * fiftyseventh;
+        const double expected_mass = minimum_mass->get<double>() / std::sin(disk_inclination);
         for (bool cached : {false, true})
         {
             if (!cels[0]) make_star("Sun");
-            const bool tau = std::string(target) == "tau Cet f";
             Star* host = make_star(tau ? "Tau Ceti" : "82 Eridani");
             host->HD = tau ? 10700 : 20794;
             host->temperature = 0;
@@ -3053,7 +3061,7 @@ TEST_F(CatalogParsingTest, MetalPoorRvCatalogPlanetsUseChemistryAfterCacheAndInc
             host->absolute_magnitude = tau ? 5.68 : 5.35;
             strcpy(host->spectral_type, "G8V");
             host->has_disk = true;
-            host->disk_heliocen_inclination = (tau ? 35 : 50) * fiftyseventh;
+            host->disk_heliocen_inclination = disk_inclination;
             host->metallicity = tau ? -.52 : -.42;
             host->metallicity_ratio = "[Fe/H]";
             host->metallicity_source = "NASA pscomppars";
@@ -3088,7 +3096,7 @@ TEST_F(CatalogParsingTest, MetalPoorRvCatalogPlanetsUseChemistryAfterCacheAndInc
             EXPECT_EQ(body->radius_evidence, PlanetMeasurement::estimated);
             EXPECT_FALSE(body->radius_estimate_supplied);
             EXPECT_TRUE(body->classification_evidence["catalog_radius"].is_object());
-            EXPECT_NEAR(body->mass / earth_mass, tau ? 6.8618 : 7.5977, .001);
+            EXPECT_NEAR(body->mass / earth_mass, expected_mass, .001) << target;
             EXPECT_TRUE(body->classification_evidence["metallicity_applied"].get<bool>());
             EXPECT_TRUE(body->classification_evidence["formation_chemistry"]["applicable"].get<bool>());
             EXPECT_EQ(body->classification_evidence["metallicity_model"], "cool_formation_envelope_prior");
@@ -5326,6 +5334,15 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
 
     Star* star_82eri = make_star("82 Eri");
     star_82eri->HD = 20794;
+    star_82eri->HIP = 15510;
+    star_82eri->HR = 1008;
+    star_82eri->alienorumid = "4y Eri";
+    strcpy(star_82eri->Gliese, "GJ 139");
+    strcpy(star_82eri->Bonn_survey, "CP");
+    star_82eri->Bonn_survey_declination = -43;
+    star_82eri->Bonn_survey_sign = '-';
+    star_82eri->Bonn_survey_sequential = 354;
+    star_82eri->add_catalog_alias("82 Eridani");
     hdcache[20794] = star_82eri;
 
     Star* star_epseri = make_star("eps Eri");
@@ -5514,16 +5531,24 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
         EXPECT_NEAR(p->mass / earth_mass, 7.60, 0.2);
     }
 
-    for (const char* letter : {"b", "c", "e", "d"})
+    const std::pair<char, int> published_planets[] =
     {
-        const std::string source = std::string("GJ 139 ") + letter;
-        const int planet = find_object(source.c_str(), false, 9e29, 0);
-        EXPECT_GE(planet, 0);
-        for (const char* alias : {"82 Eri", "HD 20794"})
+        {'b', idx_82b}, {'c', idx_82c}, {'d', idx_82d}, {'e', idx_82e}
+    };
+    for (const auto& [letter, planet] : published_planets)
+    {
+        ASSERT_GE(planet, 0);
+        for (const char* alias : {"82 Eri", "82 Eridani", "HD 20794", "GJ 139", "4y eri",
+            "HIP15510", "HR 1008", "CP-43 354", "CP-43 00354"})
         {
             const std::string query = std::string(alias) + " " + letter;
+            SCOPED_TRACE(query);
             EXPECT_EQ(find_object(query.c_str(), false, 9e29, 0), planet);
             EXPECT_EQ(find_object(query.c_str(), false), planet);
+            const auto matches = search_objects(query);
+            EXPECT_TRUE(matches.exact);
+            ASSERT_EQ(matches.matches.size(), 1u);
+            EXPECT_EQ(matches.matches.front().index, planet);
         }
     }
     hdcache[20794] = nullptr;
@@ -7062,6 +7087,8 @@ TEST_F(CatalogParsingTest, BarnardAndGj3323CatalogPlanetsKeepTexturePhotometryTh
         for (int pass = 0; pass < 3; ++pass)
         {
             SCOPED_TRACE(pass);
+            // Match the lit hemisphere used by the texture generator after import or reload.
+            if (body->is_tidal_locked()) body->update_location(simnow);
             delete body->surf_map;
             delete body->cloud_map;
             body->surf_map = body->cloud_map = nullptr;

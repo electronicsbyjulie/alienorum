@@ -4,6 +4,7 @@
 #include <vector>
 #include <sstream>
 #include <fstream>
+#include <mutex>
 #include "alienorumid.h"
 #include "cons.h"
 #include "serial.h"
@@ -145,43 +146,53 @@ bool might_star_be_maybe_in_constellation(double s_ra, double s_decl, const std:
     return fabs(sum_angle) > _pi;
 }
 
-Constellation *identify_cons_from_coords(double RA, double Decl)
+static const char* reference_constellation_abbreviation(double ra, double dec)
 {
-    if (!std::isfinite(RA) || !std::isfinite(Decl) || std::abs(Decl) > half_pi) return nullptr;
+    if (!std::isfinite(ra) || !std::isfinite(dec) || std::abs(dec) > half_pi) return nullptr;
     struct BoundaryStrip
     {
         double first_hour, last_hour, minimum_declination;
         std::string abbreviation;
     };
-    static const auto strips = []
+    static std::mutex mutex;
+    static std::vector<BoundaryStrip> strips;
     {
-        std::vector<BoundaryStrip> result;
-        std::ifstream input("catalogs/constellation_lookup.dat");
-        for (std::string line; std::getline(input, line);)
+        std::lock_guard<std::mutex> lock(mutex);
+        if (strips.empty())
         {
-            BoundaryStrip row;
-            std::istringstream fields(line);
-            if (fields >> row.first_hour >> row.last_hour >> row.minimum_declination >> row.abbreviation)
-                result.push_back(std::move(row));
+            std::ifstream input("catalogs/constellation_lookup.dat");
+            for (std::string line; std::getline(input, line);)
+            {
+                BoundaryStrip row;
+                std::istringstream fields(line);
+                if (fields >> row.first_hour >> row.last_hour >> row.minimum_declination >> row.abbreviation)
+                    strips.push_back(std::move(row));
+            }
+            if (strips.empty()) return nullptr;
         }
-        return result;
-    }();
-    if (!strips.empty())
+    }
+    constexpr double b1875 = (2433282.42345905 - 75 * 365.242198781 - 2451545.0) / 365.25;
+    double zeta, z, theta;
+    get_Earth_precession_angles(0, b1875, zeta, z, theta);
+    const Point point = apply_precession_rotation(Point::from_ra_dec(ra, dec, 1), zeta, z, theta);
+    const double hours = std::fmod(std::atan2(-point.x, point.z) * 12 / _pi + 24, 24);
+    const double degrees = std::atan2(point.y, std::hypot(point.x, point.z)) * fiftyseven;
+    for (const auto& row : strips)
     {
-        constexpr double b1875 = (2433282.42345905 - 75 * 365.242198781 - 2451545.0) / 365.25;
-        double zeta, z, theta;
-        get_Earth_precession_angles(0, b1875, zeta, z, theta);
-        const Point point = apply_precession_rotation(Point::from_ra_dec(RA, Decl, 1), zeta, z, theta);
-        const double hours = std::fmod(std::atan2(-point.x, point.z) * 12 / _pi + 24, 24);
-        const double degrees = std::atan2(point.y, std::hypot(point.x, point.z)) * fiftyseven;
-        for (const auto& row : strips)
-        {
-            if (hours < row.first_hour || hours >= row.last_hour || degrees < row.minimum_declination) continue;
-            for (auto& constellation : constellations)
-                if ((constellation.vantage_name == "Sun" || is_reference_vantage(constellation.vantage_name))
-                    && !strcasecmp(constellation.abbrev.c_str(), row.abbreviation.c_str())) return &constellation;
-            break;
-        }
+        if (hours >= row.first_hour && hours < row.last_hour && degrees >= row.minimum_declination)
+            return row.abbreviation.c_str();
+    }
+    return nullptr;
+}
+
+Constellation *identify_cons_from_coords(double RA, double Decl)
+{
+    if (!std::isfinite(RA) || !std::isfinite(Decl) || std::abs(Decl) > half_pi) return nullptr;
+    if (const auto* abbreviation = reference_constellation_abbreviation(RA, Decl))
+    {
+        for (auto& constellation : constellations)
+            if ((constellation.vantage_name == "Sun" || is_reference_vantage(constellation.vantage_name)) &&
+                !strcasecmp(constellation.abbrev.c_str(), abbreviation)) return &constellation;
     }
     Constellation* result = nullptr;
     double best = 1e29;
@@ -493,10 +504,10 @@ void repair_missing_catalog_ids()
         star->alienorumid.clear();
         const double magnitude = star->apparent_magnitude;
         if (!std::isfinite(magnitude) || magnitude <= -31 || magnitude >= alienorum_magnitude_limit) continue;
-        auto* cons = alienorum_id_constellation(star);
-        if (!cons) continue;
+        const auto* constellation = reference_constellation_abbreviation(star->right_ascension, star->declination);
+        if (!constellation) continue;
         const std::string prefix = (catalog_id_variable(*star) ? "V" : std::to_string(static_cast<int>(magnitude)))
-            + std::string(1, get_color_code_from_temp(star->estimate_temperature())) + " " + cons->abbrev;
+            + std::string(1, get_color_code_from_temp(star->estimate_temperature())) + " " + constellation;
         bins[prefix].push_back(star);
         changed.insert(prefix);
     }

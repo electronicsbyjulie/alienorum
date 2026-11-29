@@ -74,6 +74,55 @@ TEST_F(ObjectSearchTest, TrappistShorthandResolvesHostAndPreservesPlanetSuffixes
     EXPECT_EQ(result.matches[0].address, planet);
 }
 
+TEST_F(ObjectSearchTest, LegacyWhiteDwarfDesignationTakesPriorityOverAnOverlappingGaiaAlias)
+{
+    auto* legacy = make_star("WD1330+643");
+    legacy->WD = "WD1330+643";
+    legacy->gaia_wd_name = "WDJ133215.94+640656.24";
+    auto* published = make_star("WD1328+648");
+    published->WD = "WD1328+648";
+    published->gaia_wd_name = "WDJ133001.17+643523.69";
+    published->add_catalog_alias("WD1330+6435");
+
+    const auto legacy_result = search_objects("WD 1330+643");
+    ASSERT_EQ(legacy_result.matches.size(), 1u);
+    EXPECT_EQ(legacy_result.matches.front().address, legacy);
+    const auto gaia_result = search_objects(published->gaia_wd_name);
+    ASSERT_EQ(gaia_result.matches.size(), 1u);
+    EXPECT_EQ(gaia_result.matches.front().address, published);
+}
+
+TEST_F(ObjectSearchTest, AdoptedPlanetLettersTakePriorityOverSourceLettersForEveryHostAlias)
+{
+    auto* host = make_star("82 Eridani");
+    host->HD = 20794;
+    host->HIP = 15510;
+    host->HR = 1008;
+    host->alienorumid = "4y Eri";
+    strcpy(host->Gliese, "GJ 139");
+    strcpy(host->Bonn_survey, "CP");
+    host->Bonn_survey_declination = -43;
+    host->Bonn_survey_sign = '-';
+    host->Bonn_survey_sequential = 354;
+    auto* inner = make_planet(host, "82 Eridani c");
+    inner->display_designation = inner->name;
+    inner->catalog_designation = "GJ139d";
+    auto* outer = make_planet(host, "82 Eridani d");
+    outer->display_designation = outer->name;
+    outer->catalog_designation = "HD 20794 f";
+
+    for (const char* host_name : {"82 Eridani", "GJ 139", "HD 20794", "HIP15510", "4y eri", "HR 1008", "CP-43 354"})
+    {
+        const std::string query = std::string(host_name) + " d";
+        SCOPED_TRACE(query);
+        const auto result = search_objects(query);
+        ASSERT_TRUE(result.exact);
+        ASSERT_EQ(result.matches.size(), 1u);
+        EXPECT_EQ(result.matches.front().address, outer);
+        EXPECT_EQ(find_object(query.c_str(), false, 9e29, 0), outer->seqno);
+    }
+}
+
 TEST_F(ObjectSearchTest, ExactNamesAndCatalogAliasesIgnoreCaseAndWhitespace)
 {
     Star* star = make_star("Tau Ceti");

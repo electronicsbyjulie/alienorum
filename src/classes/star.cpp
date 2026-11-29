@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <unordered_map>
@@ -141,6 +142,26 @@ std::string bonn_survey_key(const char* survey, int declination, unsigned int se
     return std::string(buf);
 }
 
+std::vector<std::string> Star::supplemental_catalog_numbers() const
+{
+    std::vector<std::string> numbers;
+    if (HR) numbers.push_back("HR " + std::to_string(HR));
+    if (SAO) numbers.push_back("SAO " + std::to_string(SAO));
+    if (SB9) numbers.push_back("SB9 " + std::to_string(SB9));
+    if (!CCDM.empty()) numbers.push_back("CCDM " + CCDM);
+    if (Bonn_survey_sequential)
+    {
+        const auto key = bonn_survey_key(Bonn_survey, Bonn_survey_declination, Bonn_survey_sequential, Bonn_survey_sign);
+        const auto separator = key.find(' ');
+        if (separator != std::string::npos)
+        {
+            numbers.push_back(key.substr(0, separator + 1) + std::to_string(Bonn_survey_sequential));
+            if (numbers.back() != key) numbers.push_back(key);
+        }
+    }
+    return numbers;
+}
+
 char Star::get_component()
 {
     if (!multisys) return 0;
@@ -242,7 +263,6 @@ std::string alienorum::wd_identifier_key(const std::string &identifier)
 
 namespace
 {
-    uint64_t published_wd_revision = 0;
     struct PublishedWdColor
     {
         std::string label, gaia, source;
@@ -262,115 +282,102 @@ namespace
         return key;
     }
 
-    const std::vector<PublishedWdColor> &published_wd_colors()
+    struct PublishedWdColors
     {
-        static const auto entries = []()
+        std::vector<PublishedWdColor> entries;
+        std::map<std::string, const PublishedWdColor*> index;
+        std::map<std::string, std::string> catalog_aliases;
+        uint64_t revision = 14695981039346656037ULL;
+    };
+
+    const PublishedWdColors *published_wd_colors()
+    {
+        static std::mutex mutex;
+        static std::unique_ptr<const PublishedWdColors> cached;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cached) return cached.get();
+
+        std::ifstream input("catalogs/WD_colors.dat");
+        if (!input) return nullptr;
+
+        auto colors = std::make_unique<PublishedWdColors>();
+        std::string line;
+        while (std::getline(input, line))
         {
-            std::vector<PublishedWdColor> result;
-            std::ifstream input("catalogs/WD_colors.dat");
-            std::string line;
-            uint64_t revision = 14695981039346656037ULL;
-            while (std::getline(input, line))
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            for (unsigned char c : line)
             {
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                for (unsigned char c : line)
-                {
-                    revision ^= c;
-                    revision *= 1099511628211ULL;
-                }
-                revision ^= '\n';
-                revision *= 1099511628211ULL;
-                if (line.empty() || line[0] == '#') continue;
-                PublishedWdColor entry;
-                std::string hex, alias;
-                std::istringstream row(line);
-                if (!(row >> entry.label >> entry.gaia >> hex >> entry.source)) continue;
-                if (hex.size() != 7 || hex[0] != '#') continue;
-                char *end = nullptr;
-                entry.rgb = std::strtoul(hex.c_str() + 1, &end, 16);
-                if (!end || *end) continue;
-                while (row >> alias)
-                {
-                    if (alias == "alternative" || alias.compare(0, 21, "unresolved_component=") == 0)
-                    {
-                        entry.selectable = false;
-                    }
-                    else if (alias.find('=') == std::string::npos) entry.aliases.push_back(alias);
-                }
-                result.push_back(entry);
+                colors->revision ^= c;
+                colors->revision *= 1099511628211ULL;
             }
-            published_wd_revision = revision;
-            return result;
-        }();
-        return entries;
+            colors->revision ^= '\n';
+            colors->revision *= 1099511628211ULL;
+            if (line.empty() || line[0] == '#') continue;
+            PublishedWdColor entry;
+            std::string hex, alias;
+            std::istringstream row(line);
+            if (!(row >> entry.label >> entry.gaia >> hex >> entry.source)) continue;
+            if (hex.size() != 7 || hex[0] != '#') continue;
+            char *end = nullptr;
+            entry.rgb = std::strtoul(hex.c_str() + 1, &end, 16);
+            if (!end || *end) continue;
+            while (row >> alias)
+            {
+                if (alias == "alternative" || alias.compare(0, 21, "unresolved_component=") == 0)
+                {
+                    entry.selectable = false;
+                }
+                else if (alias.find('=') == std::string::npos) entry.aliases.push_back(alias);
+            }
+            colors->entries.push_back(std::move(entry));
+        }
+        if (input.bad() || colors->entries.empty()) return nullptr;
+
+        for (const auto& entry : colors->entries)
+        {
+            if (!entry.selectable) continue;
+            const auto add_identity = [&](const std::string& identity)
+            {
+                const auto [found, inserted] = colors->index.emplace(wd_alias_key(identity), &entry);
+                if (!inserted && found->second && found->second->gaia != entry.gaia) found->second = nullptr;
+            };
+            for (const auto& alias : entry.aliases)
+            {
+                add_identity(alias);
+                const auto [found, inserted] = colors->catalog_aliases.emplace(wd_alias_key(alias), entry.gaia);
+                if (!inserted && found->second != entry.gaia) found->second.clear();
+            }
+            add_identity(entry.label);
+            add_identity(entry.gaia);
+        }
+        cached = std::move(colors);
+        return cached.get();
     }
 
-    const PublishedWdColor *published_wd_color_for(const std::string &identifier)
+    const PublishedWdColor *published_wd_color_for(const PublishedWdColors& colors, const std::string& identifier)
     {
-        static const auto index = []()
-        {
-            std::map<std::string, const PublishedWdColor*> result;
-            for (const auto &entry : published_wd_colors())
-            {
-                if (!entry.selectable)
-                {
-                    continue;
-                }
-                std::vector<std::string> aliases = entry.aliases;
-                aliases.push_back(entry.label);
-                aliases.push_back(entry.gaia);
-                for (const auto &alias : aliases)
-                {
-                    const std::string key = wd_alias_key(alias);
-                    const auto found = result.find(key);
-                    if (found == result.end())
-                    {
-                        result[key] = &entry;
-                    }
-                    else if (!found->second || found->second->gaia != entry.gaia)
-                    {
-                        result[key] = nullptr;
-                    }
-                }
-            }
-            return result;
-        }();
-        const auto found = index.find(wd_alias_key(identifier));
-        return found == index.end() ? nullptr : found->second;
+        const auto found = colors.index.find(wd_alias_key(identifier));
+        return found == colors.index.end() ? nullptr : found->second;
     }
 }
 
 uint64_t alienorum::wd_color_data_revision()
 {
-    published_wd_colors();
-    return published_wd_revision;
+    const auto* colors = published_wd_colors();
+    return colors ? colors->revision : 0;
 }
 
 std::string alienorum::wd_color_gaia_identifier(const std::string &identifier, bool catalog_alias_only)
 {
     if (identifier.empty()) return "";
+    const auto* colors = published_wd_colors();
+    if (!colors) return "";
     if (catalog_alias_only)
     {
-        static const auto aliases = []()
-        {
-            std::map<std::string, std::string> result;
-            for (const auto& entry : published_wd_colors())
-            {
-                if (!entry.selectable) continue;
-                for (const auto& alias : entry.aliases)
-                {
-                    const std::string key = wd_alias_key(alias);
-                    const auto found = result.find(key);
-                    if (found == result.end()) result[key] = entry.gaia;
-                    else if (found->second != entry.gaia) found->second.clear();
-                }
-            }
-            return result;
-        }();
-        const auto found = aliases.find(wd_alias_key(identifier));
-        return found == aliases.end() ? "" : found->second;
+        const auto found = colors->catalog_aliases.find(wd_alias_key(identifier));
+        return found == colors->catalog_aliases.end() ? "" : found->second;
     }
-    const auto *entry = published_wd_color_for(identifier);
+    const auto *entry = published_wd_color_for(*colors, identifier);
     return entry ? entry->gaia : "";
 }
 
@@ -378,8 +385,10 @@ int alienorum::associate_wd_color_identifiers(CelestialObject **objects)
 {
     int linked = 0, unmatched = 0, conflicts = 0;
     if (!objects) return linked;
+    const auto* colors = published_wd_colors();
+    if (!colors) return linked;
     std::map<std::string, std::vector<Star*>> identities;
-    for (const auto &entry : published_wd_colors())
+    for (const auto &entry : colors->entries)
     {
         if (!entry.selectable) continue;
         identities[wd_alias_key(entry.gaia)];
@@ -399,7 +408,7 @@ int alienorum::associate_wd_color_identifiers(CelestialObject **objects)
             }
         }
     }
-    for (const auto &entry : published_wd_colors())
+    for (const auto &entry : colors->entries)
     {
         if (!entry.selectable) continue;
         Star *match = nullptr;
@@ -448,10 +457,11 @@ int alienorum::associate_wd_color_identifiers(CelestialObject **objects)
 bool Star::apply_published_wd_color()
 {
     if (WD.empty() && gaia_wd_name.empty()) return false;
-    const uint64_t revision = wd_color_data_revision();
-    if (wd_color_valid && wd_color_revision == revision) return true;
+    const auto* colors = published_wd_colors();
+    if (!colors) return false;
+    if (wd_color_valid && wd_color_revision == colors->revision) return true;
     wd_color_valid = false;
-    const auto *entry = published_wd_color_for(!gaia_wd_name.empty() ? gaia_wd_name : WD);
+    const auto *entry = published_wd_color_for(*colors, !gaia_wd_name.empty() ? gaia_wd_name : WD);
     if (!entry)
     {
         return false;
@@ -460,7 +470,7 @@ bool Star::apply_published_wd_color()
     wd_color_green = (entry->rgb >> 8) & 0xff;
     wd_color_blue = entry->rgb & 0xff;
     wd_color_source = entry->source;
-    wd_color_revision = revision;
+    wd_color_revision = colors->revision;
     wd_color_valid = true;
     return true;
 }

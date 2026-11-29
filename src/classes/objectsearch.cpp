@@ -98,13 +98,13 @@ namespace
             for (const std::string& alias : {star.local_name, std::string(star.Bayer), std::string(star.Flamsteed),
                 std::string(star.Gliese), star.alienorumid, star.WD, star.gaia_wd_name, star.CCDM})
                 add_identity(names, alias);
-            for (const auto& identifier : {std::make_pair("HD", star.HD), std::make_pair("HIP", star.HIP),
-                std::make_pair("HR", star.HR), std::make_pair("SAO", star.SAO), std::make_pair("SB9", star.SB9)})
+            for (const auto& identifier : {std::make_pair("HD", star.HD), std::make_pair("HIP", star.HIP)})
             {
                 if (!identifier.second) continue;
                 const std::string base = std::string(identifier.first) + std::to_string(identifier.second);
                 add_designation(base);
             }
+            for (const auto& number : star.supplemental_catalog_numbers()) add_designation(number);
             // Include full Greek names and numbered Bayer forms even if the stored label is abbreviated.
             const int letter = star.BayerGrkno >= 100 ? (star.BayerGrkno - 100) / 10 : star.BayerGrkno;
             const std::string number = star.BayerGrkno >= 100 ? std::to_string(star.BayerGrkno % 10) : "";
@@ -148,7 +148,13 @@ namespace
         if (object.typeclass() == class_planet || object.typeclass() == class_moon)
         {
             const auto& planet = static_cast<const Planet&>(object);
-            add_identity(names, planet.catalog_designation);
+            // Source catalogs can assign different letters to planets in the same system.
+            const auto& source = planet.catalog_designation;
+            const bool source_has_letter = source.size() >= 2 && source.back() >= 'b' && source.back() <= 'z' &&
+                (std::isspace(static_cast<unsigned char>(source[source.size() - 2])) ||
+                std::isdigit(static_cast<unsigned char>(source[source.size() - 2])));
+            if (planet.display_designation.empty() || !source_has_letter ||
+                source.back() == planet.display_designation.back()) add_identity(names, source);
             add_identity(names, planet.display_designation);
             // A published host alias plus a planet suffix identifies the same planet.
             const auto& raw_designation = !planet.display_designation.empty() ? planet.display_designation : planet.origname;
@@ -311,6 +317,19 @@ ObjectSearchResponse alienorum::search_objects(const std::string& query, size_t 
         }
         if (std::find(names.begin(), names.end(), key) != names.end()) response.matches.push_back(describe(*cels[i]));
         records.push_back({i, std::move(names)});
+    }
+    const std::string wd = wd_identifier_key(query);
+    if (!wd.empty() && wd.compare(0, 3, "WDJ") != 0)
+    {
+        const auto canonical = [&](const ObjectSearchMatch& match)
+        {
+            return match.address->typeclass() == class_star &&
+                wd_identifier_key(static_cast<const Star*>(match.address)->WD) == wd;
+        };
+        // A B1950 designation takes priority over a color catalog's overlapping J2000 label.
+        if (std::any_of(response.matches.begin(), response.matches.end(), canonical))
+            response.matches.erase(std::remove_if(response.matches.begin(), response.matches.end(),
+                [&](const auto& match) { return !canonical(match); }), response.matches.end());
     }
     if (key.size() < OBJECT_SEARCH_MIN_QUERY_LENGTH && !short_names.count(key))
     {
