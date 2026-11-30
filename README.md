@@ -60,7 +60,7 @@ MSYS2 (Run in MINGW64 environment):
 * Ability to add fictional planets, moons, and spacecraft, including an orbital resonance calculator;
 * Generation of fictional stellar neighborhoods in the Milky Way and in other galaxies, with optional planets, moons, and open clusters;
 * Stellar proper motions, orbits, and variability;
-* Internal star numbering system based on magnitude and color;
+* Internal star IDs based on magnitude, color, and constellation;
 * Each edited universe is saved to portable files that can be edited to customize each object;
 * Multiple universes may be loaded together, each generated universe preserving its stars and related objects in its own separate save files;
 * Ability to load SSC files for cross-application compatibility;
@@ -105,13 +105,13 @@ To stop spaceflight, press X.
 
 ## Alienorum IDs
 
-This project uses an internal star catalog, Soles Alienorum, literally "alien suns", with its own format for internal IDs. It is based on magnitude (brightness), color, and constellation. For example, Betelgeuse is 0r Ori - read that as "zero-red Orionis" - and Vega is 0c Lyr, or "zero-cyan Lyrae". Both are magnitude zero stars so they start with a zero. Tau Ceti is 3y Cet ("three-yellow Ceti") because it is the only yellow magnitude 3 star in the constellation Cetus. When more than one star in a constellaation fits the same magnitude number and color, we add a sequence number, such as 5r Cen 12, the twelfth magnitude 5 red star in Centaurus. Sequence numbers count stars by decreasing brightness, so for example 4y Per 1 is the brightest fourth magnitude yellow star in Perseus.
+This project uses an internal star catalog, Soles Alienorum, literally "alien suns", with its own format for internal IDs. It is based on magnitude (brightness), color, and constellation. For example, Betelgeuse is 0r Ori - read that as "zero-red Orionis" - and Vega is -1c Lyr, or "minus-one-cyan Lyrae". The catalog uses the Gaia magnitude when available and rounds down to a whole number. Tau Ceti is 3y Cet ("three-yellow Ceti") because it is the only yellow magnitude 3 primary in the constellation Cetus.
 
-Published sequence numbers are permanent. The exoplanet catalog can add stars for their planets, and Alienorum IDs come from Soles Alienorum.
+When more than one primary star in a constellation has the same magnitude number and color, each gets a short code starting with x, such as 5r Hya x4. The code is made from the star's Gaia number and catalog aliases, with extra hexadecimal digits added if two codes would be the same. Once published in Soles Alienorum, an ID with an x code is permanent. Companions share their primary's ID with their own component letter at the end.
 
 The colors are b for blue, c cyan, w white, y yellow, o orange, r red, and p purple. Brown dwarfs are called purple in this system because their actual colors range from pink to deep violet, due to sodium and potassium in their atmospheres that absorb most of the stars' light, letting through wavelengths that we see as purplish.
 
-Variable stars have V instead of a magnitude number, since they can't always be neatly categorized by magnitude. A good example is Mira, Vr Cet 2, where the sequence number is ordered by right ascension instead of by magnitude. Vr Cet 1 is a faint naked eye star also known as 36 G. Ceti.
+Some variable stars have V instead of a magnitude number, since they can't always be neatly categorized by magnitude. A good example is Mira, Vr Cet xb.
 
 The Sun has an AlienorumID, unlike most star catalogs that either omit it or just call it Sun. In Soles Alienorum its ID is simply -26. No other object in our sky has a magnitude anywhere near -26 (if it did, the Earth would cook), so no color letter is necessary, and the Sun is not a member of any constellation from Earth's point of view.
 
@@ -193,17 +193,17 @@ Use Ctrl+P or Object > Populate Region... to generate a fictional stellar neighb
 
 For worlds without supplied texture maps, Alienorum generates fictional maps. The editor's texture controls include a Save button to write map images to `maps/`, a Reload button to reload existing map files, an Update button to regenerate maps using the current settings, and a Regenerate button to choose a new random seed and regenerate them. Reseed resets the random seed back to the object's default. Map Height controls the generated map resolution. Allow generation and saving to finish before copying map files.
 
-Press U, or choose File > Save universe files, to save additions and edits to `default.univ` in the application's working directory. Choose File > Save Universe As… to write a named `.univ` file. Both commands save the same kinds of objects.
+Press U, or choose File > Save universe files, to save additions and edits to `default.univ` in the application's working directory. Alienorum also saves to `default.univ` when you quit normally after the catalogs have loaded. Press Ctrl+U, or choose File > Save Universe As…, to write a named `.univ` file in a folder of your choice. Both commands save the same kinds of objects.
 
 * Edits to catalog objects and additions within real (not generated) star systems are stored directly in the `.univ` file.
 * Each distinct generated stellar population is saved in a compact `.dat` star catalog and a companion `.json` file containing its associated objects such as planets and moons. Their filenames include a universe identifier, the galaxy name, catalog prefix, and population's anchor-star name.
-* When companion files are in use, the `.univ` file references their `.json` files, which in turn reference the `.dat` catalogs. Keep the files together when moving a saved universe.
+* When companion files are in use, they are saved in the same folder as the `.univ` file. Keep the `.univ`, `.json`, and `.dat` files together when moving a saved universe.
 
 Press F2, or choose File > Load Default Universe, to load `default.univ`. If that file is absent, F2 opens the older `universe.json`. You can press F2 during startup, and the saved universe opens as soon as catalog loading finishes. To choose another saved universe, press F4 or choose File > Load Universe and select a `.univ` file, a legacy universe JSON, or a population's companion file. You can also load a universe at startup, for example `./bin/alienorum load my_universe.univ`. Loading another universe file merges its objects into the current session. Distinct star populations generated with the Ctrl+P dialog retain their own separate companion files when saved together.
 
-Pressing U after loading a named universe still writes `default.univ` and its companions. Use **Save Universe As…** to update a named universe. The first save after upgrading leaves the older `universe.json` in place.
+Pressing U after loading a named universe still writes `default.univ` and its companions. Use **Save Universe As…** to update a named universe. If you ahve used a previous version of Alienorum, saving to `default.univ` leaves the older `universe.json` in place.
 
-Object properties not exposed in the editor can be changed in the appropriate JSON file. Make sure the JSON stays valid; there are programs and websites that can check it. Then reload the file to apply external edits. Generated stellar populations are stored in `.dat` catalogs since they would make the files too big if stored as JSON.
+Object properties not exposed in the editor can be changed in the `.univ` file or the appropriate companion `.json` file. The `.univ` file is also in JSON format. Make sure the JSON stays valid; there are programs and websites that can check it. Then reload the file to apply external edits. Generated stars are stored in `.dat` catalogs since they would make the files too big if stored as JSON.
 
 
 ## Editing user.json
