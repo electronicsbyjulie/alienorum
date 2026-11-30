@@ -460,6 +460,69 @@ TEST_F(AppInteractionEvents, SystemViewVisitsAnObjectAfterTwoStationarySceneClic
     EXPECT_EQ(view_mode, vm_horizon);
 }
 
+TEST_F(AppInteractionEvents, SystemViewDoubleClickWorksDuringScrollSettling)
+{
+    auto* host = make_star("System view host");
+    auto* target = make_planet(host, "Click target below the menu");
+    host->cenobj = target->cenobj = host;
+    constexpr float offset = 20;
+    target->drawnx = 300;
+    target->drawny = 200;
+    target->drawnxmin = 292;
+    target->drawnxmax = 308;
+    target->drawnymin = 192;
+    target->drawnymax = 208;
+    double magnitudes[] = {1, 3};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(whereami, host->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(host));
+    set(view_mode, vm_system);
+    set(trackidx, -1);
+    set(selected, -1);
+    set(dragging, true);
+    set(dragged, true);
+    set(menu_clicked, false);
+    set(mouse_over_menu, false);
+    set(is_mouse_over_window, false);
+    set(is_click, false);
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(zoom, 1.0);
+    set(global_brightness, default_brightness);
+    invalidate_frame_objects();
+
+    SystemViewClicks clicks;
+    auto& io = ImGui::GetIO();
+    const auto click = [&](bool move_while_pressed)
+    {
+        io.AddMousePosEvent(300, 200 + offset);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame(false);
+        if (move_while_pressed)
+        {
+            io.AddMousePosEvent(304, 200 + offset);
+            frame(false);
+            io.AddMousePosEvent(300, 200 + offset);
+            frame(false);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        ImGui::NewFrame();
+        EXPECT_TRUE(io.MouseReleased[ImGuiMouseButton_Left]);
+        clicks.update(io, offset);
+        ImGui::EndFrame();
+    };
+
+    click(false);
+    EXPECT_EQ(selected, target->seqno);
+    click(true);
+    EXPECT_EQ(whereami, host->seqno);
+    click(false);
+    EXPECT_EQ(whereami, host->seqno);
+    click(false);
+    EXPECT_EQ(whereami, target->seqno);
+    EXPECT_EQ(view_mode, vm_horizon);
+}
+
 TEST_F(AppInteractionEvents, ObjectSearchMenuFocusesTheStatusTextbox)
 {
     make_star();

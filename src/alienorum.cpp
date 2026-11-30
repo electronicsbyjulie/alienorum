@@ -856,31 +856,29 @@ int main (int argc, char** argv)
             draw_ssc_import_window(io);
             draw_universe_save_progress(io);
 
-            int system_click_target = -1;
-            bool show_scene_cursor = false;
+            const bool scene_mouse = scene_accepts_mouse(io);
+            const bool show_scene_cursor = scene_mouse && !dragging
+                && !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !ImGui::IsMouseDown(2);
             is_click = false;
-            if (scene_accepts_mouse(io) && !dragging)
+            if (view_mode == vm_system)
             {
-                is_click = io.MouseReleased[0];
-                // if (is_click) std::cout << "CLICK! Last click = " << (simnow - last_click) << " seconds ago." << std::endl;
-                if (is_click && (simnow - last_click) < (frame_dur*2 + 0.2) && distance(last_click_pos, io.MousePos) < 3)
-                {
-                    is_dbl_click = true;
-                }
-                if (is_click)
-                {
-                    last_click = simnow;
-                    last_click_pos = io.MousePos;
-                }
-                show_scene_cursor = !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !ImGui::IsMouseDown(2);
-                const int clicked_object = identify_object_under_cursor(io, scene_offset);
-                if (view_mode == vm_system) system_click_target = clicked_object;
+                system_view_clicks.update(io, scene_offset);
             }
-
-            if (view_mode != vm_system) system_view_clicks.previous = -1;
-            else if (io.MouseReleased[ImGuiMouseButton_Left])
+            else
             {
-                system_view_clicks.release(system_click_target, io);
+                system_view_clicks.previous = -1;
+                if (scene_mouse && !dragging)
+                {
+                    is_click = io.MouseReleased[0];
+                    if (is_click)
+                    {
+                        is_dbl_click = (simnow - last_click) < (frame_dur*2 + 0.2)
+                            && distance(last_click_pos, io.MousePos) < 3;
+                        last_click = simnow;
+                        last_click_pos = io.MousePos;
+                    }
+                    identify_object_under_cursor(io, scene_offset);
+                }
             }
 
             if (is_dbl_click && is_surface_map_view(view_mode) && whereami >= 0)
@@ -942,7 +940,15 @@ int main (int argc, char** argv)
             else if (is_mouse_down && scene_accepts_mouse(io) && !was_mouse_down) draggable = true;
             else if (!is_mouse_down) dragging = draggable = false;
 
-            if (draggable && (fabs(io.MousePos.x - lmx) >= mouse_drag_threshold || fabs(io.MousePos.y - lmy) >= mouse_drag_threshold)) dragging = true;
+            if (view_mode == vm_system)
+            {
+                dragging = draggable && trackidx < 0
+                    && (ImGui::IsMouseDragging(ImGuiMouseButton_Left, mouse_drag_threshold)
+                        || ImGui::IsMouseDragging(ImGuiMouseButton_Right, mouse_drag_threshold)
+                        || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, mouse_drag_threshold));
+            }
+            else if (draggable && (fabs(io.MousePos.x - lmx) >= mouse_drag_threshold || fabs(io.MousePos.y - lmy) >= mouse_drag_threshold))
+                dragging = true;
             if (!draggable) dragging = false;
             if (dragging) pan_with_crosshairs(io);
 

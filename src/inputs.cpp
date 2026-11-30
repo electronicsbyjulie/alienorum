@@ -188,6 +188,7 @@ int identify_object_under_cursor(ImGuiIO& io, float scene_offset)
     obj_magn_under_cursor = 1e9;
     int threshold = circle_size*1.3;
     bool lsysonly = (view_mode == vm_system);
+    const bool selecting = is_click && (lsysonly || !dragged);
     int cursor_source = -1;
     double cursor_distance_squared = 0;
     int cursor_priority = -1;
@@ -261,7 +262,7 @@ int identify_object_under_cursor(ImGuiIO& io, float scene_offset)
         }
     }
 
-    if (cursor_source >= 0 && is_click && !dragged)
+    if (cursor_source >= 0 && selecting)
     {
         selected = is_an_obj_under_cursor;
         selected_locale = nullptr;
@@ -300,7 +301,7 @@ int identify_object_under_cursor(ImGuiIO& io, float scene_offset)
                 selected = -1;
             }
         }
-        else if (is_click && !dragged)
+        else if (selecting)
         {
             selected = -1;
         }
@@ -311,6 +312,18 @@ int identify_object_under_cursor(ImGuiIO& io, float scene_offset)
 bool scene_accepts_mouse(const ImGuiIO& io)
 {
     return !menu_clicked && !is_mouse_over_window && !mouse_over_menu && !io.WantCaptureMouse;
+}
+
+void SystemViewClicks::update(ImGuiIO& io, float scene_offset)
+{
+    const bool released = io.MouseReleased[ImGuiMouseButton_Left];
+    const bool over_scene = scene_accepts_mouse(io);
+    // Scroll rendering can remain in motion after the wheel stops. Only pointer travel
+    // since the button press turns a System View release into a drag.
+    is_click = released && over_scene
+        && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < mouse_drag_threshold * mouse_drag_threshold;
+    const int target = over_scene ? identify_object_under_cursor(io, scene_offset) : -1;
+    if (released) release(target, io);
 }
 
 void SystemViewClicks::release(int target, const ImGuiIO& io)
@@ -324,8 +337,13 @@ void SystemViewClicks::release(int target, const ImGuiIO& io)
     released_at = now;
     if (pair)
     {
+        selected = target;
         process_key_cmd_char('o');
-        view_mode = vm_horizon;
+        if (observer_supports_view(vm_horizon))
+        {
+            view_mode = vm_horizon;
+            set_viewer_location_and_plane();
+        }
     }
 }
 

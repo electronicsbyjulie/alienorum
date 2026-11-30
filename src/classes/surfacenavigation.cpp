@@ -121,11 +121,12 @@ SurfaceSampler::SurfaceSampler(Planet *body, Map *surface, SurfaceBiomes &noise,
       bound(SurfaceBiomes::angular_bound(world_radius, displacement))
 {
     const double pressure = planet ? planet->get_surface_pressure() : 0;
-    const double inverse_boil = 1.0 / (water_freezing + 100.0)
-        - (8.314 / 40660.0) * std::log(std::max(1.0, pressure) / 1.0e5);
-    const double boiling = inverse_boil > 0 ? std::min(647.096, 1.0 / inverse_boil) : 647.096;
-    favorable = planet && pressure >= 150 && planet->estimate_surface_temperature() < boiling;
-    biomes = planet && map && uses_rocky_map(planet->type) && favorable
+    favorable = planet && pressure >= 150 && planet->estimate_surface_temperature() < surface_boiling_k(pressure);
+    // Generated material tags come from local climate and can report liquid even
+    // when the global mean is above the boiling point.
+    const bool mapped_water = planet && planet->has_water && pressure >= 611.657
+        && map && map->procedurally_generated;
+    biomes = planet && map && uses_rocky_map(planet->type) && (favorable || mapped_water)
         && (planet->has_water || planet->vegetation_r || planet->vegetation_g || planet->vegetation_b);
     ocean = planet && (planet->type == waterworld || planet->type == hycean);
     water = ocean || (biomes && planet->has_water);
@@ -419,6 +420,7 @@ bool SurfaceSampler::water_sample(const std::pair<RGB3, SurfaceMaterial> &sample
     if (!water) return false;
     if (sample.second != SurfaceMaterial::unknown) return sample.second == SurfaceMaterial::water;
     if (ocean) return true;
+    if (!favorable) return false;
     return sample.first.b > .8 * sample.first.r && std::max(sample.first.b, sample.first.g) > 1.333 * sample.first.r
         && !vegetation_color(sample.first);
 }

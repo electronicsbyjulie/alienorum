@@ -17,6 +17,7 @@ struct SystemViewClicks
     int previous = -1;
     ImVec2 position;
     double released_at = 0;
+    void update(ImGuiIO& io, float scene_offset);
     void release(int target, const ImGuiIO& io);
 };
 void pan_with_crosshairs(ImGuiIO &io);

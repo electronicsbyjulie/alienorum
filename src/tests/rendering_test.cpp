@@ -35,6 +35,7 @@
 #include "../classes/precipitationcache.h"
 #include "../classes/pressurehaze.h"
 #include "../classes/surfacebiomes.h"
+#include "../classes/surfaceclimate.h"
 #include "../classes/surfacenavigation.h"
 #include "../classes/surfaceoptions.h"
 #include "../classes/scenerydraw.h"
@@ -5437,6 +5438,119 @@ TEST_F(RenderingRegressionTest, ShorelineShowsLandAndShimmeringSeaFromBothSides)
         EXPECT_GT(land, 100);
         ImGui::NewFrame();
     }
+}
+
+TEST_F(RenderingRegressionTest, MeissaFictionalMoonRendersWavesInACoolBasin)
+{
+    make_star("Sun");
+    auto* meissa = make_star("Meissa", .63397 * solar_mass);
+    meissa->HD = 36861;
+    strcpy(meissa->spectral_type, "O...");
+    meissa->BV_color = -.16;
+    meissa->UB_color = -1.03;
+    meissa->is_bv_observed = true;
+    meissa->apparent_magnitude = 3.54;
+    meissa->volumetric_mean_radius = 3.6751 * solar_radius;
+    meissa->absolute_magnitude = -4.39;
+    meissa->temperature = 0;
+    meissa->distance = 1257.5 * light_year;
+    meissa->right_ascension = (5 + 35 / 60.0 + 8.3 / 3600) * 15 * fiftyseventh;
+    meissa->declination = (9 + 56 / 60.0 + 3.0 / 3600) * fiftyseventh;
+    meissa->update_location(simnow);
+    meissa->cenobj = meissa;
+    auto hd = std::make_shared<std::vector<Star*>>(MAX_HD + 1, nullptr);
+    (*hd)[meissa->HD] = meissa;
+    restore.push_back([hd, previous = hdcache]() { hdcache = previous; });
+    hdcache = hd->data();
+    Star::load_main_seq_dat();
+    class Reader : public CatalogReader
+    {
+        public:
+        using CatalogReader::resolve_or_create_exostar;
+        using CatalogReader::add_exoplanet_from_row;
+    } reader;
+    ExoRow row;
+    row.hostname = "HD 36861 C";
+    row.pl_name = "HD 36861 Cb";
+    row.st_spectype = "F8V";
+    row.st_teff = 6146;
+    row.st_mass = 1.166;
+    row.st_rad = 2.943;
+    row.st_age = .005;
+    row.sy_dist = 413.939;
+    row.sy_vmag = 10.72;
+    row.ra = 83.78400438;
+    row.dec = 9.926232412;
+    row.pl_orbsmax = 155;
+    row.pl_orbper = 643000;
+    row.pl_bmassj = 40;
+    row.pl_bmasse = 12713.13626;
+    row.catalog_candidate = true;
+    bool added = false;
+    ASSERT_EQ(reader.resolve_or_create_exostar(row, false, &added), meissa);
+    std::map<int, std::vector<int>> planets;
+    unsigned int count = 0;
+    ASSERT_TRUE(reader.add_exoplanet_from_row(row, meissa, planets, count));
+    auto* planet = static_cast<Planet*>(cels[ncelobjs - 1]);
+
+    std::mt19937_64 random(planet->texture_seed());
+    auto moons = planet->generate_fictional_moons(random);
+    ASSERT_GT(moons.size(), 2u);
+    auto* moon = moons[2].get();
+    ASSERT_TRUE(append_cel(moon));
+    moons[2].release();
+    moon->ignore_map_files = moon->looked_for_maps = true;
+    moon->fictitious_map_height = 128;
+    set(randomize_txgen, true);
+    set(objedtwnd, false);
+    set(show_taucalc, false);
+    load_textures(moon);
+    ASSERT_TRUE(moon->surf_map && moon->surf_map->is_complete());
+    ASSERT_GT(moon->estimate_surface_temperature(), surface_boiling_k(moon->get_surface_pressure()));
+
+    std::optional<std::array<double, 4>> sea;
+    auto* map = moon->surf_map;
+    for (unsigned long y = 1; y + 1 < map->get_height() && !sea; ++y)
+    {
+        for (unsigned long x = 1; x + 1 < map->get_width() && !sea; ++x)
+        {
+            if (map->surface_pixel(x, y).second == SurfaceMaterial::water
+                && map->surface_pixel(x - 1, y).second == SurfaceMaterial::water
+                && map->surface_pixel(x + 1, y).second == SurfaceMaterial::water
+                && map->surface_pixel(x, y - 1).second == SurfaceMaterial::water
+                && map->surface_pixel(x, y + 1).second == SurfaceMaterial::water)
+                sea = map->surface_pixel_bounds(x, y);
+        }
+    }
+    ASSERT_TRUE(sea);
+    set(viewer_lat, ((*sea)[0] + (*sea)[1]) * .5);
+    set(viewer_lon, ((*sea)[2] + (*sea)[3]) * .5);
+    SurfaceBiomes field(moon->seqno);
+    SurfaceSampler sampler(moon, map, field, moon->get_equatorial_radius(), shore_displacement);
+    ASSERT_TRUE(sampler.sample(viewer_lat, viewer_lon).water);
+
+    std::vector<double> magnitudes(ncelobjs, 10);
+    set(vmag_cache, magnitudes.data());
+    set(mycenobj, static_cast<CelestialObject*>(meissa));
+    set(whereami, moon->seqno);
+    set(view_mode, vm_horizon);
+    set(here, moon->location);
+    set(viewer_eye_height, 1.75);
+    set(altitude, -.35);
+    set(show_clouds, false);
+    set(show_terrain, true);
+    set(luminous_flux, 4e10);
+    find_horizon();
+    draw_horizon();
+    const auto wave = horizon_water_stats();
+    EXPECT_GT(wave.uniform_water_points + wave.samples, 0u);
+    const auto first = render();
+    ImGui::NewFrame();
+    ImGui::GetCurrentContext()->Time += .75;
+    find_horizon();
+    draw_horizon();
+    EXPECT_GT(image_difference(render(), first), 0);
+    ImGui::NewFrame();
 }
 
 TEST_F(RenderingRegressionTest, RaisedCoastalTerrainCannotPaintWaterAboveSeaLevel)
