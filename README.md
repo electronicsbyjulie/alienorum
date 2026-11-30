@@ -107,7 +107,7 @@ To stop spaceflight, press X.
 
 This project uses an internal star catalog, Soles Alienorum, literally "alien suns", with its own format for internal IDs. It is based on magnitude (brightness), color, and constellation. For example, Betelgeuse is 0r Ori - read that as "zero-red Orionis" - and Vega is -1c Lyr, or "minus-one-cyan Lyrae". The catalog uses the Gaia magnitude when available and rounds down to a whole number. Tau Ceti is 3y Cet ("three-yellow Ceti") because it is the only yellow magnitude 3 primary in the constellation Cetus.
 
-When more than one primary star in a constellation has the same magnitude number and color, each gets a short code starting with x, such as 5r Hya x4. The code is made from the star's Gaia number and catalog aliases, with extra hexadecimal digits added if two codes would be the same. Once published in Soles Alienorum, an ID with an x code is permanent. Companions share their primary's ID with their own component letter at the end.
+When more than one primary star in a constellation has the same magnitude number and color, each gets a short code starting with x, such as 5r Hya x4. The code is hashed from the star's Gaia number and catalog aliases, with extra hexadecimal digits added if two codes would be the same. Once published in Soles Alienorum, an ID with an x code is permanent. Companions share their primary's ID with their own component letter at the end.
 
 The colors are b for blue, c cyan, w white, y yellow, o orange, r red, and p purple. Brown dwarfs are called purple in this system because their actual colors range from pink to deep violet, due to sodium and potassium in their atmospheres that absorb most of the stars' light, letting through wavelengths that we see as purplish.
 

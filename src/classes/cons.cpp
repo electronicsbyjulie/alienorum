@@ -9,7 +9,6 @@
 #include "cat.h"
 #include "cons.h"
 #include "serial.h"
-#include "browncatalog.h"
 
 int num_reg_cons = 0;
 std::vector<Constellation> constellations;
@@ -380,56 +379,6 @@ char get_color_code_from_temp(double tempK)
     return 'r';
 }
 
-static Constellation* alienorum_id_constellation(Star* star)
-{
-    auto* cons = identify_cons_of_star(star);
-    if (!cons) return nullptr;
-    // Serpens Caput and Serpens Cauda share one sequence.
-    std::string base = cons->abbrev;
-    while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back()))) base.pop_back();
-    if (base != cons->abbrev)
-    {
-        for (auto& candidate : constellations) if (candidate.abbrev == base) return &candidate;
-    }
-    return cons;
-}
-
-void alienorum::assign_purple_catalog_ids()
-{
-    if (constellations.empty()) return;
-    std::map<std::pair<int, std::string>, std::vector<Star*>> bins;
-    for (int i = 1; cels[i]; ++i)
-    {
-        if (cels[i]->typeclass() != class_star) continue;
-        auto* star = static_cast<Star*>(cels[i]);
-        if (!star->alienorumid.empty() || !purple_catalog_primary(*star)) continue;
-        const auto* cons = alienorum_id_constellation(star);
-        if (!cons) continue;
-        bins[{static_cast<int>(star->apparent_magnitude), cons->abbrev}].push_back(star);
-    }
-    for (auto& [bin, stars] : bins)
-    {
-        const auto [magnitude, constellation] = bin;
-        std::sort(stars.begin(), stars.end(), [](const Star* a, const Star* b)
-        {
-            if (a->apparent_magnitude != b->apparent_magnitude) return a->apparent_magnitude < b->apparent_magnitude;
-            if (a->right_ascension != b->right_ascension) return a->right_ascension < b->right_ascension;
-            return std::strcmp(a->name, b->name) < 0;
-        });
-        for (size_t i = 0; i < stars.size(); ++i)
-        {
-            auto* star = stars[i];
-            star->alienorumid = std::to_string(magnitude) + "p " + constellation + " " + std::to_string(i + 1);
-            if (!star->multisys) continue;
-            for (char component = 'B'; component <= 'Z'; ++component)
-            {
-                auto* member = star->multisys->get_member(component);
-                if (member && member->alienorumid.empty()) member->alienorumid = star->alienorumid + " " + component;
-            }
-        }
-    }
-}
-
 void assign_catalog_component_ids(Star& primary)
 {
     if (!primary.multisys || primary.get_component() != 'A') return;
@@ -443,24 +392,6 @@ void assign_catalog_component_ids(Star& primary)
     }
 }
 
-static void number_catalog_id_bin(const std::string& prefix, const std::vector<Star*>& stars)
-{
-    for (size_t i = 0; i < stars.size(); ++i)
-    {
-        auto* star = stars[i];
-        star->alienorumid = prefix;
-        if (!prefix.empty() && (prefix.front() == 'V' || stars.size() > 1))
-            star->alienorumid += " " + std::to_string(i + 1);
-        assign_catalog_component_ids(*star);
-    }
-}
-
-static bool catalog_ra_order(const Star* a, const Star* b)
-{
-    if (a->right_ascension != b->right_ascension) return a->right_ascension < b->right_ascension;
-    return strcmp(a->name, b->name) < 0;
-}
-
 Star* catalog_id_primary(Star& star)
 {
     if (star.get_component() > 'A')
@@ -469,22 +400,6 @@ Star* catalog_id_primary(Star& star)
         if (primary && !primary->deleted) return primary;
     }
     return &star;
-}
-
-static bool catalog_id_variable(const Star& star)
-{
-    return star.variability_period && !star.is_eclipsing_binary &&
-        fabs(star.maxmag - star.minmag) > .5;
-}
-
-static void sort_catalog_id_bin(std::vector<Star*>& stars, bool variable)
-{
-    std::sort(stars.begin(), stars.end(), [variable](const Star* a, const Star* b)
-    {
-        if (!variable && a->apparent_magnitude != b->apparent_magnitude)
-            return a->apparent_magnitude < b->apparent_magnitude;
-        return catalog_ra_order(a, b);
-    });
 }
 
 void restore_catalog_component_ids()
@@ -501,79 +416,6 @@ void restore_catalog_component_ids()
     }
 }
 
-ConsBins fill_alienorum_ids()
-{
-    ConsBins bins;
-    finalize_brown_catalog();
-    // The standalone cross-reference generator owns allocation once hashed IDs are present.
-    for (int i = 0; cels[i]; ++i)
-    {
-        if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
-        const auto& id = static_cast<Star*>(cels[i])->alienorumid;
-        if (!has_catalog_hash(id) || !valid_alienorum_id(id)) continue;
-        restore_catalog_component_ids();
-        return bins;
-    }
-    constexpr int variable_bin = -31;
-    for (int i = 0; cels[i]; ++i)
-    {
-        if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
-        auto* star = static_cast<Star*>(cels[i]);
-        if (star->declination >= _pi) star->declination -= _pi * 2;
-        if (catalog_id_primary(*star) != star) continue;
-        if (star->seqno == 0)
-        {
-            if (is_catalog_sun(*star)) star->alienorumid = "-26";
-            continue;
-        }
-        if (purple_catalog_id(star->alienorumid)) continue;
-
-        auto* cons = alienorum_id_constellation(star);
-        if (!cons) continue;
-        const double magnitude = star->apparent_magnitude;
-        int bin = std::isfinite(magnitude) && magnitude > -31 && magnitude < 51
-            ? static_cast<int>(magnitude) : 20;
-        if (bin < alienorum_magnitude_limit && catalog_id_variable(*star)) bin = variable_bin;
-        const auto& parameters = star->stellar_parameters;
-        const auto measurement = parameters.find("pastel_temperature");
-        const int lower = measurement == parameters.end() ? 0 : measurement->value("lower_k", 0);
-        const int upper = measurement == parameters.end() ? 0 : measurement->value("upper_k", 0);
-        const char color = CatalogReader::stellar_catalog_color(star->spectral_type[0], lower, upper,
-            get_color_code_from_temp(star->estimate_temperature()));
-        bins[cons][bin][color].push_back(star);
-    }
-
-    for (auto& [cons, magnitudes] : bins)
-    {
-        for (auto& [magnitude, colors] : magnitudes)
-        {
-            const bool variable = magnitude == variable_bin;
-            for (auto& [color, stars] : colors)
-            {
-                // Catalog coverage ends before magnitude 10.
-                if (magnitude >= alienorum_magnitude_limit)
-                {
-                    for (auto* star : stars)
-                    {
-                        star->alienorumid.clear();
-                        if (!star->multisys) continue;
-                        for (char slot = 'B'; slot <= 'Z'; ++slot)
-                        {
-                            auto* companion = star->multisys->get_member(slot);
-                            if (companion) companion->alienorumid.clear();
-                        }
-                    }
-                    continue;
-                }
-                sort_catalog_id_bin(stars, variable);
-                const std::string prefix = (variable ? "V" : std::to_string(magnitude))
-                    + std::string(1, color) + " " + cons->abbrev;
-                number_catalog_id_bin(prefix, stars);
-            }
-        }
-    }
-    return bins;
-}
 bool is_reference_vantage(const std::string& name)
 {
     if (name.empty()) return true;

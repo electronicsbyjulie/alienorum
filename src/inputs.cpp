@@ -1448,8 +1448,8 @@ void process_key_cmd_ctrl_char(char c)
         view_mode = vm_system;
         if (selected < 0 && whereami > 0 && cels[whereami]->orbit && !cels[whereami]->deleted)
         {
-            CelestialObject *plt = cels[whereami];
-            while (plt->orbit && plt->orbit->center && plt->orbit->center->typeclass() != class_star)
+            CelestialObject *plt = cels[whereami]->orbit->center;
+            while (plt && plt->orbit && plt->orbit->center && plt->orbit->center->typeclass() != class_star)
                 plt = plt->orbit->center;
             
             if (!plt->deleted && plt->orbit && plt->orbit->center && plt->typeclass() != class_star && plt->orbit->center->typeclass() == class_star)

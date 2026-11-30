@@ -136,5 +136,35 @@ def main():
         assert sources["Hipparcos alternate entry"] == "0"
 
 
+def check_reservation_rejections(binary):
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        catalogs = directory / "catalogs"
+        (catalogs / "Hipparcos").mkdir(parents=True)
+        (catalogs / "Hipparcos" / "tyc_main.dat").touch()
+        (catalogs / "CBD").symlink_to(REPO / "catalogs" / "CBD")
+        (directory / "consline.dat").symlink_to(REPO / "consline.dat")
+        data = directory / "bright.tsv"
+        with data.open("w", newline="") as stream:
+            writer = csv.writer(stream, delimiter="\t")
+            writer.writerow(HEADER)
+            writer.writerow((SOURCE, 257.82, -32.32, 8.1, 5800, "", ""))
+        baked = catalogs / "soles_alienorum.dat"
+        reservations = catalogs / "alienorum_id_reservations.tsv"
+        baked.write_text(baked_row(SOURCE, "8y Sco xc0", "Conflicting source"))
+        reservations.write_text(f'"8y Sco xc0"\t{SOURCE + 1}\n')
+        published = baked.read_bytes(), reservations.read_bytes()
+
+        for args, diagnostic in (
+            (["--reassign-draft-ids", str(data)], b"Unknown option"),
+            ([str(data)], b"Permanent ID belongs to another Gaia source"),
+        ):
+            result = subprocess.run([str(binary), *args], cwd=directory, capture_output=True)
+            assert result.returncode != 0
+            assert diagnostic in result.stderr, result.stderr
+            assert (baked.read_bytes(), reservations.read_bytes()) == published
+
+
 if __name__ == "__main__":
     main()
+    check_reservation_rejections(Path(sys.argv[1]).resolve())

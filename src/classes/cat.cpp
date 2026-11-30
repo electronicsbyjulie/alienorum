@@ -6965,6 +6965,7 @@ static void reconcile_catalog_star_copies()
         auto* original = originals.front();
         if (original->deleted || original->user_added || original->user_edited ||
             copy->HD || copy->HIP || copy->HR || copy->gaia_source_id) continue;
+        if (has_catalog_hash(copy->alienorumid) && copy->alienorumid != original->alienorumid) continue;
         if (duplicate_group_members.count(copy) && candidate_group_members.at(copy) == original)
         {
             // Keep the canonical group's authorship and orbital hierarchy.
@@ -7035,6 +7036,7 @@ int alienorum::CatalogReader::write_condensed_star_cat(ConsBins cb)
     load_brown_dwarf_supplement();
     finalize_brown_catalog();
     reconcile_catalog_star_copies();
+    restore_catalog_component_ids();
     int i, n, written = 0;
     char c;
     std::string path = get_condensed_starcat_name();

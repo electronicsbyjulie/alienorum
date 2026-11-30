@@ -374,50 +374,19 @@ TEST_F(ConstellationTest, IdentifyCons_PointInPolygon)
 // Alienorum ID Generation Tests
 // =====================================================================
 
-TEST_F(ConstellationTest, FillAlienorumIds_FormatsCorrectly)
+TEST_F(ConstellationTest, CatalogIdRestorationLeavesUnrankedStarsBlank)
 {
-    // Setup a dummy constellation
-    Constellation cons;
-    cons.name = "Orion";
-    cons.abbrev = "Ori";
-    
-    // Give it bounds so identify_cons_of_star finds it
-    ConsBoundary b;
-    b.RA = 0.0; b.decl = 0.0; cons.bounds.push_back(b);
-    b.RA = 1.0; b.decl = 0.0; cons.bounds.push_back(b);
-    b.RA = 1.0; b.decl = 1.0; cons.bounds.push_back(b);
-    b.RA = 0.0; b.decl = 1.0; cons.bounds.push_back(b);
-    cons.RA_center = 0.5;
-    cons.decl_center = 0.5;
-    
-    constellations.push_back(cons);
-    
-    // Setup a star right in the middle
-    Star* s1 = new Star();
-    EXPECT_EQ(s1->typeclass(), class_star);
-    s1->right_ascension = 0.5;
-    s1->declination = 0.5;
-    s1->apparent_magnitude = 2.4; 
-    s1->seqno = 1; // Must be > 0 so it doesn't get treated as the Sun
-    s1->variability_period = 0; // Not variable
-    
-    // Assuming estimate_temperature() defaults to something yielding 'w' (white, ~6000K-7300K) 
-    // or 'y' (yellow, ~5300K-6000K) if uninitialized. We will just check that it appends Ori.
-    
-    cels[0] = s1;
-    
-    ConsBins bins = fill_alienorum_ids();
-    
-    // The star's internal alienorumid should have been set
-    EXPECT_FALSE(s1->alienorumid.empty());
-    
-    // Check for the expected formatting components
-    // floor(2.4) = 2. Should contain "2", a color code, and "Ori"
-    EXPECT_TRUE(s1->alienorumid.find("2") != std::string::npos);
-    EXPECT_TRUE(s1->alienorumid.find("Ori") != std::string::npos);
+    append_cel(new Star());
+    auto* unranked = new Star();
+    std::snprintf(unranked->name, sizeof(unranked->name), "%s", "Unranked star");
+    unranked->apparent_magnitude = 2.4;
+    append_cel(unranked);
+
+    restore_catalog_component_ids();
+    EXPECT_TRUE(unranked->alienorumid.empty());
 }
 
-TEST_F(ConstellationTest, PurpleRanksUseMagnitudeAndConstellationBelowTheCatalogCeiling)
+TEST_F(ConstellationTest, BrownCatalogFinalizationPreservesPublishedHashes)
 {
     Constellation vela;
     vela.name = "Vela";
@@ -442,9 +411,12 @@ TEST_F(ConstellationTest, PurpleRanksUseMagnitudeAndConstellationBelowTheCatalog
     auto* gaia_only = dwarf("Test dwarf with Gaia photometry", 8);
     gaia_only->stellar_parameters["magnitude_band"] = "Gaia G";
 
+    brighter->alienorumid = "9p Vel x92a";
     finalize_brown_catalog();
-    EXPECT_EQ(brighter->alienorumid, "9p Vel 1");
-    EXPECT_EQ(fainter->alienorumid, "9p Vel 2");
+    restore_catalog_component_ids();
+    finalize_brown_catalog();
+    EXPECT_EQ(brighter->alienorumid, "9p Vel x92a");
+    EXPECT_TRUE(fainter->alienorumid.empty());
     EXPECT_TRUE(cutoff->alienorumid.empty());
     EXPECT_TRUE(gaia_only->alienorumid.empty());
 }

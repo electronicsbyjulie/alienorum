@@ -1482,7 +1482,7 @@ void load_catalogs()
     const int first_supplement_star = ncelobjs;
     const auto nearby_brown_dwarfs = condensed_brown_dwarfs_loaded ? 0u : load_brown_dwarf_supplement();
     std::cout << "Added " << nearby_brown_dwarfs << " objects from the nearby substellar census." << std::endl;
-    if (!magnitude_test) finalize_brown_catalog(false);
+    if (!magnitude_test) finalize_brown_catalog();
     std::future<void> satellite_data;
     if (!magnitude_test && !nosats)
     {
@@ -2050,8 +2050,7 @@ void load_stuff()
         // Gaia and the stellar audit can change luminosities after the initial orbit linking.
         // Reconcile companion photometry at the adopted system distance before saving the cache.
         set_center_objects();
-        ConsBins cb = fill_alienorum_ids();
-        cr.write_condensed_star_cat(cb);
+        cr.write_condensed_star_cat({});
     }
 
     bv_correction = log(blackbody_flux(sun_temp, V_band) / blackbody_flux(sun_temp, B_band)) * invlogmagnbase - cels[0]->BV_color;

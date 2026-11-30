@@ -556,19 +556,17 @@ static bool write_reservations(const std::map<std::string, uint64_t>& reservatio
 int main(int argc, char** argv)
 {
     const char* gaia_path = "catalogs/GaiaDR3/bright_sources.tsv";
-    bool reassign_draft_ids = false;
     for (int argument = 1; argument < argc; ++argument)
     {
-        if (std::string_view(argv[argument]) == "--reassign-draft-ids") reassign_draft_ids = true;
-        else gaia_path = argv[argument];
+        if (std::string_view(argv[argument]).rfind("--", 0) == 0)
+        {
+            std::cerr << "Unknown option: " << argv[argument] << '\n';
+            return 1;
+        }
+        gaia_path = argv[argument];
     }
     alienorum::CatalogReader reader;
     const size_t pastel_count = reader.read_PASTEL_catalog();
-    if (reassign_draft_ids && !pastel_count)
-    {
-        std::cerr << "Supply " << "catalogs/PASTEL/pastel.dat" << " before reassigning draft IDs.\n";
-        return 1;
-    }
     std::map<uint64_t, GaiaSource> bright_gaia;
     if (!read_bright_gaia(gaia_path, bright_gaia))
     {
@@ -579,7 +577,7 @@ int main(int argc, char** argv)
     std::cout << "Loaded " << bright_gaia.size() << " Gaia sources with G < 10." << std::endl;
     std::cout << "Starting Alienorum cross-reference and catalog generator (magnitude < 10.0)..." << std::endl;
     std::map<std::string, uint64_t> reservations;
-    if (!reassign_draft_ids && !read_reservations(reservations))
+    if (!read_reservations(reservations))
     {
         std::cerr << "Invalid permanent ID table: " << reservations_path << '\n';
         return 1;
@@ -1155,11 +1153,17 @@ int main(int argc, char** argv)
     for (const auto& [id, source] : reservations) taken_ids.insert(id);
     for (auto& record : all_stars)
     {
-        if (reassign_draft_ids || record.duplicate_gaia || record.component || !record.is_soles ||
+        if (record.duplicate_gaia || record.component || !record.is_soles ||
             !permanent_primary_id(record.orig_id)) continue;
         if (!active_permanent_ids.insert(record.orig_id).second)
         {
             std::cerr << "Duplicate permanent primary ID: " << record.orig_id << '\n';
+            return 1;
+        }
+        const auto reserved = reservations.find(record.orig_id);
+        if (reserved != reservations.end() && reserved->second && record.gaia_id && reserved->second != record.gaia_id)
+        {
+            std::cerr << "Permanent ID belongs to another Gaia source: " << record.orig_id << '\n';
             return 1;
         }
         taken_ids.insert(record.orig_id);
@@ -1280,6 +1284,7 @@ int main(int argc, char** argv)
                         std::tie(b.first, second.ra_deg, second.dec_deg);
                 });
 
+                // AlienorumID generation algorithm
                 const std::string prefix = (m == variable_bin ? "V" : std::to_string(m)) +
                     std::string(1, color) + " " + cons;
                 const bool bare = ordered.size() == 1 && !permanent_bins.count(prefix);

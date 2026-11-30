@@ -174,8 +174,6 @@ namespace alienorum
 
     constexpr double alienorum_magnitude_limit = 10.0;
 
-    void assign_purple_catalog_ids();
-
     inline bool purple_catalog_id(const std::string& id)
     {
         const auto space = id.find(' ');
@@ -185,29 +183,7 @@ namespace alienorum
         return first < last && std::all_of(first, last, [](unsigned char c) { return std::isdigit(c); });
     }
 
-    inline bool purple_catalog_primary(Star& star)
-    {
-        if (star.seqno == 0 || star.deleted || star.user_added || star.user_edited || star.orbit
-            || !std::isfinite(star.apparent_magnitude) || star.apparent_magnitude <= -30
-            || star.apparent_magnitude >= alienorum_magnitude_limit
-            || !brown_catalog_candidate(star)) return false;
-        if (star.multisys)
-        {
-            if (star.get_component() != 'A') return false;
-        }
-        else if (brown_catalog_component(star) || brown_component_label(star.name)) return false;
-        const char* spectrum = star.spectral_type;
-        const bool late_l = spectrum[0] == 'L' && spectrum[1] >= '7' && spectrum[1] <= '9'
-            && star.mass > 0 && star.mass < .065 * solar_mass;
-        if (spectrum[0] != 'T' && spectrum[0] != 'Y' && !late_l) return false;
-        if (!star.stellar_parameters.is_object()) return !star.apparent_magnitude_estimated;
-        if (star.stellar_parameters.value("spectrum_estimated", false)) return false;
-        const auto band = star.stellar_parameters.value("magnitude_band", "");
-        return band == "Johnson V" || band == "estimated Johnson V"
-            || (band.empty() && !star.apparent_magnitude_estimated);
-    }
-
-    inline void finalize_brown_catalog(bool generate_ids = true)
+    inline void finalize_brown_catalog()
     {
         std::unordered_map<std::string, Star*> primaries;
         std::vector<Star*> companions;
@@ -216,7 +192,7 @@ namespace alienorum
             auto* object = cels[index];
             if (object->deleted || object->typeclass() != class_star) continue;
             auto* star = static_cast<Star*>(object);
-            if (star->alienorumid.rfind("p-", 0) == 0 || (generate_ids && purple_catalog_id(star->alienorumid)))
+            if (star->alienorumid.rfind("p-", 0) == 0)
                 star->alienorumid.clear();
             if (star->user_added || star->user_edited || !brown_catalog_candidate(*star)) continue;
             const std::string name = star->name;
@@ -268,11 +244,9 @@ namespace alienorum
             if (primary->multisys->get_member(component)) continue;
             primary->multisys->add_member(star, component);
             star->stellar_parameters["catalog_primary"] = primary->name;
-            if (star->alienorumid.empty() && !primary->alienorumid.empty()
-                && trim(primary->alienorumid).size() <= 12)
+            if (star->alienorumid.empty() && !primary->alienorumid.empty())
                 star->alienorumid = trim(primary->alienorumid) + " " + component;
         }
-        if (generate_ids) assign_purple_catalog_ids();
     }
 
     inline std::string brown_dwarf_catalog_signature()

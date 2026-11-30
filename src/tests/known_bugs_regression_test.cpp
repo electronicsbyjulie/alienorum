@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <gtest/gtest.h>
 #include "../classes/alienorumid.h"
+#include "../classes/catalog_id_fields.h"
 #include "../classes/objectsearch.h"
 #include "../classes/browncatalog.h"
 #include "../classes/cat.h"
@@ -459,6 +460,34 @@ TEST_F(KnownCatalogRegression, BakedCatalogKeepsOneStarPerVerifiedCrossIdentific
         if (cels[index]->deleted || cels[index]->typeclass() != class_star) continue;
         EXPECT_FALSE(retired_names.count(cels[index]->name)) << cels[index]->name;
     }
+}
+
+TEST(SolesCatalogRegression, AlienorumIdSuffixAfterConstellationStartsWithx)
+{
+    std::ifstream catalog("catalogs/soles_alienorum.dat");
+    ASSERT_TRUE(catalog.is_open());
+    size_t row = 0, checked = 0, violations = 0;
+    std::ostringstream examples;
+    for (std::string line; std::getline(catalog, line);)
+    {
+        ++row;
+        if (line.empty() || line.front() == '#') continue;
+        const auto extended = extended_catalog_ids(line).first;
+        const std::string id = trim(extended.empty() ? line.substr(0, 14) : std::string(extended));
+        if (id.empty()) continue;
+        ++checked;
+        const auto constellation = id.find(' ');
+        if (constellation == std::string::npos) continue;
+        const auto separator = id.find(' ', constellation + 1);
+        if (separator == std::string::npos) continue;
+        const auto suffix = id.find_first_not_of(' ', separator + 1);
+        if (suffix == std::string::npos || id[suffix] == 'x') continue;
+        if (suffix + 1 == id.size() && id[suffix] >= 'B' && id[suffix] <= 'Z') continue;
+        if (++violations <= 6) examples << "\nRow " << row << ": " << id;
+    }
+    ASSERT_TRUE(catalog.eof());
+    ASSERT_GT(checked, 0u);
+    EXPECT_EQ(violations, 0u) << examples.str();
 }
 
 TEST_F(KnownCatalogRegression, VisibleAlienorumIdsFollowTheDocumentedFormat)

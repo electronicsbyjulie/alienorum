@@ -6256,6 +6256,39 @@ TEST_F(CatalogParsingTest, SourceCatalogWritesUnbinnedStarsExactlyOnce)
     delete_the_universe();
 }
 
+TEST_F(StellarRotationTest, CondensedWriterPreservesPublishedHashesAndLeavesUnrankedStarsBlank)
+{
+    auto* primary = make_star("Published brown dwarf");
+    std::snprintf(primary->spectral_type, sizeof(primary->spectral_type), "%s", "T4");
+    primary->mass = .04 * solar_mass;
+    primary->apparent_magnitude = 9.2;
+    primary->alienorumid = "9p Vel x123456789abcdef";
+    primary->set_component('A', primary);
+    auto* companion = make_star("Published brown dwarf B");
+    companion->make_companion_of(primary, 'B');
+    auto* unranked = make_star("Unranked brown dwarf");
+    std::snprintf(unranked->spectral_type, sizeof(unranked->spectral_type), "%s", "T4");
+    unranked->mass = .04 * solar_mass;
+    unranked->apparent_magnitude = 9.3;
+
+    CatalogReader reader;
+    ASSERT_EQ(reader.write_condensed_star_cat({}), 4);
+    ASSERT_EQ(primary->alienorumid, "9p Vel x123456789abcdef");
+    ASSERT_EQ(companion->alienorumid, "9p Vel x123456789abcdef B");
+    ASSERT_TRUE(unranked->alienorumid.empty());
+    delete_the_universe();
+    ASSERT_EQ(reader.read_condensed_star_cat(), 4);
+    const int primary_index = find_object("Published brown dwarf", true, 9e29, 0);
+    const int companion_index = find_object("Published brown dwarf B", true, 9e29, 0);
+    const int unranked_index = find_object("Unranked brown dwarf", true, 9e29, 0);
+    ASSERT_GE(primary_index, 0);
+    ASSERT_GE(companion_index, 0);
+    ASSERT_GE(unranked_index, 0);
+    EXPECT_EQ(static_cast<Star*>(cels[primary_index])->alienorumid, "9p Vel x123456789abcdef");
+    EXPECT_EQ(static_cast<Star*>(cels[companion_index])->alienorumid, "9p Vel x123456789abcdef B");
+    EXPECT_TRUE(static_cast<Star*>(cels[unranked_index])->alienorumid.empty());
+}
+
 TEST_F(CatalogParsingTest, HipparcosOrbitPreservesMeasuredAndUnknownPhotometry)
 {
     CatalogReader reader;
