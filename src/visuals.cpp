@@ -11743,7 +11743,9 @@ void draw_mouse_cursor(ImGuiIO& io, float scene_offset)
 {
     if (!hide_mouse || (frames_without_mousemove > 203) || !cels[1]) return;
 
-    const float mouse_y = io.MousePos.y - scene_offset;
+    const bool clean_capture = take_snapshot && snapshot_without_interface;
+    ImDrawList* draw = clean_capture ? ImGui::GetForegroundDrawList() : ImGui::GetBackgroundDrawList();
+    const float mouse_y = io.MousePos.y - (clean_capture ? 0 : scene_offset);
     cursor_size = (int)io.DisplaySize.x/99;
     circle_size = cursor_size / 2.5;
 
@@ -11757,41 +11759,41 @@ void draw_mouse_cursor(ImGuiIO& io, float scene_offset)
     for (i=0; i<3; i++)
     {
         // top
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x - circle_size, mouse_y - circle_size*2 + (i-1)*_cursor_fade),
             ImVec2(io.MousePos.x, mouse_y - cursor_size - circle_size + (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x + circle_size, mouse_y - circle_size*2 + (i-1)*_cursor_fade),
             ImVec2(io.MousePos.x, mouse_y - cursor_size - circle_size + (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
 
         // left
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x - circle_size*2 + (i-1)*_cursor_fade, mouse_y - circle_size),
             ImVec2(io.MousePos.x - cursor_size - circle_size + (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x - circle_size*2 + (i-1)*_cursor_fade, mouse_y + circle_size),
             ImVec2(io.MousePos.x - cursor_size - circle_size + (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
 
         // bottom
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x - circle_size, mouse_y + circle_size*2 - (i-1)*_cursor_fade),
             ImVec2(io.MousePos.x, mouse_y + cursor_size + circle_size - (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x + circle_size, mouse_y + circle_size*2 - (i-1)*_cursor_fade),
             ImVec2(io.MousePos.x, mouse_y + cursor_size + circle_size - (i-1)*_cursor_fade),
             cc[i], _cursor_fade+1);
 
         // right
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x + circle_size*2 - (i-1)*_cursor_fade, mouse_y + circle_size),
             ImVec2(io.MousePos.x + cursor_size + circle_size - (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);
-        ImGui::GetBackgroundDrawList()->AddLine(
+        draw->AddLine(
             ImVec2(io.MousePos.x + circle_size*2 - (i-1)*_cursor_fade, mouse_y - circle_size),
             ImVec2(io.MousePos.x + cursor_size + circle_size - (i-1)*_cursor_fade, mouse_y),
             cc[i], _cursor_fade+1);

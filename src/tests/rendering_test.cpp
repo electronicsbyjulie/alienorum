@@ -9198,6 +9198,68 @@ TEST_F(RenderingRegressionTest, FileMenuSnapshotWithoutInterfaceIncludesOnlyTheS
     verify_file_menu_snapshot(1, true);
 }
 
+TEST_F(RenderingRegressionTest, SceneOnlySnapshotOmitsTheCursorButKeepsItOnScreen)
+{
+    make_star("Sun");
+    make_star("Cursor host");
+    set(hide_mouse, true);
+    set(frames_without_mousemove, 0);
+    set(cursor_size, cursor_size);
+    set(circle_size, circle_size);
+    set(take_snapshot, false);
+    set(snapshot_without_interface, false);
+    set(redlight_mode, false);
+    set(global_style.cursor_color1, IM_COL32(0, 255, 0, 255));
+    set(global_style.cursor_color2, IM_COL32(0, 255, 0, 255));
+    set(global_style.cursor_color3, IM_COL32(0, 255, 0, 255));
+
+    SceneFramebuffer target;
+    ASSERT_TRUE(target.prepare(render_width, render_height));
+    auto& io = ImGui::GetIO();
+    const ImVec2 pointer(96, 54);
+    const auto count_cursor_pixels = [&](int top, int height)
+    {
+        std::vector<unsigned char> pixels(render_width * height * 4);
+        glReadPixels(0, render_height - top - height, render_width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        int count = 0;
+        for (size_t i = 1; i < pixels.size(); i += 4)
+        {
+            if (pixels[i] > 0) ++count;
+        }
+        return count;
+    };
+
+    for (const int offset : {0, 20})
+    {
+        for (const bool clean : {false, true})
+        {
+            SCOPED_TRACE(::testing::Message() << "offset " << offset << ", clean " << clean);
+            if (clean) process_key_shift_F12();
+            else process_key_F12();
+            io.MousePos = pointer;
+            auto* scene = ImGui::GetBackgroundDrawList();
+            scene->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(100, 0, 0, 255));
+            draw_mouse_cursor(io, offset);
+            ImGui::Render();
+            glViewport(0, 0, render_width, render_height);
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            int captured = -1;
+            target.present(*ImGui::GetDrawData(), scene, offset, snapshot_without_interface, [&]()
+            {
+                captured = count_cursor_pixels(0, render_height);
+            });
+            const int shown = count_cursor_pixels(static_cast<int>(pointer.y) - 6, 13);
+            EXPECT_GT(shown, 0);
+            EXPECT_EQ(count_cursor_pixels(0, render_height), shown);
+            EXPECT_EQ(captured, clean ? 0 : shown);
+            EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+            ImGui::NewFrame();
+        }
+    }
+    target.release();
+}
+
 TEST_F(RenderingRegressionTest, SavedWorldBlendsNewlyGeneratedCloudsInSystemAndSpaceshipViews)
 {
     auto* host = make_star();

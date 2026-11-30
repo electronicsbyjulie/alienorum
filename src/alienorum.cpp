@@ -857,6 +857,7 @@ int main (int argc, char** argv)
             draw_universe_save_progress(io);
 
             int system_click_target = -1;
+            bool show_scene_cursor = false;
             is_click = false;
             if (scene_accepts_mouse(io) && !dragging)
             {
@@ -871,10 +872,7 @@ int main (int argc, char** argv)
                     last_click = simnow;
                     last_click_pos = io.MousePos;
                 }
-                if (!ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !ImGui::IsMouseDown(2))
-                {
-                    draw_mouse_cursor(io, scene_offset);
-                }
+                show_scene_cursor = !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) && !ImGui::IsMouseDown(2);
                 const int clicked_object = identify_object_under_cursor(io, scene_offset);
                 if (view_mode == vm_system) system_click_target = clicked_object;
             }
@@ -1114,6 +1112,7 @@ int main (int argc, char** argv)
 
             // Keyboard commands
             process_keyboard_commands(io);
+            if (show_scene_cursor) draw_mouse_cursor(io, scene_offset);
 
             draw_view_file_dialogs();
 
