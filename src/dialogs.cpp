@@ -560,7 +560,7 @@ void draw_sky_worlds_dialog()
         if (ImGui::Button("Tonight at Home (Shift+F9)")) process_key_shift_F9();
         // ImGui::SameLine();
         if (ImGui::Button("Return to Present (@)")) process_key_cmd_char('@');
-        if (ImGui::Button("system view (Ctrl+V)"))
+        if (ImGui::Button("Go to system view (Ctrl+V)"))
         {
             show_clouds = true;
             show_terrain = true;

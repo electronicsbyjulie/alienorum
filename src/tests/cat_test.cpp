@@ -5544,12 +5544,16 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
     for (const auto& entry : positions)
     {
         SCOPED_TRACE(entry.first);
-        ASSERT_TRUE(cached_hosts.count(entry.first));
-        EXPECT_NEAR(cached_hosts[entry.first].sy_dist, entry.second.sy_dist, 1e-3);
+        const bool merged_nsvs = entry.first == "NSVS 1425 (AB)";
+        const std::string cached_name = merged_nsvs ? "NSVS 14256825" : entry.first;
+        const double expected_distance = merged_nsvs ? 820.877 : entry.second.sy_dist;
+        ASSERT_TRUE(cached_hosts.count(cached_name));
+        if (merged_nsvs) EXPECT_EQ(cached_hosts.count(entry.first), 0u);
+        EXPECT_NEAR(cached_hosts.at(cached_name).sy_dist, expected_distance, 1e-3);
         Star* recovered = nullptr;
         for (int i = 0; i < ncelobjs; ++i)
         {
-            if (cels[i]->typeclass() == class_star && entry.first == cels[i]->name)
+            if (cels[i]->typeclass() == class_star && cached_name == cels[i]->name)
             {
                 recovered = static_cast<Star*>(cels[i]);
                 break;
@@ -5557,7 +5561,8 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
         }
         ASSERT_NE(recovered, nullptr);
         EXPECT_TRUE(recovered->distance_known);
-        EXPECT_NEAR(recovered->distance / parsec, entry.second.sy_dist, 1e-3);
+        EXPECT_NEAR(recovered->distance / parsec, expected_distance, 1e-3);
+        if (merged_nsvs) EXPECT_EQ(find_object(entry.first.c_str(), true, 9e29, 0), recovered->seqno);
     }
     int star_count = ncelobjs;
     cr.load_exoplanets_from_tap(true);

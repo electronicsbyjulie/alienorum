@@ -3287,6 +3287,7 @@ TEST_F(RenderingRegressionTest, SkyMapCpuRingsFollowHostColor)
 TEST_F(RenderingRegressionTest, HorizonSkyFollowsHostColorInsteadOfSystemPrimary)
 {
     set(fancy_star_col, true);
+    set(sky_mag_shift, sky_mag_shift);
     Planet* world = surface();
     world->ensure_atmosphere()->surface_pressure = oneatm;
     auto* host = static_cast<Star*>(world->get_light_center());

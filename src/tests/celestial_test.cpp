@@ -1808,28 +1808,29 @@ TEST(CelestialObjectTest, MergedMapFallbackAndSelection)
 {
     EXPECT_TRUE(show_clouds);
 
+    Map surf;
+    Map opaque_clouds;
+    Map incomplete_clouds;
     CelestialObject cel;
     cel.type = rocky;
     cel.transparent_clouds = false;
 
-    cel.surf_map = (Map*)0x1234;
-    cel.cloud_map = (Map*)0x5678;
-    EXPECT_EQ(cel.get_day_map(), (Map*)0x5678);
+    cel.surf_map = &surf;
+    cel.cloud_map = &opaque_clouds;
+    EXPECT_EQ(cel.get_day_map(), &opaque_clouds);
 
     // When clouds are hidden, surface map is preferred over cloud map
     show_clouds = false;
-    EXPECT_EQ(cel.get_day_map(), (Map*)0x1234);
+    EXPECT_EQ(cel.get_day_map(), &surf);
 
     show_clouds = true;
     cel.cloud_map = nullptr;
-    EXPECT_EQ(cel.get_day_map(), (Map*)0x1234);
+    EXPECT_EQ(cel.get_day_map(), &surf);
 
     cel.surf_map = nullptr;
     EXPECT_EQ(cel.get_day_map(), nullptr);
 
     // Incomplete cloud map fallback: uses surf_map when cloud_map is not complete
-    Map surf;
-    Map incomplete_clouds;
     cel.surf_map = &surf;
     cel.cloud_map = &incomplete_clouds;
     cel.transparent_clouds = true;

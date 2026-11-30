@@ -457,7 +457,7 @@ TEST_F(AppInteractionEvents, SystemViewVisitsAnObjectAfterTwoStationarySceneClic
     EXPECT_EQ(selected, target->seqno);
     release(true);
     EXPECT_EQ(whereami, target->seqno);
-    EXPECT_EQ(view_mode, vm_spaceship);
+    EXPECT_EQ(view_mode, vm_horizon);
 }
 
 TEST_F(AppInteractionEvents, ObjectSearchMenuFocusesTheStatusTextbox)

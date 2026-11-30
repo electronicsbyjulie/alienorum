@@ -322,7 +322,11 @@ void SystemViewClicks::release(int target, const ImGuiIO& io)
     previous = pair ? -1 : target;
     position = io.MousePos;
     released_at = now;
-    if (pair) process_key_cmd_char('o');
+    if (pair)
+    {
+        process_key_cmd_char('o');
+        view_mode = vm_horizon;
+    }
 }
 
 void pan_with_crosshairs(ImGuiIO& io)
@@ -1899,6 +1903,9 @@ void process_key_F9()
 
 void process_key_shift_F9()
 {
+    process_key_cmd_char('1');
+    zoom = 1;
+    global_brightness = 1;
     show_clouds = show_terrain = false;         // Performance fix.
     go_to_tonight();
 }
