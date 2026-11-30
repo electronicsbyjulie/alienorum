@@ -7119,7 +7119,7 @@ static inline void ClampWindowPos(ImGuiWindow* window, const ImRect& visibility_
     ImVec2 size_for_clamping = window->Size;
     if (!(window->BgClickFlags & ImGuiWindowBgClickFlags_Move) && !(window->Flags & ImGuiWindowFlags_NoTitleBar))
         size_for_clamping.y = window->TitleBarHeight;
-    window->Pos = ImClamp(window->Pos, visibility_rect.Min - size_for_clamping, visibility_rect.Max);
+    window->Pos = ImClamp(window->Pos, visibility_rect.Min, visibility_rect.Max);
 }
 
 static void RenderWindowOuterSingleBorder(ImGuiWindow* window, int border_n, ImU32 border_col, float border_size)
