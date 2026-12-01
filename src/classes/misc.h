@@ -132,11 +132,15 @@ using json = nlohmann::json;
 #define ecliptic_north_Decl_J2000 ((66.0 + 33.0 / 60 + 38.55 / 3600) * fiftyseventh)
 
 #define MAX_CELOBJS 1048576
-#define MAX_SPLASH_STARS 8135
 #define MAX_HD 359083
 #define MAX_HIP 120416
 #define _USE_CCDM 1
 #define _ALLOW_CCDM_ADDITIONS 0
+
+// Set to 1 for the original startup gradient and stars, or 0 for the constellation image.
+#ifndef ALIENORUM_LEGACY_SPLASH_BACKGROUND
+#define ALIENORUM_LEGACY_SPLASH_BACKGROUND 0
+#endif
 
 // 1 renders filled planetary/lunar discs as GPU-shaded texture-mapped spheres, 0 uses the CPU
 // lat/lon-grid polygon renderer.

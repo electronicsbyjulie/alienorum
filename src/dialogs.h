@@ -36,6 +36,7 @@ void draw_favestars_window(ImGuiIO &io);
 void draw_comet_window(ImGuiIO &io);
 void draw_sat_window(ImGuiIO &io);
 void draw_universe_save_progress(ImGuiIO &io);
+void draw_loading_backdrop(ImTextureID backdrop);
 void draw_universe_load_progress(int percentage, ImTextureID backdrop = ImTextureID_Invalid);
 void draw_app_window_template(ImGuiIO &io);
 void draw_sky_worlds_dialog();

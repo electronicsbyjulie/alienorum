@@ -4847,20 +4847,25 @@ void draw_comet_window(ImGuiIO & io)
         is_mouse_over_window = true;
 }
 
+void draw_loading_backdrop(ImTextureID backdrop)
+{
+    if (backdrop == ImTextureID_Invalid) return;
+
+    const auto* viewport = ImGui::GetMainViewport();
+    // Fill the viewer with a centered crop of the 1920 by 1080 still.
+    constexpr float image_aspect = 1920.0f / 1080.0f;
+    const float aspect = viewport->Size.x / std::max(1.0f, viewport->Size.y);
+    const float crop_x = 0.5f * (1.0f - std::min(1.0f, aspect / image_aspect));
+    const float crop_y = 0.5f * (1.0f - std::min(1.0f, image_aspect / std::max(aspect, 0.001f)));
+    ImGui::GetBackgroundDrawList()->AddImage(backdrop, viewport->Pos,
+        ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+        ImVec2(crop_x, crop_y), ImVec2(1.0f - crop_x, 1.0f - crop_y));
+}
+
 void draw_universe_load_progress(int percentage, ImTextureID backdrop)
 {
+    draw_loading_backdrop(backdrop);
     const auto* viewport = ImGui::GetMainViewport();
-    if (backdrop != ImTextureID_Invalid)
-    {
-        // Fill the viewer with a centered crop of the 1920 by 1080 still.
-        constexpr float image_aspect = 1920.0f / 1080.0f;
-        const float aspect = viewport->Size.x / std::max(1.0f, viewport->Size.y);
-        const float crop_x = 0.5f * (1.0f - std::min(1.0f, aspect / image_aspect));
-        const float crop_y = 0.5f * (1.0f - std::min(1.0f, image_aspect / std::max(aspect, 0.001f)));
-        ImGui::GetBackgroundDrawList()->AddImage(backdrop, viewport->Pos,
-            ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
-            ImVec2(crop_x, crop_y), ImVec2(1.0f - crop_x, 1.0f - crop_y));
-    }
     ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Pos.y + viewport->Size.y * 0.88f),
         ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (ImGui::Begin("Loading Universe", nullptr, ImGuiWindowFlags_AlwaysAutoResize

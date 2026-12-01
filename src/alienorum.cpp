@@ -464,23 +464,31 @@ int main (int argc, char** argv)
         printf("Failed to load icon texture\n");
     }
 
-    ImVec2 splash_star_positions[MAX_SPLASH_STARS];
-    double splash_star_brghtness[MAX_SPLASH_STARS];
-    int screen_x = 1920, screen_y = 1080;               // The most common values.
-
-    SDL_DisplayMode dm;
-    if (SDL_GetCurrentDisplayMode(0, &dm) == 0)
+    GLuint loading_backdrop = 0;
+    const auto load_loading_backdrop = [&loading_backdrop]()
     {
-        screen_x = dm.w;
-        screen_y = dm.h;
-    }
-
-    // std::srand(std::time(nullptr));
-    for (i=0; i<MAX_SPLASH_STARS; i++)
+        int width = 0, height = 0;
+        LoadTextureFromFile("assets" _FILESLASH "universe_loading_sky.png", &loading_backdrop, &width, &height);
+    };
+#if ALIENORUM_LEGACY_SPLASH_BACKGROUND
+    constexpr int splash_star_count = 8135;
+    ImVec2 splash_star_positions[splash_star_count];
+    double splash_star_brightness[splash_star_count];
+    int screen_width = 1920, screen_height = 1080;
+    SDL_DisplayMode mode;
+    if (SDL_GetCurrentDisplayMode(0, &mode) == 0)
     {
-        splash_star_positions[i] = ImVec2(frand(0, screen_x), frand(0, screen_y));
-        splash_star_brghtness[i] = frand(0.1, 2.9) * pow(frand(0,1), 2);
+        screen_width = mode.w;
+        screen_height = mode.h;
     }
+    for (int star = 0; star < splash_star_count; ++star)
+    {
+        splash_star_positions[star] = ImVec2(frand(0, screen_width), frand(0, screen_height));
+        splash_star_brightness[star] = frand(0.1, 2.9) * pow(frand(0, 1), 2);
+    }
+#else
+    load_loading_backdrop();
+#endif
 
     global_style.load(viewer_theme);
     apply_default_style();
@@ -516,7 +524,6 @@ int main (int argc, char** argv)
     ImVec2 last_click_pos;
     SystemViewClicks system_view_clicks;
     bool resumed_from_minimize = false;
-    GLuint universe_load_backdrop = 0;
     SceneFramebuffer scene_framebuffer;
     const auto advance_clock = [](double elapsed)
     {
@@ -545,12 +552,10 @@ int main (int argc, char** argv)
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplSDL2_NewFrame();
             ImGui::NewFrame();
-            if (!universe_load_backdrop)
-            {
-                int width = 0, height = 0;
-                LoadTextureFromFile("assets" _FILESLASH "universe_loading_sky.png", &universe_load_backdrop, &width, &height);
-            }
-            draw_universe_load_progress(universe_load_percent(), (ImTextureID)(intptr_t)universe_load_backdrop);
+#if ALIENORUM_LEGACY_SPLASH_BACKGROUND
+            if (!loading_backdrop) load_loading_backdrop();
+#endif
+            draw_universe_load_progress(universe_load_percent(), (ImTextureID)(intptr_t)loading_backdrop);
             ImGui::Render();
             glClearColor(0.03f, 0.04f, 0.08f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -658,36 +663,38 @@ int main (int argc, char** argv)
             double aspect_width = splash_height * splash_image_width / splash_image_height;
             double left = fmax(0, (splash_width - aspect_width) / 2);
 
-            // Sky gradient.
-            int y;
+#if ALIENORUM_LEGACY_SPLASH_BACKGROUND
+            ImDrawList* backdrop = ImGui::GetBackgroundDrawList();
             double r = 0.0003, g = 0.002, b = 0.02;
-            for (y=0; y<io.DisplaySize.y; y++)
+            for (int y = 0; y < io.DisplaySize.y; ++y)
             {
-                ImGui::GetBackgroundDrawList()->AddLine(ImVec2(0, y), ImVec2(io.DisplaySize.x, y),
-                    IM_COL32( (int)(fmin(.44,r)*255), (int)(fmin(.53,g)*255), (int)(fmin(.81,b)*255), 255 ) );
-
+                backdrop->AddLine(ImVec2(0, y), ImVec2(io.DisplaySize.x, y),
+                    IM_COL32((int)(fmin(.44, r) * 255), (int)(fmin(.53, g) * 255), (int)(fmin(.81, b) * 255), 255));
                 r *= 1.0067;
                 g *= 1.0053;
                 b *= 1.0037;
             }
-
-            double jay;
-            for (i=0; i<MAX_SPLASH_STARS; i++)
+            for (int star = 0; star < splash_star_count; ++star)
             {
-                Color col(192, 225, 255);
-                for (jay=splash_star_brghtness[i]; jay>=0; jay-=0.5)
+                Color color(192, 225, 255);
+                for (double radius = splash_star_brightness[star]; radius >= 0; radius -= 0.5)
                 {
-                    RGB3 rgb = Color::rgb_from_color(col, 1);
+                    RGB3 rgb = Color::rgb_from_color(color, 1);
                     if (rgb.r >= 16 || rgb.b >= 16)
                     {
-                        ImGui::GetBackgroundDrawList()->AddCircleFilled(splash_star_positions[i],
-                            jay, Color::black_to_transparent(IM_COL32(rgb.r, rgb.g, rgb.b, 64)), 0);
+                        backdrop->AddCircleFilled(splash_star_positions[star], radius,
+                            Color::black_to_transparent(IM_COL32(rgb.r, rgb.g, rgb.b, 64)), 0);
                     }
                     if (rgb.r == 255 && rgb.b == 255) break;
 
-                    col.red *= bloom_exponent; col.green *= bloom_exponent; col.blue *= bloom_exponent;
+                    color.red *= bloom_exponent;
+                    color.green *= bloom_exponent;
+                    color.blue *= bloom_exponent;
                 }
             }
+#else
+            draw_loading_backdrop((ImTextureID)(intptr_t)loading_backdrop);
+#endif
 
             mtx.lock();
             std::string wash_copilots_mouth_out_with_soap = loading_msg;
@@ -1415,7 +1422,7 @@ int main (int argc, char** argv)
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
 
-    glDeleteTextures(1, &universe_load_backdrop);
+    glDeleteTextures(1, &loading_backdrop);
     scene_framebuffer.release();
     SDL_GL_DeleteContext(gl_context);
     SDL_DestroyWindow(window);
