@@ -6635,9 +6635,15 @@ static std::string star_orbits_signature()
     return "systems7-" + std::to_string(hash);
 }
 
+static std::string baked_star_identity_key(std::string_view key)
+{
+    if (key.substr(0, 2) == "I:") return "I:" + catalog_id_key(key.substr(2));
+    return std::string(key);
+}
+
 static std::string baked_star_link_key(const json& key)
 {
-    if (key.is_string()) return key.get<std::string>();
+    if (key.is_string()) return baked_star_identity_key(key.get_ref<const std::string&>());
     const int index = key.get<int>();
     return index < 0 ? std::string() : "N:" + std::to_string(index);
 }
@@ -6965,7 +6971,8 @@ static void reconcile_catalog_star_copies()
         auto* original = originals.front();
         if (original->deleted || original->user_added || original->user_edited ||
             copy->HD || copy->HIP || copy->HR || copy->gaia_source_id) continue;
-        if (has_catalog_hash(copy->alienorumid) && copy->alienorumid != original->alienorumid) continue;
+        if (has_catalog_hash(copy->alienorumid) && catalog_id_key(copy->alienorumid) !=
+            catalog_id_key(original->alienorumid)) continue;
         if (duplicate_group_members.count(copy) && candidate_group_members.at(copy) == original)
         {
             // Keep the canonical group's authorship and orbital hierarchy.
@@ -7993,7 +8000,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
                 }
                 else if (version == "SID1" && quoted(value))
                 {
-                    saved_stars.emplace(value, s);
+                    saved_stars.emplace(baked_star_identity_key(value), s);
                 }
                 else if (version == "AST1" && quoted(value))
                 {
@@ -8319,7 +8326,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
 
     loading_msg = std::string("Verifying star orbits...");
 
-    std::unordered_map<std::string_view, Star*> id_to_star;
+    std::unordered_map<std::string, Star*> id_to_star;
     id_to_star.reserve(num_read + 100);
     for (const auto& [id, star] : legacy_ids) id_to_star.emplace(id, star);
 
@@ -8333,7 +8340,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
             Star *s = (Star*)cels[i];
             if (!s->alienorumid.empty())
             {
-                id_to_star.emplace(s->alienorumid, s);
+                id_to_star.emplace(catalog_id_key(s->alienorumid), s);
             }
             if (s->orbit && !s->orbit->center_name.empty())
             {
@@ -8347,7 +8354,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         Star *s = orbiting_stars[k];
         auto saved = orbit_states.find(s);
         if (saved != orbit_states.end() && find_saved_star(saved->second.at(1))) continue;
-        auto it = id_to_star.find(s->orbit->center_name);
+        auto it = id_to_star.find(catalog_id_key(s->orbit->center_name));
         if (it != id_to_star.end() && it->second != s)
         {
             Star *A = it->second;
@@ -8531,7 +8538,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         {
             const auto& id = star->alienorumid;
             if (id.size() < 3 || id.back() < 'B' || id.back() > 'Z' || id[id.size() - 2] != ' ') continue;
-            const auto match = id_to_star.find(std::string_view(id).substr(0, id.size() - 2));
+            const auto match = id_to_star.find(catalog_id_key(std::string_view(id).substr(0, id.size() - 2)));
             if (match != id_to_star.end() && stellar_alias_key(match->second->name) ==
                 stellar_alias_key(star->stellar_parameters.value("catalog_primary", "")))
             {

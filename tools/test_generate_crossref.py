@@ -165,6 +165,98 @@ def check_reservation_rejections(binary):
             assert (baked.read_bytes(), reservations.read_bytes()) == published
 
 
+def check_numeric_collisions(binary):
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        catalogs = directory / "catalogs"
+        (catalogs / "Hipparcos").mkdir(parents=True)
+        (catalogs / "Hipparcos" / "tyc_main.dat").touch()
+        (catalogs / "CBD").symlink_to(REPO / "catalogs" / "CBD")
+        (directory / "consline.dat").symlink_to(REPO / "consline.dat")
+
+        kept, companion, distinct, other_bin, reserved = range(SOURCE, SOURCE + 5)
+        baked = catalogs / "soles_alienorum.dat"
+        baked.write_text("".join(baked_row(source, identifier, name) for source, identifier, name in (
+            (kept, "8y Sco xf", "Short star"),
+            (companion, "8y Sco xf B", "Short companion"),
+            (distinct, "8y Sco x000a", "Lone padded value"),
+            (other_bin, "7y Sco x0f", "Other bin"),
+        )))
+        reservations = catalogs / "alienorum_id_reservations.tsv"
+        restored_id = "8y Sco xbe"
+        reservations.write_text(f'"{restored_id}"\t{reserved}\n')
+        rows = [(source, 257.82, -32.32, 8.1, 5800, "", "")
+                for source in range(SOURCE + 5, SOURCE + 46)]
+        rows.extend((source, 257.82, -32.32, 7.1, 5800, "", "")
+                    for source in range(SOURCE + 46, SOURCE + 87))
+        first = generate(binary, directory, rows)
+        assert first[kept] == "8y Sco xf"
+        assert first[distinct] == "8y Sco x000a"
+        assert first[other_bin] == "7y Sco x0f"
+        assert first[companion] == first[kept] + " B"
+        companion_row = next(row for row in baked.read_text().splitlines()
+                             if row[15:54].strip() == "Short companion")
+        assert companion_row[:14].strip() == first[companion]
+        assert companion_row[286:300].strip() == first[kept]
+
+        saved = reservations.read_text()
+        rows.append((reserved, 257.82, -32.32, 8.1, 5800, "", ""))
+        second = generate(binary, directory, reversed(rows))
+        assert second == {**first, reserved: restored_id}
+        assert reservations.read_text() == saved
+
+        primaries = [identifier for identifier in second.values() if len(identifier.split()) == 3]
+        keys = {(prefix, int(digits, 16)) for prefix, digits in
+                (identifier.split(" x") for identifier in primaries)}
+        assert len(keys) == len(primaries)
+        assert all(value > 0 for _, value in keys)
+
+        reference = catalogs / "cross_ref" / "Sco.dat"
+        for rejected, diagnostic in (
+            ("8y Sco x0f", b"Numerically colliding permanent primary ID"),
+            ("8y Sco x0", b"Zero permanent primary ID"),
+            ("8y Sco x00", b"Zero permanent primary ID"),
+            ("8y Sco x" + "0" * 30, b"Zero permanent primary ID"),
+        ):
+            reservations.write_text(saved + f'"{rejected}"\t{SOURCE + 100}\n')
+            published = baked.read_bytes(), reservations.read_bytes(), reference.read_bytes()
+            result = subprocess.run([str(binary), "bright.tsv"], cwd=directory, capture_output=True)
+            assert result.returncode != 0
+            assert diagnostic in result.stderr, result.stderr
+            assert (baked.read_bytes(), reservations.read_bytes(), reference.read_bytes()) == published
+
+
+def check_cross_reference_order(binary):
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        catalogs = directory / "catalogs"
+        (catalogs / "Hipparcos").mkdir(parents=True)
+        (catalogs / "Hipparcos" / "tyc_main.dat").touch()
+        (catalogs / "CBD").symlink_to(REPO / "catalogs" / "CBD")
+        (directory / "consline.dat").symlink_to(REPO / "consline.dat")
+
+        identifiers = ["Vy Sco x3", "8y Sco x010 D", "8p Sco x4", "8b Sco xa", "10r Sco x4",
+                       "8y Sco x10", "8y Sco xf", "8y Sco x010 B", "8r Sco x1", "-1r Sco x2",
+                       "8o Sco x2", "8c Sco x2", "8w Sco x2", "8y Sco x0003"]
+        baked = catalogs / "soles_alienorum.dat"
+        baked.write_text("".join(baked_row(SOURCE + index, identifier, f"Star {index}", 8.9 - index / 2)
+                                 for index, identifier in enumerate(identifiers)))
+        reservations = catalogs / "alienorum_id_reservations.tsv"
+        reservations.write_text(f'"8y Sco x010"\t{SOURCE + identifiers.index("8y Sco x10")}\n')
+        rows = [(SOURCE + len(identifiers), 257.82, -32.32, 1.1, 5800, "", ""),
+                (SOURCE + identifiers.index("8p Sco x4"), 257.82, -32.32, 8.1, 2000, "", "")]
+
+        output = generate(binary, directory, rows)
+        assert list(output.values()) == ["-1r Sco x2", "1y Sco", "8b Sco xa", "8c Sco x2", "8w Sco x2",
+                                         "8y Sco x0003", "8y Sco xf", "8y Sco x10", "8y Sco x10 B",
+                                         "8y Sco x10 D", "8o Sco x2", "8r Sco x1", "8p Sco x4",
+                                         "10r Sco x4", "Vy Sco x3"], output
+        assert '"8y Sco x010"' not in reservations.read_text()
+        assert f'"8y Sco x10"\t{SOURCE + identifiers.index("8y Sco x10")}' in reservations.read_text()
+
+
 if __name__ == "__main__":
     main()
     check_reservation_rejections(Path(sys.argv[1]).resolve())
+    check_numeric_collisions(Path(sys.argv[1]).resolve())
+    check_cross_reference_order(Path(sys.argv[1]).resolve())

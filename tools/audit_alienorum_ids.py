@@ -35,6 +35,11 @@ def cross_reference_id(row, columns):
     return legacy_extension or row[start:end].strip()
 
 
+def primary_id_key(identifier):
+    prefix, marker, digits = identifier.partition(" x")
+    return prefix + marker + (digits.lstrip("0") or "0") if marker else identifier
+
+
 def audit(catalogs, crosswalk):
     counts = Counter()
     index = defaultdict(set)
@@ -70,7 +75,7 @@ def audit(catalogs, crosswalk):
                 continue
             current, star = matches.pop()
             counts["Cross-reference unique matches"] += 1
-            if current == name:
+            if primary_id_key(current) == primary_id_key(name):
                 continue
             counts["Cross-reference with differing ID"] += 1
             if crosswalk is not None:

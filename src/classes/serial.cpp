@@ -14,6 +14,7 @@
 #include <limits>
 #include "cat.h"
 #include "serial.h"
+#include "alienorumid.h"
 #include "../universe_load_progress.h"
 #include "cons.h"
 #include "wdcolor.h"
@@ -187,6 +188,8 @@ void ExactStarSearchIndex::add(int index, const Star &star)
     {
         if (!alias.empty()) record(aliases, search_key(alias));
     }
+    const auto catalog_id = catalog_id_key(star.alienorumid);
+    if (catalog_id != star.alienorumid) record(aliases, search_key(catalog_id));
     if (strlen(star.Gliese)) record(gliese, search_numbers(star.Gliese));
     if (star.BayerGrkno >= 0) record(greek, star.BayerGrkno);
     if (star.FlamsteedNo > 0) record(numbers, star.FlamsteedNo);
@@ -212,6 +215,8 @@ std::vector<int> ExactStarSearchIndex::candidates(const char *term) const
         result.insert(result.end(), entry->second.begin(), entry->second.end());
     }
     collect(aliases, key);
+    const auto catalog_id = catalog_id_key(key);
+    if (catalog_id != key) collect(aliases, catalog_id);
     collect(aliases, stellar_alias_key(term));
     collect(gliese, search_numbers(term));
     if (looks_like_Bayer(term)) collect(greek, grkno_from_abbrev(term));
@@ -503,13 +508,17 @@ static int find_object_impl(const char* search_term, bool os, double ml, int lev
             return cons2match->Gould_stars[i]->seqno;
     }
 
+    const std::string catalog_id = catalog_id_key(search_term);
+    const bool hash_query = catalog_id.find(" x") != std::string::npos || catalog_id.find(" X") != std::string::npos;
     for (int cursor = 0; (i = object_at(cursor)) >= 0; ++cursor)
     {
         if (cels[i]->deleted) continue;
         if (os && (cels[i]->typeclass() != class_star)) continue;
         Star* s = (Star*)cels[i];
         if (!strcmp(cels[i]->name, search_term)
-            || (cels[i]->typeclass() == class_star && !s->alienorumid.empty() && !strcasecmp(s->alienorumid.c_str(), search_term)))
+            || (cels[i]->typeclass() == class_star && !s->alienorumid.empty()
+                && (!strcasecmp(s->alienorumid.c_str(), search_term) || (hash_query &&
+                    !strcasecmp(catalog_id_key(s->alienorumid).c_str(), catalog_id.c_str())))))
         {
             result = i;
             break;

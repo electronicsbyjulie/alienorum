@@ -530,7 +530,7 @@ TEST_F(KnownCatalogRegression, VisibleAlienorumIdsFollowTheDocumentedFormat)
     sample.alienorumid = "6c And 17 B";
     EXPECT_EQ(shown_alienorum_id(sample), sample.alienorumid);
     sample.alienorumid = "6c And x0 B";
-    EXPECT_EQ(shown_alienorum_id(sample), sample.alienorumid);
+    EXPECT_TRUE(shown_alienorum_id(sample).empty());
     EXPECT_TRUE(shown_alienorum_id(Planet()).empty());
 }
 
@@ -541,9 +541,9 @@ TEST_F(KnownCatalogRegression, CetusVariableAndNumericBinsUseUniquePublishedHash
     ASSERT_GE(first, 0);
     ASSERT_GE(second, 0);
     EXPECT_LT(static_cast<Star*>(cels[first])->right_ascension, static_cast<Star*>(cels[second])->right_ascension);
-    EXPECT_EQ(shown_alienorum_id(*cels[first]), "Vr Cet x0");
+    EXPECT_EQ(shown_alienorum_id(*cels[first]), "Vr Cet x6");
     EXPECT_EQ(shown_alienorum_id(*cels[second]), "Vr Cet xb");
-    EXPECT_EQ(find_object("Vr Cet x0", true, 9e29, 1), first);
+    EXPECT_EQ(find_object("Vr Cet x6", true, 9e29, 1), first);
     EXPECT_EQ(find_object("Vr Cet xb", true, 9e29, 1), second);
     const int separate_bin = find_object("74 G. Cet", true, 9e29, 1);
     ASSERT_GE(separate_bin, 0);
@@ -571,7 +571,7 @@ TEST_F(KnownCatalogRegression, CetusVariableAndNumericBinsUseUniquePublishedHash
 
 TEST_F(KnownCatalogRegression, SearchBoxFindsPublishedGouldNames)
 {
-    const int target = find_object("Vr Cet x0", true, 9e29, 1);
+    const int target = find_object("Vr Cet x6", true, 9e29, 1);
     ASSERT_GE(target, 0);
     for (const char* query : {"36 G. Ceti", "36 G. Cet", "36 G Cet", "36g cet", "36 cet"})
     {

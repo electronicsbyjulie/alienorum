@@ -3,6 +3,7 @@
 #include <iostream>
 #include "universe_fixture.h"
 #include "../classes/objectsearch.h"
+#include "../classes/serial.h"
 #include "../classes/cons.h"
 #include "../classes/moon.h"
 #include "../classes/galaxy.h"
@@ -72,6 +73,29 @@ TEST_F(ObjectSearchTest, TrappistShorthandResolvesHostAndPreservesPlanetSuffixes
     const auto result = search_objects("trappist1 b");
     ASSERT_EQ(result.matches.size(), 1u);
     EXPECT_EQ(result.matches[0].address, planet);
+}
+
+TEST_F(ObjectSearchTest, AlienorumHashPaddingResolvesTheSamePrimaryAndCompanion)
+{
+    auto* primary = make_star("Fixture primary");
+    primary->alienorumid = "8o Aur x0f2";
+    auto* companion = make_star("Fixture companion");
+    companion->alienorumid = "8o Aur xf2 D";
+    ExactStarSearchIndex index;
+    for (const auto& [query, expected] : {
+        std::pair{"8o Aur xf2", primary}, std::pair{"8O AUR X000F2", primary},
+        std::pair{"8o Aur x0f2 D", companion}, std::pair{"8o Aur xf2 D", companion}})
+    {
+        SCOPED_TRACE(query);
+        const auto result = search_objects(query);
+        ASSERT_TRUE(result.exact);
+        ASSERT_EQ(result.matches.size(), 1u);
+        EXPECT_EQ(result.matches.front().address, expected);
+        EXPECT_EQ(find_object(query, true), expected->seqno);
+        EXPECT_EQ(find_object(query, true, 9e29, 1, &index), expected->seqno);
+        submit(query);
+        EXPECT_EQ(selected, expected->seqno);
+    }
 }
 
 TEST_F(ObjectSearchTest, LegacyWhiteDwarfDesignationTakesPriorityOverAnOverlappingGaiaAlias)

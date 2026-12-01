@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <tuple>
 #include <unordered_set>
+#include "../src/classes/alienorumid.h"
 #include "../src/classes/catalog_id_fields.h"
 #include "../src/classes/cat.h"
 #include "../src/classes/star.h"
@@ -445,6 +446,22 @@ static bool permanent_primary_id(const std::string& id)
         suffix.find_first_not_of("0123456789abcdef", 2) == std::string_view::npos;
 }
 
+static std::string allocate_hash_id(const std::string& prefix, const std::string& key,
+    std::unordered_set<std::string>& taken_ids)
+{
+    for (uint64_t attempt = 0;; ++attempt)
+    {
+        std::string id = prefix + " x";
+        bool nonzero = false;
+        for (const char digit : hash_digits(key, attempt))
+        {
+            id += digit;
+            nonzero = nonzero || digit != '0';
+            if (nonzero && taken_ids.insert(alienorum::catalog_id_key(id)).second) return id;
+        }
+    }
+}
+
 static bool existing_companion_id(const StarRecord& record)
 {
     const auto& id = record.orig_id;
@@ -511,7 +528,7 @@ static auto catalog_bin_order(std::string_view id)
     const auto nonzero = hash.find_first_not_of('0');
     const auto significant = nonzero == std::string_view::npos ? std::string_view() : hash.substr(nonzero);
     return std::make_tuple(section, constellation, magnitude, color, !hash.empty(),
-        significant.size(), significant, hash, component);
+        significant.size(), significant, component);
 }
 
 static void write_cross_ref_cell(std::ostream& stream, std::string_view cell, size_t width, bool numeric)
@@ -527,6 +544,28 @@ static void write_cross_ref_cell(std::ostream& stream, std::string_view cell, si
 }
 
 static constexpr const char* reservations_path = "catalogs/alienorum_id_reservations.tsv";
+
+static bool reserve_permanent_ids(const std::map<std::string, uint64_t>& reservations,
+    std::unordered_set<std::string>& taken_ids, std::unordered_map<std::string, std::string>& spellings)
+{
+    for (const auto& [id, source] : reservations)
+    {
+        const auto hash_start = id.find(" x") + 2;
+        if (id.find_first_not_of('0', hash_start) == std::string::npos)
+        {
+            std::cerr << "Zero permanent primary ID: " << id << '\n';
+            return false;
+        }
+        auto key = alienorum::catalog_id_key(id);
+        if (!taken_ids.insert(key).second)
+        {
+            std::cerr << "Numerically colliding permanent primary ID: " << id << '\n';
+            return false;
+        }
+        spellings.emplace(std::move(key), id);
+    }
+    return true;
+}
 
 static bool read_reservations(std::map<std::string, uint64_t>& reservations)
 {
@@ -892,7 +931,7 @@ int main(int argc, char** argv)
         if (rec.hd > 0) hd_to_record_idx[rec.hd] = idx;
         if (!rec.orig_id.empty())
         {
-            orig_host_to_star_idx[rec.orig_id] = idx;
+            orig_host_to_star_idx[alienorum::catalog_id_key(rec.orig_id)] = idx;
         }
     }
     std::cout << "Parsed " << all_stars.size() << " stars from soles_alienorum.dat." << std::endl;
@@ -1150,29 +1189,50 @@ int main(int argc, char** argv)
     std::cout << "Matched PASTEL temperatures to " << pastel_matches << " records.\n";
 
     std::unordered_set<std::string> taken_ids, active_permanent_ids, permanent_bins;
-    for (const auto& [id, source] : reservations) taken_ids.insert(id);
+    std::unordered_map<std::string, std::string> reserved_spellings;
+    if (!reserve_permanent_ids(reservations, taken_ids, reserved_spellings)) return 1;
     for (auto& record : all_stars)
     {
         if (record.duplicate_gaia || record.component || !record.is_soles ||
             !permanent_primary_id(record.orig_id)) continue;
-        if (!active_permanent_ids.insert(record.orig_id).second)
+        const auto key = alienorum::catalog_id_key(record.orig_id);
+        if (!active_permanent_ids.insert(key).second)
         {
             std::cerr << "Duplicate permanent primary ID: " << record.orig_id << '\n';
             return 1;
         }
-        const auto reserved = reservations.find(record.orig_id);
-        if (reserved != reservations.end() && reserved->second && record.gaia_id && reserved->second != record.gaia_id)
+        const auto spelling = reserved_spellings.find(key);
+        if (spelling == reserved_spellings.end())
         {
-            std::cerr << "Permanent ID belongs to another Gaia source: " << record.orig_id << '\n';
-            return 1;
+            const auto hash_start = record.orig_id.find(" x") + 2;
+            if (record.orig_id.find_first_not_of('0', hash_start) == std::string::npos)
+            {
+                std::cerr << "Zero permanent primary ID: " << record.orig_id << '\n';
+                return 1;
+            }
+            taken_ids.insert(key);
         }
-        taken_ids.insert(record.orig_id);
+        else
+        {
+            auto reserved = reservations.find(spelling->second);
+            if (reserved->second && record.gaia_id && reserved->second != record.gaia_id)
+            {
+                std::cerr << "Permanent ID belongs to another Gaia source: " << record.orig_id << '\n';
+                return 1;
+            }
+            if (reserved->first != record.orig_id)
+            {
+                auto entry = reservations.extract(reserved);
+                entry.key() = record.orig_id;
+                reservations.insert(std::move(entry));
+            }
+        }
         record.assigned_id = record.orig_id;
         permanent_bins.insert(record.orig_id.substr(0, record.orig_id.find(" x")));
     }
     for (const auto& [id, source] : reservations)
     {
-        if (!source || active_permanent_ids.count(id)) continue;
+        if (!source || active_permanent_ids.count(alienorum::catalog_id_key(id))) continue;
         const auto existing = gaia_records.find(source);
         if (existing == gaia_records.end()) continue;
         auto& record = all_stars[existing->second];
@@ -1181,7 +1241,6 @@ int main(int argc, char** argv)
         record.assigned_id = id;
         permanent_bins.insert(id.substr(0, id.find(" x")));
     }
-
     for (const auto& [id, source] : bright_gaia)
     {
         const auto parent = gaia_records.find(source.primary);
@@ -1197,7 +1256,7 @@ int main(int argc, char** argv)
         if (!record.component || record.duplicate_gaia) continue;
         record.host_idx = record.gaia_host_idx;
         if (record.host_idx >= 0 || !record.is_soles) continue;
-        const auto parent = orig_host_to_star_idx.find(record.orig_host_id);
+        const auto parent = orig_host_to_star_idx.find(alienorum::catalog_id_key(record.orig_host_id));
         if (parent != orig_host_to_star_idx.end() && parent->second != index)
         {
             record.host_idx = parent->second;
@@ -1290,22 +1349,7 @@ int main(int argc, char** argv)
                 const bool bare = ordered.size() == 1 && !permanent_bins.count(prefix);
                 for (const auto& [key, index] : ordered)
                 {
-                    std::string id = prefix;
-                    if (!bare)
-                    {
-                        id += " x";
-                        for (uint64_t attempt = 0;; ++attempt)
-                        {
-                            for (const char digit : hash_digits(key, attempt))
-                            {
-                                id += digit;
-                                if (!taken_ids.count(id)) break;
-                            }
-                            if (!taken_ids.count(id)) break;
-                        }
-                    }
-                    taken_ids.insert(id);
-                    all_stars[index].assigned_id = std::move(id);
+                    all_stars[index].assigned_id = bare ? prefix : allocate_hash_id(prefix, key, taken_ids);
                     total_binned++;
                 }
             }
@@ -1381,11 +1425,9 @@ int main(int argc, char** argv)
 
     for (auto& [cons, recs] : cons_records)
     {
-        std::sort(recs.begin(), recs.end(), [](const StarRecord* a, const StarRecord* b)
+        std::stable_sort(recs.begin(), recs.end(), [](const StarRecord* a, const StarRecord* b)
         {
-            if (a->ranking_magnitude() != b->ranking_magnitude())
-                return a->ranking_magnitude() < b->ranking_magnitude();
-            return a->assigned_id < b->assigned_id;
+            return catalog_bin_order(a->assigned_id) < catalog_bin_order(b->assigned_id);
         });
 
         std::string filename = "catalogs/cross_ref/" + cons + ".dat";

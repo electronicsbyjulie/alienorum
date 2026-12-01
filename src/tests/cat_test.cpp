@@ -292,6 +292,34 @@ TEST_F(StellarRotationTest, LongHashedCatalogIdsRoundTripWithTheirCompanion)
     EXPECT_EQ(restored->catalog_aliases, (std::vector<std::string>{"Hashed primary alias"}));
 }
 
+TEST_F(StellarRotationTest, CondensedOrbitLinksAcceptEquivalentHexPadding)
+{
+    auto* primary = target(12345);
+    primary->alienorumid = "8o Aur x0f2";
+    auto* companion = target(12346);
+    companion->alienorumid = "8o Aur xf2 D";
+    companion->orbit = new Orbit();
+    companion->orbit->center = primary;
+    companion->orbit->period = 100 * oneday;
+    companion->orbit->semimajor_axis = AU;
+
+    auto companion_row = CatalogReader::format_condensed_star_line(companion, false);
+    companion_row.replace(286, 14, "8o Aur xf2    ");
+    std::ofstream file("catalogs/soles_alienorum.dat");
+    file << CatalogReader::format_condensed_star_line(static_cast<Star*>(cels[0]));
+    file << CatalogReader::format_condensed_star_line(primary);
+    file << companion_row;
+    file.close();
+    delete_the_universe();
+
+    CatalogReader reader;
+    ASSERT_EQ(reader.read_condensed_star_cat(), 3);
+    auto* secondary = static_cast<Star*>(cels[2]);
+    ASSERT_TRUE(secondary->orbit);
+    EXPECT_EQ(secondary->orbit->center, cels[1]);
+    EXPECT_EQ(secondary->get_component(), 'D');
+}
+
 TEST_F(StellarRotationTest, PastelUsesPublishedMeasurementsForTheMatchedComponent)
 {
     std::filesystem::create_directory("catalogs/PASTEL");
