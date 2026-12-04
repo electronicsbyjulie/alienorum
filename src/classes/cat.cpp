@@ -10847,7 +10847,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
     const auto host_positions = read_exoplanet_host_positions(position_catalog);
 
     std::stringstream lmss;
-    lmss << "Loading exoplanets from unified TAP sources...";
+    lmss << "Loading exoplanets from NASA and EXOplanet.eu...";
     mtx.lock();
     loading_msg = lmss.str();
     mtx.unlock();
