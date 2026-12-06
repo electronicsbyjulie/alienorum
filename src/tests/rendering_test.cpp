@@ -7752,6 +7752,109 @@ TEST_F(RenderingRegressionTest, ExtremeZoomCullsBackgroundDiscsBeforeDrawingGlar
     EXPECT_LT(ImGui::GetBackgroundDrawList()->VtxBuffer.Size, 10000);
 }
 
+TEST_F(RenderingRegressionTest, StellarLimbStaysVisibleAboveTheApparentHorizon)
+{
+    Planet* world = surface();
+    world->oblateness = 0;
+    Star* star = make_star("Setting star");
+    star->cenobj = mycenobj;
+    star->tmp_vis_flag = true;
+    star->looked_for_maps = true;
+    set(show_terrain, false);
+    set(show_clouds, false);
+    set(show_orbits, false);
+    set(show_labels, false);
+    set(show_localsys, true);
+    set(selected, -1);
+    set(here, CelestialLocation());
+    set(altitude, -.02);
+    set(zoom, 30.0);
+    set(viewer_eye_height, 1300.0);
+    set(global_brightness, 1.0);
+    set(sky_mag_shift, 0.0);
+    constexpr double star_radius = .0025;
+    double magnitudes[] = {999, 999, 999, -2}, radii[] = {0, 0, 0, star_radius}, blooms[4] = {};
+    bool discs[4] = {};
+    set(vmag_cache, magnitudes + 0);
+    set(angular_radius, radii + 0);
+    set(bloomrad_cache, blooms + 0);
+    set(discinstead, discs + 0);
+    const auto capture = [&](double elevation, bool visible)
+    {
+        star->deleted = !visible;
+        const double distance = star->get_equatorial_radius() / sin(star_radius);
+        star->location.local_position = star->tmprel = Point(0, sin(elevation) * distance, cos(elevation) * distance);
+        star->viewrel = world->get_surface_pressure() > 0 ? refract_true_point(star->tmprel) : star->tmprel;
+        const Cartesian2D position(star->viewrel, azimuth, altitude, zoom);
+        star->drawnx = dispcx * (1 + position.x);
+        star->drawny = dispcy + dispcx * position.y;
+        find_horizon();
+        impostor_begin_frame();
+        draw_objects();
+        draw_horizon();
+        auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+
+    // At this eye height the skyline is at about -0.020 rad. Only the top of the star clears it.
+    const auto airless_ground = capture(-.021, false);
+    EXPECT_TRUE(capture(-.021, true) != airless_ground);
+    EXPECT_TRUE(capture(-.027, true) == airless_ground);
+
+    // With the observer near the surface, refraction brings this below-level star into view.
+    viewer_eye_height = 1.75;
+    altitude = 0;
+    world->ensure_atmosphere()->surface_pressure = oneatm;
+    const auto ground_with_air = capture(-.008, false);
+    EXPECT_TRUE(capture(-.008, true) != ground_with_air);
+    EXPECT_TRUE(capture(-.023, true) == ground_with_air);
+}
+
+TEST_F(RenderingRegressionTest, OffscreenSunGlareReachesTheViewport)
+{
+    Star* sun = make_star("Sun");
+    make_star("Hidden star")->deleted = true;
+    sun->looked_for_maps = true;
+    set(show_orbits, false);
+    set(show_labels, false);
+    set(lbl_localsys, false);
+    set(show_localsys, true);
+    set(whtbkgd, false);
+    set(selected, -1);
+    set(here, CelestialLocation());
+    set(global_brightness, 1.0);
+    set(sky_mag_shift, 0.0);
+    double magnitudes[] = {-26.74, 999}, radii[2] = {}, blooms[2] = {};
+    bool discs[2] = {};
+    set(vmag_cache, magnitudes + 0);
+    set(angular_radius, radii + 0);
+    set(bloomrad_cache, blooms + 0);
+    set(discinstead, discs + 0);
+    const auto capture = [&](double x, double radius)
+    {
+        radii[0] = radius;
+        blooms[0] = 0;
+        Point ray((x - dispcx) / (dispcx * zoom), 0, 1);
+        ray.scale(sun->get_equatorial_radius() / sin(radius));
+        sun->location.local_position = sun->tmprel = sun->viewrel = ray;
+        const Cartesian2D position(ray, azimuth, altitude, zoom);
+        sun->drawnx = dispcx * (1 + position.x);
+        sun->drawny = dispcy + dispcx * position.y;
+        impostor_begin_frame();
+        draw_objects();
+        auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+
+    const std::vector<unsigned char> blank(render_width * render_height * 4, 0);
+    EXPECT_TRUE(capture(-20, .001) != blank);
+    EXPECT_TRUE(capture(-155, .01) != blank);
+    EXPECT_TRUE(capture(-1000, .001) == blank);
+    EXPECT_DOUBLE_EQ(blooms[0], 0);
+}
+
 TEST_F(RenderingRegressionTest, FindShoreShortcutMovesToDetailedEdgeAndPreservesView)
 {
     Planet *world = surface(true);

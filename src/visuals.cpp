@@ -108,6 +108,27 @@ static bool is_observing_object(const CelestialObject* object)
         && object == cels[whereami];
 }
 
+struct ReferenceHorizon
+{
+    double radius, lift;
+
+    double elevation() const
+    {
+        const double eye_height = fmax(0.01, viewer_eye_height);
+        return lift - (radius > 0 ? acos(radius / (radius + eye_height)) : 0.0);
+    }
+};
+
+static ReferenceHorizon reference_horizon(CelestialObject* body)
+{
+    const auto cls = body->typeclass();
+    const double lift = (cls == class_planet || cls == class_moon) && !uses_gaseous_map(body->type)
+        ? static_cast<Planet*>(body)->atmospheric_horizon_lift() : 0.0;
+    double radius = body->get_equatorial_radius();
+    if (radius <= 0) radius = body->volumetric_mean_radius;
+    return {radius, lift};
+}
+
 static bool has_mapped_horizon(const CelestialObject* body)
 {
     if (!horizon_distant_terrain || !show_terrain || !body || uses_gaseous_map(body->type)
@@ -2435,7 +2456,7 @@ static FlareDisc projected_flare_disc(CelestialObject* body, double radius)
         return t*t*(3 - 2*t);
     };
     // Flare detail follows the apparent size in pixels on both sides of the point-to-disc switch.
-    const FlareDisc round{xycoord, radius * fade_in(radius, .5, 4.0)};
+    const FlareDisc round{ImVec2(body->drawnx, body->drawny), radius * fade_in(radius, .5, 4.0)};
     const double shape_weight = fade_in(radius, 1.0, 12.0);
     if (shape_weight == 0) return round;
     const Point axes = object_surface_axes(body);
@@ -2497,6 +2518,20 @@ static FlareDisc projected_flare_disc(CelestialObject* body, double radius)
     return {flare_center, flare_radius, 1 - compression*s*s, compression*s*c, 1 - compression*c*c};
 }
 
+static double flare_base_length(double strength)
+{
+    return max_bloomrad * 1.5 + strength * 1.1;
+}
+
+static bool flare_reaches_viewport(const FlareDisc& disc, double base_length)
+{
+    const double extent = std::max(0.0, disc.radius) * 1.2 + base_length * 1.5;
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const ImVec2 at = disc.position;
+    return at.x + extent >= 0 && at.y + extent >= 0
+        && at.x - extent <= screen.x && at.y - extent <= screen.y;
+}
+
 // Faint point sources get diffraction spikes. Brighter and resolved sources get a halo
 // and fine rays, stretched together by the projected shape of the disc.
 static void draw_flare(double flare, Color col, double vmag, const FlareDisc& disc)
@@ -2530,12 +2565,8 @@ static void draw_flare(double flare, Color col, double vmag, const FlareDisc& di
     rgb.b = (int)(col.blue * divisor);
     if (whtbkgd) rgb.invert_luminance();
 
-    double base_len = (max_bloomrad * 1.5 + flare * 1.1);
-    const double extent = std::max(0.0, disc_px) * 1.2 + base_len * 1.5;
-    const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    if (!std::isfinite(at.x) || !std::isfinite(at.y)
-        || at.x + extent < 0 || at.y + extent < 0
-        || at.x - extent > screen.x || at.y - extent > screen.y) return;
+    const double base_len = flare_base_length(flare);
+    if (!flare_reaches_viewport(disc, base_len)) return;
     auto* draw = ImGui::GetBackgroundDrawList();
     const int first_vertex = draw->VtxBuffer.Size;
     auto draw_streak = [&](double ang, double from_r, double to_r, double halfwidth, ImU32 c)
@@ -3705,6 +3736,26 @@ static double sky_map_ring_angle(CelestialObject* object)
     return distance > radius ? std::asin(radius / distance) : half_pi;
 }
 
+static double object_bloom_radius(double magnitude)
+{
+    return fabs(pow(pow(magnbase, -magnitude), 0.5) * global_brightness);
+}
+
+static double object_flare_strength(double bloom_radius, double disc_radius)
+{
+    return fmin(max_flare, fmax(0, bloom_radius - max_bloomrad) * 15 / fmax(1, disc_radius));
+}
+
+static bool stellar_flare_reaches_viewport(int index)
+{
+    CelestialObject* star = cels[index];
+    if (!projected_position_available(star->drawnx, star->drawny)) return false;
+    double radius = angular_radius[index] * zoom * dispcx;
+    if (view_mode == vm_skymap) radius /= _pi;
+    const double strength = object_flare_strength(object_bloom_radius(vmag_cache[index] - sky_mag_shift), radius);
+    return strength > 0 && flare_reaches_viewport(projected_flare_disc(star, radius), flare_base_length(strength));
+}
+
 static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neighbors)
 {
     if (exclude_observing_object(cels[i])) return false;
@@ -3719,14 +3770,36 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
     const bool sky_map = view_mode == vm_skymap;
     xycoord = ImVec2(cels[i]->drawnx, cels[i]->drawny);
     appmag = vmag_cache[i] - sky_mag_shift;
-    double brght = pow(magnbase, -appmag);
-    bloomrad = fabs(pow(brght, 0.5)*global_brightness);
+    bloomrad = object_bloom_radius(appmag);
     double f_ang = angular_radius[i]*zoom*dispcx;
     if (sky_map) f_ang /= _pi;
     const double ring_pixels = sky_map && planetary ? sky_map_ring_angle(cels[i]) * zoom * dispcx / _pi : 0;
-    flare = fmin(max_flare, fmax(0, bloomrad - max_bloomrad) * 15 / fmax(1, f_ang));
+    flare = object_flare_strength(bloomrad, f_ang);
     bool gasball = view_mode == vm_horizon && whereami > 0 && uses_gaseous_map(cels[whereami]->type);
     double cutoff_alt = gasball ? -25*fiftyseventh : 0;
+
+    if (view_mode == vm_horizon && whereami >= 0 && cels[whereami])
+    {
+        CelestialObject *cel = cels[whereami];
+        Planet *p;
+        double horizon_lift_rad = 0;
+        if ((cel->typeclass() == class_planet || cel->typeclass() == class_moon) && !uses_gaseous_map(cel->type))
+        {
+            p = (Planet*)cel;
+            horizon_lift_rad = p->atmospheric_horizon_lift();
+
+            double R = cel->get_equatorial_radius();
+            if (R <= 0)
+            {
+                R = cel->volumetric_mean_radius;
+            }
+            double h_eye = fmax(0.01, viewer_eye_height);
+            double horizon_dip_rad = (R > 0) ? acos(R / (R + h_eye)) : 0.0;
+            double net_horizon_angle = horizon_lift_rad - horizon_dip_rad;
+
+            cutoff_alt += net_horizon_angle;
+        }
+    }
 
     double atm_pressure = (whereami >= 0 && uses_rocky_map(cels[whereami]->type)) ? ((Planet*)cels[whereami])->get_surface_pressure() : 0;
     double atm_yellowing = 0;
@@ -3910,7 +3983,7 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         }
 
         const double point_brightness = view_mode == vm_model ? fmax(1, global_brightness) : global_brightness;
-        brght = pow(magnbase, -appmag) * point_brightness * 50;
+        double brght = pow(magnbase, -appmag) * point_brightness * 50;
         double circ, lbrght, lpxval, tosub, softmod = 1.0 - bloom_softness;
         // if (i == 1075) std::cout << i << ":" << cels[i]->name << ": " << brght << std::endl;
         bool first = true;
@@ -4644,7 +4717,13 @@ void draw_objects()
 
     // Grid and backdrop labels belong behind celestial objects.
     draw_cached_labels();
-    const bool mapped_horizon = view_mode == vm_horizon && whereami >= 0 && has_mapped_horizon(cels[whereami]);
+    CelestialObject* horizon_body = view_mode == vm_horizon && whereami >= 0 ? cels[whereami] : nullptr;
+    const bool cull_at_horizon = horizon_body && !dragging && !has_mapped_horizon(horizon_body);
+    double cutoff_alt = 0;
+    if (cull_at_horizon)
+    {
+        cutoff_alt = uses_gaseous_map(horizon_body->type) ? -25 * fiftyseventh : reference_horizon(horizon_body).elevation();
+    }
     // Collect visible objects before painting either their discs or labels.
     for (pass=0; pass<=1; pass++) for (int index : frame_draw_candidates())
     {
@@ -4659,15 +4738,16 @@ void draw_objects()
         if (!pass && fabs(bloomrad_cache[i]) > 3) continue;
         else if (pass && fabs(bloomrad_cache[i]) <= 3) continue;
 
-        if (i && i != selected)             // always include Sun and selection
+        if (i>=0 && i != selected)             // always include selection
         {
+            const auto cls = cels[i]->typeclass();
             // A comet is drawn far larger than the head this test is looking at: the tail can lie
             // across the whole screen with the nucleus itself well off the edge of it, and those are
             // precisely the passes worth watching. angular_radius[] knows only about the nucleus and
             // would throw the comet away here, so give it a wide berth of screens instead and let
             // draw_comet() clip its own geometry. A comet behind the camera still fails this: the
             // sentinel for that is -1e29, several orders past the window below.
-            if (cels[i]->typeclass() == class_comet)
+            if (cls == class_comet)
             {
                 if (cels[i]->drawnx < -4*dispw || cels[i]->drawnx > 5*dispw)
                 {
@@ -4681,7 +4761,7 @@ void draw_objects()
             // The sky map wraps longitude around the observer. Its screen bounds
             // below also cover objects on the far side of the perspective camera.
             else if (view_mode != vm_skymap && (angular_radius[i]*zoom >= sphere_rad_threshold
-                || ((cels[i]->typeclass() == class_planet || cels[i]->typeclass() == class_moon)
+                || ((cls == class_planet || cls == class_moon)
                     && ((Planet*)cels[i])->ring_radius > cels[i]->get_equatorial_radius())))
             {
                 // A large body or nearby planet whose center may be off screen or even behind
@@ -4694,7 +4774,7 @@ void draw_objects()
                     center, xaxis, altitude);
                 double d = camera_space.magnitude();
                 double obj_r = cels[i]->get_equatorial_radius();
-                if ((cels[i]->typeclass() == class_planet || cels[i]->typeclass() == class_moon)
+                if ((cls == class_planet || cls == class_moon)
                     && ((Planet*)cels[i])->ring_radius > obj_r)
                 {
                     obj_r = ((Planet*)cels[i])->ring_radius;
@@ -4718,7 +4798,7 @@ void draw_objects()
                     // Glare has a pixel extent; a fixed angular margin grows with magnification.
                     const double glare_margin = std::min(0.2, (3 * max_flare + 2 * max_bloomrad) / (dispcx * zoom));
                     double max_half_fov = atan(r_diag) + glare_margin;
-                    if (theta_min > max_half_fov)
+                    if (theta_min > max_half_fov && (cls != class_star || !stellar_flare_reaches_viewport(i)))
                     {
                         continue;
                     }
@@ -4743,27 +4823,28 @@ void draw_objects()
                         y_margin += radius;
                     }
                 }
-                if (cels[i]->drawnx < -x_margin || cels[i]->drawnx >= dispw + x_margin
+                if ((cels[i]->drawnx < -x_margin || cels[i]->drawnx >= dispw + x_margin
                     || cels[i]->drawny < -y_margin || cels[i]->drawny >= disph + y_margin)
+                    && (cls != class_star || !stellar_flare_reaches_viewport(i)))
                 {
                     continue;
                 }
             }
 
-            // Keep sky objects available while moving the camera. Solid terrain still
-            // occludes them when its foreground is painted later in the frame.
-            bool gasball = view_mode == vm_horizon && whereami > 0 && uses_gaseous_map(cels[whereami]->type);
-            double cutoff_alt = gasball ? -25*fiftyseventh : 0;
-            if (view_mode == vm_horizon && !mapped_horizon && !dragging
-                && cels[i]->Decl_as_radians(here) < cutoff_alt - angular_radius[i] && angular_radius[i] < sphere_rad_threshold)
+            // The projected direction already includes refraction. Keep the object
+            // until its upper limb falls below the reference horizon.
+            if (cull_at_horizon && angular_radius[i] < sphere_rad_threshold)
             {
-                continue;
+                const Point& direction = cels[i]->viewrel;
+                const double elevation = direction.squared_magnitude() > 0
+                    ? atan2(direction.y, hypot(direction.x, direction.z)) : cels[i]->Decl_as_radians_refracted(here);
+                if (elevation + angular_radius[i] < cutoff_alt) continue;
             }
 
             xycoord = ImVec2(cels[i]->drawnx, cels[i]->drawny);
             appmag = vmag_cache[i] - sky_mag_shift;
 
-            Star *istar = (cels[i]->typeclass() == class_star) ? (Star*)cels[i] : nullptr;
+            Star *istar = cls == class_star ? static_cast<Star*>(cels[i]) : nullptr;
             if (istar && view_mode != vm_model)
             {
                 if (appmag > mag_limit_adjusted && i
@@ -6024,22 +6105,8 @@ void find_horizon()
         CelestialObject *cel = cels[whereami];
         spawn_texture_load(cel);
 
-        Planet *p;
-        double horizon_lift_rad = 0;
-        if ((cel->typeclass() == class_planet || cel->typeclass() == class_moon) && !uses_gaseous_map(cel->type))
-        {
-            p = (Planet*)cel;
-            horizon_lift_rad = p->atmospheric_horizon_lift();
-        }
-
-        double R = cel->get_equatorial_radius();
-        if (R <= 0)
-        {
-            R = cel->volumetric_mean_radius;
-        }
-        double h_eye = fmax(0.01, viewer_eye_height);
-        double horizon_dip_rad = (R > 0) ? acos(R / (R + h_eye)) : 0.0;
-        double net_horizon_angle = horizon_lift_rad - horizon_dip_rad;
+        const ReferenceHorizon reference = reference_horizon(cel);
+        const double net_horizon_angle = reference.elevation();
 
         Point pthz = rotate3D(zaxis, center, xaxis, -net_horizon_angle);
         // std::cout << "pthz=" << pthz << std::endl;
@@ -6060,7 +6127,7 @@ void find_horizon()
             if (draw_marker[j] && hz_y > dispcy*2) hz_y = fmax(hz_y, hz_dy[j]);
             theta += step;
         }
-        background_horizon_pose = background_pose(cel, R, horizon_lift_rad);
+        background_horizon_pose = background_pose(cel, reference.radius, reference.lift);
         background_horizon_frame = ImGui::GetFrameCount();
     }
 }
