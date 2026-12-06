@@ -1717,7 +1717,7 @@ int draw_sphere(CelestialObject* cel, double arad)
     cel->drawnxmin = cel->drawnxmax = cel->drawnx;
     cel->drawnymin = cel->drawnymax = cel->drawny;
     if (sphresolution < 0.001/sphere_quality) sphresolution = 0.001/sphere_quality;
-    bool wireframe = (view_mode != vm_system) && (dragging || inside_surface);
+    bool wireframe = (view_mode != vm_system) && (/* dragging || */ inside_surface);
     if (whereami<0 || cels[whereami]->type != artificial) cel->onscreen = false;
 
     bool use_gpu_disc = false, use_gpu_ring = false;
