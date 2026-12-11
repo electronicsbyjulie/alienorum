@@ -22,6 +22,7 @@
 #include "../classes/displayunits.h"
 #include "../classes/savemodels.h"
 #include "../classes/thermalclimate.h"
+#include "../classes/texturegeneration.h"
 #include "../classes/tidalheat.h"
 #include "../classes/volcanicterrain.h"
 #include "../classes/habitablezone.h"
@@ -3666,6 +3667,83 @@ protected:
         EXPECT_TRUE(std::isfinite(map->elevation_at(0, 0)));
     }
 };
+
+TEST_F(SavedPlanetMapTest, MissingVegetationColorIsResolvedOnUniverseLoad)
+{
+    Star* host = make_star();
+    auto record = saved_world(host, rocky);
+    record["has_plants"] = true;
+    record["temperature"] = 294.0;
+    record["veg_min_temp"] = 270.0;
+    record["veg_max_temp"] = 320.0;
+    record["vegetation_r"] = record["vegetation_g"] = record["vegetation_b"] = 0;
+    const char* key = "Test Primary.Saved texture world";
+    ASSERT_TRUE(Serialization::load_document({{key, record}}, cels, MAX_CELOBJS));
+    auto* world = dynamic_cast<Planet*>(cels[1]);
+    ASSERT_NE(world, nullptr);
+    ASSERT_TRUE(world->preserve_loaded_parameters);
+    const auto palette = std::make_tuple(world->vegetation_r, world->vegetation_g, world->vegetation_b);
+    EXPECT_GT(world->vegetation_r + world->vegetation_g + world->vegetation_b, 0);
+
+    for (const char* field : {"vegetation_r", "vegetation_g", "vegetation_b"}) record.erase(field);
+    world->vegetation_r = 255;
+    ASSERT_TRUE(Serialization::load_document({{key, record}}, cels, MAX_CELOBJS));
+    ASSERT_EQ(cels[1], world);
+    EXPECT_EQ(std::make_tuple(world->vegetation_r, world->vegetation_g, world->vegetation_b), palette);
+
+    world->ignore_map_files = true;
+    const ScopedTextureGenerationOptions options(TextureGenerationOptions{false, false});
+    load_textures(world);
+    ASSERT_NE(world->surf_map, nullptr);
+    ASSERT_TRUE(world->surf_map->is_complete());
+    EXPECT_EQ(std::make_tuple(world->vegetation_r, world->vegetation_g, world->vegetation_b), palette);
+    EXPECT_DOUBLE_EQ(world->veg_min_temp, 270.0);
+    EXPECT_DOUBLE_EQ(world->veg_max_temp, 320.0);
+
+    SurfaceBiomes field(world->seqno);
+    SurfaceSampler surface(world, world->surf_map, field, world->get_equatorial_radius(), 0);
+    unsigned int vegetated = 0;
+    unsigned int tree_sites = 0;
+    for (int row = 0; row < 32; ++row)
+    {
+        for (int column = 0; column < 64; ++column)
+        {
+            const double latitude = half_pi - (row + .5) * _pi / 32;
+            const double longitude = -_pi + (column + .5) * 2 * _pi / 64;
+            if (surface.vegetation_at(latitude, longitude)) ++vegetated;
+            if (surface.tree_density_at(latitude, longitude) > 0) ++tree_sites;
+        }
+    }
+    EXPECT_GT(vegetated, 0u);
+    EXPECT_GT(tree_sites, 0u);
+}
+
+TEST_F(SavedPlanetMapTest, AddingAnEligibleWorldSuppliesVegetationColor)
+{
+    Star* host = make_star();
+    for (int scenario = 0; scenario < 4; ++scenario)
+    {
+        SCOPED_TRACE(scenario);
+        auto* world = new Planet;
+        strcpy(world->name, "New texture world");
+        world->type = rocky;
+        world->mass = earth_mass;
+        world->volumetric_mean_radius = earth_radius;
+        world->has_water = scenario == 3 ? 0 : .35f;
+        world->has_plants = scenario != 1;
+        world->has_life = scenario != 2;
+        world->rnd_seed = 173;
+        world->orbit = new Orbit;
+        world->orbit->center = host;
+        world->orbit->semimajor_axis = AU;
+        world->orbit->compute_period(world->mass);
+        world->ensure_atmosphere()->surface_pressure = oneatm;
+        const auto rng = world->rng;
+        ASSERT_TRUE(append_cel(world));
+        EXPECT_EQ(world->rng, rng);
+        EXPECT_EQ(world->vegetation_r + world->vegetation_g + world->vegetation_b > 0, scenario == 0);
+    }
+}
 
 TEST_F(SavedPlanetMapTest, LoadedParametersSurviveEverySurfaceGeneratorAndUpdates)
 {

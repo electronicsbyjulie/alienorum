@@ -126,6 +126,8 @@ namespace alienorum
         std::string display_designation;
         bool static_clouds = true;
         int vegetation_r=0, vegetation_g=0, vegetation_b=0;
+        void ensure_vegetation_color();
+        void generate_vegetation_palette(std::mt19937& palette_rng);
         double veg_min_temp = 278, veg_max_temp = 310;
         double plant_trunk_height = 0, plant_trunk_width = 0, plant_crown_size = 0, plant_crown_oblateness = 0;
         json plant_crown_texture = nullptr;

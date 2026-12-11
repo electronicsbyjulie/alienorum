@@ -787,6 +787,7 @@ void load_textures(CelestialObject* cel)
         }
     }
 
+    if (auto* planet = dynamic_cast<Planet*>(cel)) planet->ensure_vegetation_color();
     cel->generate_water_clouds();
     complete_ring_textures(cel);
     cel->update_texture_color();

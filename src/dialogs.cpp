@@ -3388,6 +3388,7 @@ void draw_objedit_window(ImGuiIO& io)
                     }
                 }
 
+                if (texture_loads_pending.load() == 0 && !ImGui::IsAnyItemActive()) p->ensure_vegetation_color();
                 ImGui::Text(uses_gaseous_map(p->type)
                         ? "Effective temperature: %.2fK"
                         : "Surface temperature: %.2fK",

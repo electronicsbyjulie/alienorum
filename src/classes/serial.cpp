@@ -2210,8 +2210,11 @@ bool Serialization::load_document(json allobj, CelestialObject **cels, unsigned 
         }
         for (int index : loaded)
         {
-            if (cels[index]->typeclass() == class_planet || cels[index]->typeclass() == class_moon)
-                SaveModels::restore(*static_cast<Planet*>(cels[index]));
+            if (auto* planet = dynamic_cast<Planet*>(cels[index]))
+            {
+                SaveModels::restore(*planet);
+                planet->ensure_vegetation_color();
+            }
         }
         Planet::rebuild_host_statistics();
         positioning.report(positioned, loaded.size());

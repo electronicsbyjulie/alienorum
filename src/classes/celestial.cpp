@@ -4344,38 +4344,17 @@ void Map::generate_rocky_map(CelestialObject *cel)
         // Keep palette draws stable even when the life scenario suppresses vegetation.
         if (!p->simulated_surface_life_allowed())
             p->vegetation_r = p->vegetation_g = p->vegetation_b = 0;                    // prevent covering map with rocks in the color of impossible vegetation
-        else if (!p->preserve_loaded_parameters && p->has_water && habitat_possible && texture_randomization_enabled()
+        else if (!p->preserve_loaded_parameters && habitat_possible && texture_randomization_enabled()
             && !p->vegetation_r && !p->vegetation_g && !p->vegetation_b)
         {
-            const auto* host = static_cast<Star*>(cel->get_light_center());
-            RGB3 veg_color;
-            if (host)
-            {
-                const Star* primary = host->multisys ? host->multisys->get_member('A') : nullptr;
-                if (!primary && host->cenobj && host->cenobj->typeclass() == class_star)
-                {
-                    primary = static_cast<const Star*>(host->cenobj);
-                }
-                if (!primary) primary = host;
-                const char* identity = primary->origname.empty() ? primary->name : primary->origname.c_str();
-                uint32_t system_seed = 2166136261u;
-                for (const char* c = identity; *c; ++c)
-                {
-                    system_seed = (system_seed ^ static_cast<unsigned char>(*c)) * 16777619u;
-                }
-                veg_color = generate_system_vegetation_color(&cel->rng, host->estimate_temperature(),
-                    system_seed, primary->estimate_temperature());
-            }
-            else
-            {
-                veg_color = generate_vegetation_color(&cel->rng);
-            }
-            p->vegetation_r = veg_color.r;
-            p->vegetation_g = veg_color.g;
-            p->vegetation_b = veg_color.b;
+            p->generate_vegetation_palette(cel->rng);
             const auto temperatures = vegetation_temperature_range(cel->rng, p->local_climate(), bump_scale * .5);
             p->veg_min_temp = temperatures.first;
             p->veg_max_temp = temperatures.second;
+        }
+        else if (life_possible && !microbial_only)
+        {
+            p->ensure_vegetation_color();
         }
         climate.vegetation_min_k = p->veg_min_temp;
         climate.vegetation_max_k = p->veg_max_temp;
@@ -6293,6 +6272,10 @@ bool append_cel(CelestialObject *cel)
     cel->drawnx = cel->drawnxmin = cel->drawnxmax
         = cel->drawny = cel->drawnymin = cel->drawnymax = -1e9;
     if (cel->typeclass() == class_planet) static_cast<Planet*>(cel)->sync_host_statistics();
+    if (uses_rocky_map(cel->type))
+    {
+        if (auto* planet = dynamic_cast<Planet*>(cel)) planet->ensure_vegetation_color();
+    }
     return true;
 }
 

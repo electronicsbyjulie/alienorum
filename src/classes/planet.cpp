@@ -99,6 +99,56 @@ bool Planet::simulated_land_plants_allowed() const
     return !std::isfinite(duration) || duration >= land_plant_threshold_gyr();
 }
 
+void Planet::ensure_vegetation_color()
+{
+    if (vegetation_r || vegetation_g || vegetation_b || !(has_water > 0)
+        || !uses_rocky_map(type) || type == lavaworld) return;
+    const double pressure = get_surface_pressure();
+    if (!(pressure >= 611.657 && pressure < oneatm * 2000)
+        || !simulated_land_plants_allowed()) return;
+
+    // Check eligibility without committing a simulated life choice during import.
+    const auto saved_life = has_sim_life;
+    const bool life_allowed = resolve_sim_life();
+    has_sim_life = saved_life;
+    if (!life_allowed) return;
+
+    // Filling in a missing palette leaves the terrain random sequence intact.
+    std::mt19937 palette_rng(texture_seed());
+    generate_vegetation_palette(palette_rng);
+}
+
+void Planet::generate_vegetation_palette(std::mt19937& palette_rng)
+{
+    const auto* host = static_cast<Star*>(get_light_center());
+    RGB3 color;
+    if (host)
+    {
+        const Star* primary = host->multisys ? host->multisys->get_member('A') : nullptr;
+        if (!primary && host->cenobj && host->cenobj->typeclass() == class_star)
+        {
+            primary = static_cast<const Star*>(host->cenobj);
+        }
+        if (!primary) primary = host;
+        const char* identity = primary->origname.empty() ? primary->name : primary->origname.c_str();
+        uint32_t system_seed = 2166136261u;
+        for (const char* c = identity; *c; ++c)
+        {
+            system_seed = (system_seed ^ static_cast<unsigned char>(*c)) * 16777619u;
+        }
+        color = generate_system_vegetation_color(&palette_rng, host->estimate_temperature(),
+            system_seed, primary->estimate_temperature());
+    }
+    else
+    {
+        color = generate_vegetation_color(&palette_rng);
+    }
+    if (!color.r && !color.g && !color.b) color = {50, 110, 30};
+    vegetation_r = color.r;
+    vegetation_g = color.g;
+    vegetation_b = color.b;
+}
+
 double Planet::surface_life_probability()
 {
     if (!orbit || !orbit->center) return 1;
@@ -189,6 +239,7 @@ bool alienorum::render_saved_planet(CelestialObject* object,
     Planet* source = static_cast<Planet*>(object);
     if (!source->preserve_loaded_parameters || source->rendering_saved_parameters) return false;
     std::lock_guard<std::mutex> lock(source->saved_render_mutex);
+    source->ensure_vegetation_color();
 
     // Generate on an independent physical model; publish textures and rendering caches only.
     // Parsing the snapshot gives the copy its own orbit and atmosphere ownership.
@@ -3209,6 +3260,7 @@ bool Planet::from_json(const json& j)
     try { j.at("catalog_designation").get_to(catalog_designation); } catch (...) { ; }
     catalog_candidate = j.value("catalog_candidate", false);
     try { j.at("display_designation").get_to(display_designation); } catch (...) { ; }
+    vegetation_r = vegetation_g = vegetation_b = 0;
     try { j.at("vegetation_r").get_to(vegetation_r); } catch (...) { ; }
     try { j.at("vegetation_g").get_to(vegetation_g); } catch (...) { ; }
     try { j.at("vegetation_b").get_to(vegetation_b); } catch (...) { ; }

@@ -6594,6 +6594,7 @@ int CatalogReader::read_local_planets(CelestialObject **cels, int max, Celestial
                 if (p->orbit && p->orbit->center) p->orbit->read_osc_elements(oscname);
             }
             if (p->has_rotation_model()) p->timeofday();
+            p->ensure_vegetation_color();
             p->sync_host_statistics();
         }
         catch (...)
