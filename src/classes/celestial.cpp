@@ -854,6 +854,7 @@ void Orbit::compute_period(double mm)
     if (!(central_mass > 0) || !(central_mass + mm > 0)) return;
     center->mass = central_mass;
     period = 2 * _pi * sqrt(semimajor_axis * semimajor_axis * semimajor_axis / (G * (central_mass + mm)));
+    period_source = Source::calculated;
     assert(period >= 0);
 }
 
@@ -865,6 +866,7 @@ void Orbit::compute_semimajor_axis(double mm)
     if (!(central_mass > 0) || !(central_mass + mm > 0)) return;
     center->mass = central_mass;
     semimajor_axis = std::cbrt(G * (central_mass + mm) * period * period / (4 * _pi * _pi));
+    axis_source = Source::calculated;
 }
 
 void Orbit::compute_center_mass(double mm)
@@ -1522,6 +1524,9 @@ json Orbit::to_json()
     if (proc_argperi) record["proc_argperi"] = proc_argperi*fiftyseven*oneyear;
     if (T_periapsis) record["T_periapsis"] = T_periapsis;
     if (epoch_is_transit) record["epoch_is_transit"] = true;
+    if (period_source != Source::unknown) record["period_source"] = period_source;
+    if (axis_source != Source::unknown) record["axis_source"] = axis_source;
+    if (eccentricity_source != Source::unknown) record["eccentricity_source"] = eccentricity_source;
     if (photocentric_semimajor_axis) record["photocentric_semimajor_axis"] = photocentric_semimajor_axis;
     if (laplace.a || laplace.v.x || laplace.v.y || laplace.v.z) record["laplace"] = laplace.to_json();
     return record;
@@ -1531,6 +1536,17 @@ bool Orbit::from_json(json j)
 {
     T_periapsis = prec_node = proc_argperi = 0;
     epoch_is_transit = j.value("epoch_is_transit", false);
+    const auto read_source = [&](const char* key)
+    {
+        const auto field = j.find(key);
+        if (field == j.end() || !field->is_number_integer()) return Source::unknown;
+        const double value = field->get<double>();
+        return value >= 0 && value <= static_cast<int>(Source::fictional)
+            ? static_cast<Source>(static_cast<int>(value)) : Source::unknown;
+    };
+    period_source = read_source("period_source");
+    axis_source = read_source("axis_source");
+    eccentricity_source = read_source("eccentricity_source");
     photocentric_semimajor_axis = j.value("photocentric_semimajor_axis", 0.0);
     laplace = Rotation();
     try { j.at("center_name").get_to(center_name); } catch (...) { ; }

@@ -104,6 +104,8 @@ namespace alienorum
     class Orbit
     {
         public:
+        enum class Source { unknown, catalog, calculated, assumed, fictional };
+
         CelestialObject* center = nullptr;
         std::string center_name;                    // Only used for loading from universe file.
         double ascending_node = 0;                  // RADIANS!
@@ -120,6 +122,9 @@ namespace alienorum
         double epoch = J2000;                       // JD
         bool epoch_is_transit = false;
         double period = 0;                          // seconds. Zero on an open orbit, which has none.
+        Source period_source = Source::unknown;
+        Source axis_source = Source::unknown;
+        Source eccentricity_source = Source::unknown;
 
         // An escaping body -- a comet on a parabola or a hyperbola -- has no semimajor axis worth
         // the name and no mean anomaly to run round it, so it is anchored on the one point it does

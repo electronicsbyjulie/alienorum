@@ -48,7 +48,13 @@ namespace alienorum
         bool preserve_loaded_parameters = false;
         bool rendering_saved_parameters = false;
         bool temperature_supplied = false;
+        bool fictional_world = false;
         double inferred_mean_temperature = NAN;
+        double estimated_rotation_period = 0;
+        bool has_estimated_rotation() const
+        {
+            return estimated_rotation_period > 0 && sidereal_rotational_period == estimated_rotation_period;
+        }
         double tidal_k2_over_q = NAN;
         double cached_tidal_flux = NAN;
         std::shared_ptr<LocalClimate> cloud_climate_snapshot;
@@ -145,6 +151,7 @@ namespace alienorum
         bool estimate_habitability();
         void set_color_from_type(bool HZ);
         std::vector<std::unique_ptr<Moon>> generate_fictional_moons(std::mt19937_64& random);
+        bool has_fictional_origin() const;
         void classify();
         void classify(bool HZ, bool mass_and_rad_known = false, bool color_known = false);
                                                             // set the type, e.g. for exoplanets

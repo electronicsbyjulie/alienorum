@@ -3250,7 +3250,11 @@ static void apply_asteroid_physical_properties(Planet& asteroid, const json& rec
     number("GeometricAlbedo", asteroid.albedo);
     number("ABSMG", asteroid.absolute_magnitude);
     number("VolMeanRad", asteroid.volumetric_mean_radius);
-    number("RotationPeriod", asteroid.sidereal_rotational_period);
+    if (const auto spin = record.find("RotationPeriod"); spin != record.end() && spin->is_number())
+    {
+        asteroid.sidereal_rotational_period = spin->get<double>();
+        asteroid.estimated_rotation_period = 0;
+    }
     if (record.contains("Mass")) number("Mass", asteroid.mass, 1000);
     else if (record.contains("AsteroidRadiusSource"))
         asteroid.mass = 1853000 * sphere_volume(asteroid.volumetric_mean_radius);
@@ -5517,12 +5521,15 @@ int CatalogReader::read_stellar_systems(CelestialObject** objects)
             {
                 object->apparent_magnitude = record.at("apparent_magnitude");
                 object->absolute_magnitude = object->apparent_magnitude - 5 * log10(object->distance / (10 * parsec));
+                object->apparent_magnitude_estimated = false;
+                if (object->stellar_parameters.is_object()) object->stellar_parameters.erase("absolute_magnitude_estimate");
             }
             else if (record.contains("luminosity"))
             {
                 object->absolute_magnitude = 4.74 - 2.5 * log10(record.at("luminosity").get<double>())
                     - Star::bolometric_correction(object->estimate_temperature());
                 object->apparent_magnitude = object->absolute_magnitude + 5 * log10(object->distance / (10 * parsec));
+                object->apparent_magnitude_estimated = true;
             }
             else if (created)
             {
@@ -6456,7 +6463,12 @@ int CatalogReader::read_local_planets(CelestialObject **cels, int max, Celestial
             try { pl.at("Obliquity").get_to(p->obliquity); p->obliquity *= fiftyseventh; } catch (...) { ; }
             try { pl.at("OrbitPeriod").get_to(p->orbit->period); } catch (...) { ; }
             try { pl.at("Overcast").get_to(p->overcast); } catch (...) { ; }
-            try { pl.at("RotationPeriod").get_to(p->sidereal_rotational_period); } catch (...) { ; }
+            try
+            {
+                pl.at("RotationPeriod").get_to(p->sidereal_rotational_period);
+                p->estimated_rotation_period = 0;
+            }
+            catch (...) { ; }
             try { pl.at("SEMIMAJOR_AXIS").get_to(p->orbit->semimajor_axis); } catch (...) { ; }
             try { pl.at("SurfaceTemperature").get_to(p->temperature); p->temperature_supplied = true; } catch (...) { ; }
             // Atmosphere. Read into locals first and only build the object if the record really
@@ -9647,6 +9659,7 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
         // Complete apparent magnitude or distance if one was missing
         if (!has_row_vmag)
         {
+            host_star->apparent_magnitude_estimated = true;
             if (host_star->distance > 0 && !isinf(host_star->absolute_magnitude) && !isnan(host_star->absolute_magnitude))
             {
                 host_star->apparent_magnitude = host_star->absolute_magnitude + 5.0 * (log10(fmax(AU, host_star->distance) / (parsec * 10.0)));
@@ -10020,11 +10033,21 @@ bool CatalogReader::add_exoplanet_from_row(const ExoRow& row, Star* host_star, s
     if (!isnan(row.pl_tranmid)) pl_tranmid = row.pl_tranmid - light_days;
 
     if (!isnan(row.pl_orbper))
+    {
         orb->period = row.pl_orbper * oneday;
+        orb->period_source = Orbit::Source::catalog;
+    }
     if (!isnan(row.pl_orbsmax))
+    {
         orb->semimajor_axis = row.pl_orbsmax * AU;
+        orb->axis_source = Orbit::Source::catalog;
+    }
     if (!isnan(row.pl_orbeccen))
+    {
         orb->eccentricity = row.pl_orbeccen;
+        orb->eccentricity_source = Orbit::Source::catalog;
+    }
+    else orb->eccentricity_source = Orbit::Source::assumed;
 
     if (orb->period == 0 && orb->semimajor_axis > 0)
     {
@@ -11859,6 +11882,24 @@ static double galaxy_apparent_to_absolute(double apparent, double distance_m)
     return apparent - 5.0 * (log10(parsecs) - 1.0);
 }
 
+static void read_rc3_magnitude(const char* record, Galaxy& galaxy)
+{
+    char field[16];
+    double magnitude = 0;
+    CatalogReader::read_field_onebased(record, 190, 194, field);
+    const bool total_magnitude = parse_numeric_value(field, magnitude);
+    if (!total_magnitude)
+    {
+        // RC3 also provides a photographic magnitude calibrated to the total B scale.
+        CatalogReader::read_field_onebased(record, 201, 205, field);
+        if (!parse_numeric_value(field, magnitude)) return;
+    }
+    galaxy.apparent_magnitude = magnitude;
+    galaxy.apparent_magnitude_supplied = true;
+    galaxy.apparent_magnitude_estimated = !total_magnitude;
+    galaxy.absolute_magnitude = galaxy_apparent_to_absolute(magnitude, galaxy.distance);
+}
+
 int CatalogReader::read_UNGC_catalog(CelestialObject **cels, int max)
 {
     std::string path = "catalogs" _FILESLASH "UNGC" _FILESLASH "table1.dat";
@@ -11939,10 +11980,11 @@ int CatalogReader::read_UNGC_catalog(CelestialObject **cels, int max)
 
         //  66-70 Bmag
         read_field_onebased(buffer, 66, 70, field);
-        double bt = atof(field);
-        if (bt)
+        double bt = 0;
+        if (parse_numeric_value(field, bt))
         {
             g->apparent_magnitude = bt;
+            g->apparent_magnitude_supplied = true;
             g->absolute_magnitude = galaxy_apparent_to_absolute(bt, g->distance);
         }
 
@@ -12047,7 +12089,6 @@ int CatalogReader::read_RC3_catalog(CelestialObject **cels, int max)
 
     // The RC3 quotes velocity, not distance. Everything closer than this is the Local Volume,
     // where that conversion is meaningless -- and is exactly what the UNGC already covered.
-    const double H0 = 70.0;                                 // km/s/Mpc
     const double min_velocity = 250.0;                      // km/s, about 3.5 Mpc
 
     while (fgets(buffer, sizeof(buffer)-2, fp))
@@ -12103,6 +12144,7 @@ int CatalogReader::read_RC3_catalog(CelestialObject **cels, int max)
                 }
             }
             dup->apply_catalog_properties();
+            if (!dup->has_apparent_magnitude()) read_rc3_magnitude(buffer, *dup);
             dup->known_poles = dup->position_angle_known;
             dup->location.equatorial_plane = dup->location.local_system_plane =
                                                  system_plane_from_incl_and_node(dup->inclination, dup->position_angle, (Point)dup->location);
@@ -12144,7 +12186,8 @@ int CatalogReader::read_RC3_catalog(CelestialObject **cels, int max)
 
         Galaxy *g = new Galaxy();
         g->radial_velocity = v21 * 1000.0;
-        place_galaxy(g, ra, decl, v21 / H0);
+        place_galaxy(g, ra, decl, Galaxy::hubble_distance_mpc(g->radial_velocity));
+        g->distance_estimated = true;
 
         //  63- 74 name, 75- 89 alternate name. Either may be blank; prefer the first.
         read_field_onebased(buffer, 63, 74, field);
@@ -12218,14 +12261,7 @@ int CatalogReader::read_RC3_catalog(CelestialObject **cels, int max)
         g->location.equatorial_plane = g->location.local_system_plane
                                        = system_plane_from_incl_and_node(g->inclination, g->position_angle, (Point)g->location);
 
-        // 190-194 total B magnitude
-        read_field_onebased(buffer, 190, 194, field);
-        double bt = atof(field);
-        if (bt)
-        {
-            g->apparent_magnitude = bt;
-            g->absolute_magnitude = galaxy_apparent_to_absolute(bt, g->distance);
-        }
+        read_rc3_magnitude(buffer, *g);
 
         g->cenobj = g;
         g->distance_known = true;       // treat it as known anyway, so that the distance appears in the N panel.

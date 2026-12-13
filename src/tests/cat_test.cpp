@@ -3306,6 +3306,42 @@ TEST_F(CatalogParsingTest, RadiusMeasurementProvenanceSurvivesTheDerivedCache)
     }
 }
 
+TEST_F(CatalogParsingTest, ExoplanetOrbitKeepsCatalogAndCalculatedOriginsThroughSave)
+{
+    make_star("Sun");
+    auto* host = make_star("Orbit example");
+    host->mass = solar_mass;
+    TestCatalogReader reader;
+    std::map<int, std::vector<int>> planets;
+    unsigned int count = 0;
+    bool valid = false;
+    const auto row = reader.exorow_from_json({{"pl_name", "Orbit example b"}, {"hostname", "Orbit example"},
+        {"pl_orbper", 30}, {"pl_bmasse", 5}, {"pl_rade", 2}, {"tran_flag", true}}, &valid);
+    ASSERT_TRUE(valid);
+    ASSERT_TRUE(reader.add_exoplanet_from_row(row, host, planets, count));
+    auto* orbit = cels[planets.at(host->seqno).front()]->orbit;
+    ASSERT_NE(orbit, nullptr);
+    EXPECT_EQ(orbit->period_source, Orbit::Source::catalog);
+    EXPECT_EQ(orbit->axis_source, Orbit::Source::calculated);
+    EXPECT_EQ(orbit->eccentricity_source, Orbit::Source::assumed);
+    EXPECT_NEAR(orbit->semimajor_axis / AU, .189, .001);
+
+    Orbit saved;
+    auto record = orbit->to_json();
+    ASSERT_TRUE(saved.from_json(record));
+    EXPECT_EQ(saved.period_source, Orbit::Source::catalog);
+    EXPECT_EQ(saved.axis_source, Orbit::Source::calculated);
+    EXPECT_EQ(saved.eccentricity_source, Orbit::Source::assumed);
+    record.erase("period_source");
+    record.erase("axis_source");
+    record.erase("eccentricity_source");
+    ASSERT_TRUE(saved.from_json(record));
+    EXPECT_EQ(saved.period_source, Orbit::Source::unknown);
+    EXPECT_EQ(saved.axis_source, Orbit::Source::unknown);
+    EXPECT_EQ(saved.eccentricity_source, Orbit::Source::unknown);
+    EXPECT_DOUBLE_EQ(saved.period / oneday, 30);
+}
+
 TEST_F(CatalogParsingTest, RenamedPlanetLettersMergeByOrbitWithoutMixingPhysicalSolutions)
 {
     json rows = json::array(
@@ -5846,6 +5882,43 @@ TEST_F(CatalogParsingTest, SpheroidGalaxyHasCatalogInclinationAndSpheroidType)
     EXPECT_NEAR(sag->inclination, half_pi, 1e-4);
     EXPECT_DOUBLE_EQ(sag->morphological_T, -3.0);
     EXPECT_TRUE(sag->is_spheroidal_or_elliptical());
+}
+
+TEST_F(CatalogParsingTest, GalaxyCatalogsRetainPhotometricAndDistanceOrigins)
+{
+    CatalogReader reader;
+    ASSERT_GT(reader.read_UNGC_catalog(cels, MAX_CELOBJS), 0);
+    ASSERT_GT(reader.read_RC3_catalog(cels, MAX_CELOBJS), 0);
+
+    Galaxy* andromeda = nullptr;
+    Galaxy* photographic = nullptr;
+    Galaxy* surface_photometry = nullptr;
+    Galaxy* missing = nullptr;
+    for (int i = 0; i < ncelobjs; ++i)
+    {
+        if (cels[i]->typeclass() != class_galaxy) continue;
+        auto* galaxy = static_cast<Galaxy*>(cels[i]);
+        if (std::strcmp(galaxy->name, "M31") == 0) andromeda = galaxy;
+        if (galaxy->PGC == 2) photographic = galaxy;
+        if (galaxy->PGC == 54) surface_photometry = galaxy;
+        if (galaxy->PGC == 12) missing = galaxy;
+    }
+    ASSERT_NE(andromeda, nullptr);
+    ASSERT_NE(photographic, nullptr);
+    ASSERT_NE(surface_photometry, nullptr);
+    ASSERT_NE(missing, nullptr);
+    EXPECT_TRUE(andromeda->has_apparent_magnitude());
+    EXPECT_DOUBLE_EQ(andromeda->apparent_magnitude, 4.29);
+    EXPECT_FALSE(andromeda->distance_estimated);
+    EXPECT_FALSE(andromeda->apparent_magnitude_estimated);
+    EXPECT_TRUE(photographic->has_apparent_magnitude());
+    EXPECT_DOUBLE_EQ(photographic->apparent_magnitude, 13.4);
+    EXPECT_TRUE(photographic->distance_estimated);
+    EXPECT_TRUE(photographic->apparent_magnitude_estimated);
+    EXPECT_TRUE(surface_photometry->has_apparent_magnitude());
+    EXPECT_DOUBLE_EQ(surface_photometry->apparent_magnitude, 14.84);
+    EXPECT_FALSE(surface_photometry->apparent_magnitude_estimated);
+    EXPECT_FALSE(missing->has_apparent_magnitude());
 }
 
 TEST_F(CatalogParsingTest, BackgroundAstorbLoaderLoadsAndLinks)

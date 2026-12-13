@@ -14,6 +14,12 @@ Galaxy::Galaxy()
     memset(morph_type, 0, sizeof(morph_type));
 }
 
+double Galaxy::hubble_distance_mpc(double radial_velocity)
+{
+    constexpr double hubble_constant = 70.0; // km/s/Mpc
+    return (radial_velocity / 1000.0) / hubble_constant;
+}
+
 json Galaxy::to_json()
 {
     json towrite = CelestialObject::to_json();
@@ -27,8 +33,10 @@ json Galaxy::to_json()
     if (axis_ratio != 1) towrite["axis_ratio"] = axis_ratio;
     if (position_angle_known) towrite["position_angle"] = position_angle;
     if (inclination) towrite["inclination"] = inclination;
-    if (apparent_magnitude) towrite["apparent_magnitude"] = apparent_magnitude;
+    if (has_apparent_magnitude()) towrite["apparent_magnitude"] = apparent_magnitude;
+    if (apparent_magnitude_estimated) towrite["apparent_magnitude_estimated"] = true;
     if (radial_velocity) towrite["radial_velocity"] = radial_velocity;
+    if (distance_known) towrite["distance_estimated"] = distance_estimated;
     if (PGC) towrite["PGC"] = PGC;
     if (strlen(morph_type)) towrite["morph_type"] = morph_type;
 
@@ -48,8 +56,24 @@ bool Galaxy::from_json(json j)
     try { j.at("axis_ratio").get_to(axis_ratio); } catch (...) { ; }
     try { j.at("position_angle").get_to(position_angle); position_angle_known = true; } catch (...) { ; }
     try { j.at("inclination").get_to(inclination); } catch (...) { ; }
-    try { j.at("apparent_magnitude").get_to(apparent_magnitude); } catch (...) { ; }
+    apparent_magnitude = 0;
+    apparent_magnitude_supplied = false;
+    apparent_magnitude_estimated = false;
+    radial_velocity = 0;
+    const auto magnitude = j.find("apparent_magnitude");
+    if (magnitude != j.end() && magnitude->is_number())
+    {
+        apparent_magnitude = magnitude->get<double>();
+        apparent_magnitude_supplied = true;
+        const auto estimated = j.find("apparent_magnitude_estimated");
+        if (estimated != j.end() && estimated->is_boolean()) apparent_magnitude_estimated = estimated->get<bool>();
+    }
     try { j.at("radial_velocity").get_to(radial_velocity); } catch (...) { ; }
+    const double distance_mpc = distance / (1e6 * parsec);
+    const bool matches_hubble_estimate = radial_velocity > 0 && std::isfinite(distance_mpc)
+        && std::abs(hubble_distance_mpc(radial_velocity) - distance_mpc) < 1e-6;
+    const auto origin = j.find("distance_estimated");
+    distance_estimated = origin != j.end() && origin->is_boolean() ? origin->get<bool>() : matches_hubble_estimate;
     try { j.at("PGC").get_to(PGC); } catch (...) { ; }
     try
     {
@@ -182,6 +206,7 @@ void Galaxy::apply_catalog_properties(bool geometry)
                 location.system_center = center;
                 location.local_position = center;
                 distance_known = true;
+                distance_estimated = false;
             }
             if (record.contains("radius_kpc") && distance > 0)
             {

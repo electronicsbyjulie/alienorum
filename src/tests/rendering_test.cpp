@@ -15112,6 +15112,45 @@ namespace
         ImGui::LogFinish();
         return result;
     }
+
+    std::map<ImGuiID, std::string> object_panel_tooltips()
+    {
+        const auto readout = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
+        readout();
+        readout();
+        const auto* window = ImGui::FindWindowByName("Object (N)");
+        const float x = window->DC.CursorStartPos.x + 2;
+        auto& io = ImGui::GetIO();
+        auto& style = ImGui::GetStyle();
+        const auto hover_flags = style.HoverFlagsForTooltipMouse;
+        const float hover_delay = style.HoverDelayShort;
+        style.HoverFlagsForTooltipMouse = ImGuiHoveredFlags_DelayShort;
+        style.HoverDelayShort = .001f;
+        const auto& context = *ImGui::GetCurrentContext();
+        std::map<ImGuiID, std::string> text;
+        for (float y = window->DC.CursorStartPos.y; y < window->DC.CursorMaxPos.y; y += 2)
+        {
+            io.AddMousePosEvent(x, y);
+            readout();
+            const ImGuiID item = context.HoverItemDelayId;
+            if (!item || text.count(item)) continue;
+            auto frame = readout();
+            if (context.HoverItemDelayId == item) text.emplace(item, std::move(frame));
+        }
+        style.HoverFlagsForTooltipMouse = hover_flags;
+        style.HoverDelayShort = hover_delay;
+        io.AddMousePosEvent(-100, -100);
+        return text;
+    }
+
+    int count_origin_tooltips(const std::map<ImGuiID, std::string>& tooltips, const char* origin, const char* detail)
+    {
+        return std::count_if(tooltips.begin(), tooltips.end(), [=](const auto& row)
+        {
+            const auto& tooltip = row.second;
+            return tooltip.find(origin) != std::string::npos && tooltip.find(detail) != std::string::npos;
+        });
+    }
 }
 
 TEST_F(RenderingRegressionTest, StatusClockShowsBothSidesOfCivilTimeChangesInBothHemispheres)
@@ -15234,6 +15273,422 @@ TEST_F(RenderingRegressionTest, ObjectPanelHidesPoleCoordinatesWithoutSpecifiedO
             }
         }
     }
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelShowsOriginsOnTheReadoutRows)
+{
+    auto* host = make_star("Origin test star");
+    host->stellar_age = {{"value_gyr", 3.5}, {"estimated", true}, {"source", "Example stellar model"},
+        {"lower_gyr", 2.5}, {"upper_gyr", 4.5}};
+    auto* world = make_planet(host, "Origin test planet");
+    world->type = rocky;
+    world->mass = 2 * earth_mass;
+    world->mass_evidence = PlanetMeasurement::minimum;
+    world->radius_evidence = PlanetMeasurement::observed;
+    world->radius_error_upper = .1 * earth_radius;
+    world->ensure_atmosphere()->pressure_model = {{"status", "estimated"}, {"source", "Example pressure model"}};
+    world->orbit->eccentricity_source = Orbit::Source::fictional;
+    set(iamhome, world->seqno);
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(objinfwnd, true);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    auto& io = ImGui::GetIO();
+    const auto readout = [&]()
+    {
+        ImGui::EndFrame();
+        io.DisplaySize = ImVec2(1280, 1000);
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        draw_objinf_window(io);
+        const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        return text;
+    };
+    io.AddMousePosEvent(-100, -100);
+    readout();
+    readout();
+    auto* window = ImGui::FindWindowByName("Object (N)");
+    ASSERT_NE(window, nullptr);
+    ASSERT_GT(window->Size.x, 0);
+
+    const auto row_tooltips = [&]()
+    {
+        std::string tooltips;
+        const float x = window->Pos.x + ImGui::GetStyle().WindowPadding.x + 2;
+        const float top = window->Pos.y + window->TitleBarHeight;
+        for (float y = top; y < window->Pos.y + window->Size.y; y += ImGui::GetFontSize() * .5f)
+        {
+            io.AddMousePosEvent(x, y);
+            tooltips += readout();
+        }
+        return tooltips;
+    };
+    const auto planet_tooltips = row_tooltips();
+    EXPECT_NE(planet_tooltips.find("Measured or well constrained"), std::string::npos);
+    EXPECT_NE(planet_tooltips.find("Upper error: +0.1 Earth radii"), std::string::npos);
+    EXPECT_NE(planet_tooltips.find("Example pressure model"), std::string::npos);
+    EXPECT_NE(planet_tooltips.find("observations constrain a lower bound"), std::string::npos);
+    EXPECT_NE(planet_tooltips.find("Fictional"), std::string::npos);
+    EXPECT_NE(planet_tooltips.find("Origin unknown"), std::string::npos);
+
+    const auto legend_id = window->GetID("i##Value origin legend");
+    const float heading_y = window->DC.CursorStartPos.y + ImGui::GetFontSize() * .5f;
+    bool legend_hovered = false;
+    for (float x = window->InnerRect.Min.x; x < window->InnerRect.Max.x && !legend_hovered; x += 4)
+    {
+        io.AddMousePosEvent(x, heading_y);
+        readout();
+        legend_hovered = ImGui::GetCurrentContext()->HoveredId == legend_id;
+    }
+    ASSERT_TRUE(legend_hovered);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    readout();
+    EXPECT_EQ(ImGui::GetCurrentContext()->ActiveId, legend_id);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    readout();
+    const auto legend = readout();
+    EXPECT_NE(legend.find("Measured or well constrained"), std::string::npos) << legend;
+    EXPECT_NE(legend.find("Estimated or extrapolated"), std::string::npos) << legend;
+    EXPECT_NE(legend.find("Fictional"), std::string::npos) << legend;
+    EXPECT_NE(legend.find("Origin unknown"), std::string::npos) << legend;
+    if (!ImGui::GetCurrentContext()->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, true);
+
+    is_an_obj_under_cursor = host->seqno;
+    readout();
+    const auto star = readout();
+    EXPECT_NE(star.find("Age:     3.50 Gy"), std::string::npos) << star;
+    EXPECT_EQ(star.find("~3.50"), std::string::npos) << star;
+    const auto star_tooltips = row_tooltips();
+    EXPECT_NE(star_tooltips.find("Example stellar model"), std::string::npos);
+    EXPECT_NE(star_tooltips.find("Age range: 2.5 Gy to 4.5 Gy"), std::string::npos);
+    io.AddMousePosEvent(-100, -100);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelKeepsTheLegendAndSelectedSpinAccessibleOffTheScene)
+{
+    auto* host = make_star("Origin example star");
+    auto* world = make_planet(host, "Wide orbit planet", 100 * AU);
+    world->estimate_rotation();
+    ASSERT_GT(world->sidereal_rotational_period, 0);
+    ASSERT_LT(world->sidereal_rotational_period, world->orbit->period * .001);
+    const double spin = world->sidereal_rotational_period;
+
+    Planet restored;
+    auto record = world->to_json();
+    ASSERT_TRUE(restored.from_json(record));
+    EXPECT_TRUE(restored.has_estimated_rotation());
+    EXPECT_NEAR(restored.sidereal_rotational_period, spin, 1e-7);
+    restored.sidereal_rotational_period += oneday;
+    EXPECT_FALSE(restored.has_estimated_rotation());
+    EXPECT_FALSE(restored.to_json().contains("rotation_estimated"));
+    record.erase("rotation_estimated");
+    ASSERT_TRUE(restored.from_json(record));
+    EXPECT_FALSE(restored.has_estimated_rotation());
+
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(iamhome, world->seqno);
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    auto& io = ImGui::GetIO();
+    const auto readout = [&]()
+    {
+        ImGui::EndFrame();
+        io.DisplaySize = ImVec2(1280, 1000);
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        draw_objinf_window(io);
+        const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        return text;
+    };
+    io.AddMousePosEvent(-100, -100);
+    readout();
+    EXPECT_NE(readout().find(world->name), std::string::npos);
+    is_an_obj_under_cursor = -1;
+    EXPECT_EQ(readout().find(world->name), std::string::npos);
+    EXPECT_NE(readout().find("Value legend"), std::string::npos);
+
+    auto* window = ImGui::FindWindowByName("Object (N)");
+    ASSERT_NE(window, nullptr);
+    const ImVec2 legend = window->DC.CursorStartPos + ImGui::GetStyle().FramePadding + ImVec2(3, 3);
+    io.AddMousePosEvent(legend.x, legend.y);
+    readout();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    readout();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    readout();
+    const auto key = readout();
+    EXPECT_NE(key.find("Estimated or extrapolated"), std::string::npos) << key;
+    EXPECT_EQ(key.find(world->name), std::string::npos) << key;
+    if (!ImGui::GetCurrentContext()->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, true);
+
+    selected = world->seqno;
+    const auto selected_info = readout();
+    EXPECT_NE(selected_info.find(world->name), std::string::npos) << selected_info;
+    EXPECT_NE(selected_info.find("Rotation:"), std::string::npos) << selected_info;
+    EXPECT_EQ(selected_info.find("Rotation: tidal"), std::string::npos) << selected_info;
+    readout();
+    std::string tooltips;
+    const float x = window->DC.CursorStartPos.x + 2;
+    for (float y = window->DC.CursorStartPos.y; y < window->InnerRect.Max.y; y += ImGui::GetFontSize() * .5f)
+    {
+        io.AddMousePosEvent(x, y);
+        tooltips += readout();
+    }
+    EXPECT_NE(tooltips.find("Rotation period calculated by the planetary spin model."), std::string::npos);
+    io.AddMousePosEvent(-100, -100);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelMarksGeneratedMoonsAroundCatalogPlanetsAsFictional)
+{
+    auto* host = make_star("Catalog star");
+    auto* planet = make_planet(host, "Seeded giant", 5.2 * AU);
+    planet->type = gas_giant;
+    planet->mass = jupiter_mass;
+    planet->volumetric_mean_radius = 11.2 * earth_radius;
+    planet->sidereal_rotational_period = 10 * 3600;
+    planet->rnd_seed = 91764;
+    planet->orbit->compute_period(planet->mass);
+    std::mt19937_64 random(planet->texture_seed());
+    auto moons = planet->generate_fictional_moons(random);
+    ASSERT_FALSE(moons.empty());
+    EXPECT_FALSE(planet->has_fictional_origin());
+    for (const auto& moon : moons)
+    {
+        auto saved = moon->to_json();
+        EXPECT_EQ(saved.value("fictional_world", false), true);
+        Moon restored;
+        ASSERT_TRUE(restored.from_json(saved));
+        EXPECT_TRUE(restored.has_fictional_origin());
+        saved.erase("fictional_world");
+        ASSERT_TRUE(restored.from_json(saved));
+        ASSERT_NE(restored.orbit, nullptr);
+        restored.orbit->center = planet;
+        EXPECT_TRUE(restored.has_fictional_origin());
+        EXPECT_TRUE(restored.to_json().value("fictional_world", false));
+    }
+    auto* moon = moons.front().get();
+    ASSERT_TRUE(append_cel(moon));
+    moons.front().release();
+
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(iamhome, planet->seqno);
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, moon->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    const auto readout = []()
+    {
+        return panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    };
+    readout();
+    const auto panel = readout();
+    EXPECT_NE(panel.find(moon->name), std::string::npos) << panel;
+    EXPECT_NE(panel.find("Gravity:"), std::string::npos) << panel;
+    EXPECT_NE(panel.find("Mass:"), std::string::npos) << panel;
+    EXPECT_NE(panel.find("Radius:"), std::string::npos) << panel;
+
+    const auto* window = ImGui::FindWindowByName("Object (N)");
+    ASSERT_NE(window, nullptr);
+    auto& io = ImGui::GetIO();
+    int fictional_tooltips = 0;
+    const float x = window->DC.CursorStartPos.x + 2;
+    for (float y = window->DC.CursorStartPos.y; y < window->DC.CursorMaxPos.y; y += ImGui::GetFontSize() * .5f)
+    {
+        io.AddMousePosEvent(x, y);
+        const auto text = readout();
+        if (text.find("Fictional") != std::string::npos) ++fictional_tooltips;
+        EXPECT_EQ(text.find("Measured or well constrained"), std::string::npos) << text;
+        EXPECT_EQ(text.find("Estimated or extrapolated"), std::string::npos) << text;
+        EXPECT_EQ(text.find("Origin unknown"), std::string::npos) << text;
+    }
+    EXPECT_GE(fictional_tooltips, 5);
+    io.AddMousePosEvent(-100, -100);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelMarksCatalogStellarAstrometryPhotometryAndSpectra)
+{
+    auto* star = make_star("Catalog target");
+    make_star("Other star");
+    star->HIP = 100;
+    star->right_ascension = _pi / 3;
+    star->declination = _pi / 6;
+    star->apparent_magnitude = 4.83;
+    star->known_poles = true;
+    star->update_location(J2000_TIME_T);
+    surface_magnitudes.assign(ncelobjs, 4.83);
+    set(vmag_cache, surface_magnitudes.data());
+    set(here, CelestialLocation{});
+    set(view_mode, vm_spaceship);
+    set(is_an_obj_under_cursor, star->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    const auto measured = "Measured or well constrained";
+    const auto tooltips = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(tooltips, measured, "Sky coordinates transformed from catalog astrometry."), 2);
+    EXPECT_EQ(count_origin_tooltips(tooltips, measured, "Pole coordinates from the adopted rotation orientation."), 2);
+    EXPECT_EQ(count_origin_tooltips(tooltips, measured, "Catalog stellar photometry scaled to the viewing distance."), 1);
+    EXPECT_EQ(count_origin_tooltips(tooltips, measured, "Absolute visual magnitude from catalog photometry."), 1);
+    EXPECT_EQ(count_origin_tooltips(tooltips, measured, "Spectral classification from the stellar catalog."), 1);
+
+    star->apparent_magnitude_estimated = true;
+    star->stellar_parameters["luminosity_class_estimated"] = true;
+    const auto estimates = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(estimates, "Estimated or extrapolated", "Visual magnitude based on estimated photometry."), 2);
+    EXPECT_EQ(count_origin_tooltips(estimates, "Estimated or extrapolated", "Luminosity class inferred from the absolute magnitude."), 1);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelUsesEphemerisEvidenceForLunarDistanceAndPhase)
+{
+    auto* sun = make_star("Sun");
+    auto* earth = make_planet(sun, "Earth");
+    earth->location.local_position = Point(AU, 0, 0);
+    auto* moon = new Moon();
+    std::strcpy(moon->name, "Moon");
+    moon->type = rocky;
+    moon->orbit = new Orbit();
+    moon->orbit->center = earth;
+    moon->orbit->semimajor_axis = 384400000;
+    moon->orbit->osculating = new OsculatingElement[2];
+    moon->orbit->num_osc = 2;
+    moon->orbit->osculating[0].epoch = J2000 - 1;
+    moon->orbit->osculating[1].epoch = J2000 + 1;
+    moon->cenobj = sun;
+    moon->location.local_position = Point(AU + 384400000, 0, 0);
+    ASSERT_TRUE(append_cel(moon));
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    surface_magnitudes[moon->seqno] = moon->viewer_reflectance_magnitude(earth->location);
+    set(vmag_cache, surface_magnitudes.data());
+    set(here, earth->location);
+    set(whereami, earth->seqno);
+    set(use_imperial_units, false);
+    set(simnow, double(J2000_TIME_T));
+    set(view_mode, vm_spaceship);
+    set(is_an_obj_under_cursor, moon->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    EXPECT_NE(panel.find("Dist:     384400.00000 km"), std::string::npos) << panel;
+    EXPECT_NE(panel.find("Lit %:    100"), std::string::npos) << panel;
+    const auto lunar = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(lunar, "Measured or well constrained", "Viewing geometry calculated from the orbital ephemeris."), 3);
+    EXPECT_EQ(count_origin_tooltips(lunar, "Measured or well constrained", "Illuminated fraction calculated from the light source, object, and observer positions."), 1);
+    simnow += 2 * oneday;
+    const auto extrapolated = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(extrapolated, "Estimated or extrapolated", "Viewing geometry propagated beyond the orbital ephemeris."), 3);
+
+    auto* planet = make_planet(sun, "Orbiting planet", 5 * AU);
+    planet->user_added = true;
+    surface_magnitudes.push_back(5.0);
+    vmag_cache = surface_magnitudes.data();
+    is_an_obj_under_cursor = planet->seqno;
+    const auto planetary = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(planetary, "Estimated or extrapolated", "Viewing geometry calculated from the adopted planetary position."), 3);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelDistinguishesMeasuredAndVelocityBasedGalaxyDistances)
+{
+    make_star("Catalog star");
+    auto* galaxy = new Galaxy();
+    std::strcpy(galaxy->name, "Catalog galaxy");
+    galaxy->location.galactic_center = Point(3, 4, 0);
+    galaxy->distance = 5e6 * parsec;
+    galaxy->distance_known = true;
+    galaxy->known_poles = true;
+    galaxy->apparent_magnitude = 0;
+    galaxy->apparent_magnitude_supplied = true;
+    ASSERT_TRUE(append_cel(galaxy));
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(here, CelestialLocation{});
+    set(view_mode, vm_spaceship);
+    set(is_an_obj_under_cursor, galaxy->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    const auto measured = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(measured, "Measured or well constrained", "Sky coordinates transformed from the catalog galaxy position."), 2);
+    EXPECT_EQ(count_origin_tooltips(measured, "Measured or well constrained", "Catalog galaxy photometry scaled to the viewing distance."), 1);
+    EXPECT_EQ(count_origin_tooltips(measured, "Measured or well constrained", "Distance supplied by the galaxy catalog."), 1);
+    EXPECT_EQ(count_origin_tooltips(measured, "Estimated or extrapolated", "Pole inferred from the catalog disk orientation."), 2);
+
+    galaxy->distance_estimated = true;
+    galaxy->apparent_magnitude_estimated = true;
+    Galaxy restored;
+    ASSERT_TRUE(restored.from_json(galaxy->to_json()));
+    EXPECT_TRUE(restored.distance_estimated);
+    EXPECT_TRUE(restored.has_apparent_magnitude());
+    EXPECT_TRUE(restored.apparent_magnitude_estimated);
+    EXPECT_DOUBLE_EQ(restored.apparent_magnitude, 0);
+    const auto estimated = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(estimated, "Estimated or extrapolated", "Distance inferred from recession velocity using Hubble's law."), 1);
+    EXPECT_EQ(count_origin_tooltips(estimated, "Estimated or extrapolated", "Catalog photographic magnitude calibrated to the total B scale and scaled to the viewing distance."), 1);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelMarksBothPlanetCountsWhenAnyCountedPlanetIsFictional)
+{
+    auto* star = make_star("Catalog host");
+    auto* temperate = make_planet(star, "Temperate planet");
+    auto* distant = make_planet(star, "Distant planet", 10 * AU);
+    temperate->sync_host_statistics();
+    distant->sync_host_statistics();
+    ASSERT_EQ(star->get_planet_count(), 2);
+    ASSERT_EQ(star->get_hz_planet_count(), 1);
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, star->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
+
+    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    EXPECT_NE(panel.find("2 planets."), std::string::npos) << panel;
+    EXPECT_NE(panel.find("1 planet in HZ:"), std::string::npos) << panel;
+    const auto observed = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(observed, "Measured or well constrained", "Count of planets listed for this star."), 1);
+    EXPECT_EQ(count_origin_tooltips(observed, "Measured or well constrained", "Count of listed planets in the habitable zone."), 1);
+    distant->fictional_world = true;
+    const auto fictional = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(fictional, "Fictional", "Count of planets listed for this star."), 1);
+    EXPECT_EQ(count_origin_tooltips(fictional, "Fictional", "Count of listed planets in the habitable zone."), 1);
 }
 
 TEST_F(RenderingRegressionTest, SystemObjectPanelRoundsRotationBeforeSplittingTheTime)

@@ -352,6 +352,7 @@ std::vector<std::unique_ptr<Moon>> Planet::generate_fictional_moons(std::mt19937
         m->namelen = strlen(m->name);
         m->user_added = true;
         m->user_edited = true;
+        m->fictional_world = true;
         m->mass = pow(draw(0, 1), 4) * cel->mass / 4000;
         m->volumetric_mean_radius = pow(m->mass / earth_mass, 1.0/3.0) * draw(0.9, 1.5) * earth_radius;
         m->albedo = draw(0.1, 0.6);
@@ -457,6 +458,23 @@ std::vector<std::unique_ptr<Moon>> Planet::generate_fictional_moons(std::mt19937
         j++;
     }
     return moons;
+}
+
+bool Planet::has_fictional_origin() const
+{
+    if (fictional_world) return true;
+    if (typeclass() != class_moon || !user_added || rnd_seed <= 0 || !(rnd_seed & 1)
+        || !orbit || !orbit->center || orbit->center->typeclass() != class_planet) return false;
+
+    // Older System Explorer saves keep the generated seed but lack an origin field.
+    // That generator drew one seed followed by 14 values per candidate, even for discarded moons.
+    std::mt19937_64 random(orbit->center->texture_seed());
+    for (int candidate = 0; candidate < 20; ++candidate)
+    {
+        if ((int(random() & 0x7fffffff) | 1) == rnd_seed) return true;
+        random.discard(14);
+    }
+    return false;
 }
 
 void Planet::refresh_host_display_designation()
@@ -1964,14 +1982,14 @@ void Planet::estimate_rotation()
         : (type == waterworld || type == hycean) ? 2.06e6 : 2.38e6;
     double initial_period = coefficient / std::log10(spin_mass);
     assert(initial_period > 0);
-    if (has_mass) sidereal_rotational_period = initial_period;
+    if (has_mass) sidereal_rotational_period = estimated_rotation_period = initial_period;
 
     if (!has_radius) return;
     const double breakup_spin = std::sqrt(G * spin_mass / radius / radius / radius);
     if (!(breakup_spin > 0) || !std::isfinite(breakup_spin)) return;
     const double full_turn = 2 * _pi;
     initial_period = std::max(initial_period, full_turn / breakup_spin);
-    if (has_mass) sidereal_rotational_period = initial_period;
+    if (has_mass) sidereal_rotational_period = estimated_rotation_period = initial_period;
 
     if (!orbit || !orbit->center || orbit->center == this) return;
     const CelestialObject* parent = orbit->center;
@@ -2028,7 +2046,7 @@ void Planet::estimate_rotation()
         spin = correction >= std::abs(change) ? target : initial + std::copysign(correction, change);
     }
     if (!(spin > 0) || !std::isfinite(spin) || (!has_mass && spin > breakup_spin)) return;
-    sidereal_rotational_period = full_turn / std::min(spin, breakup_spin);
+    sidereal_rotational_period = estimated_rotation_period = full_turn / std::min(spin, breakup_spin);
     assert(sidereal_rotational_period > 0);
 }
 
@@ -3079,6 +3097,8 @@ json Planet::to_json()
     towrite["veg_min_temp"] = veg_min_temp;
     towrite["veg_max_temp"] = veg_max_temp;
     towrite["temperature_supplied"] = has_supplied_mean_temperature();
+    if (has_estimated_rotation()) towrite["rotation_estimated"] = true;
+    if (has_fictional_origin()) towrite["fictional_world"] = true;
     towrite["plant_trunk_height"] = plant_trunk_height;
     towrite["plant_trunk_width"] = plant_trunk_width;
     towrite["plant_crown_size"] = plant_crown_size;
@@ -3117,6 +3137,8 @@ bool Planet::from_json(const json& j)
         if (flag.is_number() && (flag == 0 || flag == 1)) return flag == 1;
         return std::nullopt;
     };
+    estimated_rotation_period = authored_flag("rotation_estimated").value_or(false) ? sidereal_rotational_period : 0;
+    fictional_world = authored_flag("fictional_world").value_or(false);
     has_life = authored_flag("has_life");
     has_plants = authored_flag("has_plants");
     if (typeclass() == class_moon && j.contains("has_sim_life") && j["has_sim_life"].is_boolean())

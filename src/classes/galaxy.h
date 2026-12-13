@@ -2,6 +2,7 @@
 #define _Galaxy
 
 #include "celestial.h"
+#include <cmath>
 
 namespace alienorum
 {
@@ -36,8 +37,16 @@ namespace alienorum
         // from the axis ratio; see galaxy_inclination() in cat.cpp for which and why.
         double inclination = 0;                     // RADIANS!
 
-        double apparent_magnitude = 0;              // total B magnitude as catalogued
+        double apparent_magnitude = 0;              // catalog apparent magnitude
+        bool apparent_magnitude_supplied = false;
+        bool apparent_magnitude_estimated = false;
+        bool has_apparent_magnitude() const
+        {
+            return std::isfinite(apparent_magnitude) && (apparent_magnitude_supplied || apparent_magnitude != 0);
+        }
         double radial_velocity = 0;                 // m/s, heliocentric. 0 when unknown.
+        bool distance_estimated = false;
+        static double hubble_distance_mpc(double radial_velocity);
         uint32_t PGC = 0;                           // Principal Galaxies Catalogue number, 0 if none
         char morph_type[16];                        // as printed: ".SAS3.." (RC3) or "Ir" (UNGC)
 

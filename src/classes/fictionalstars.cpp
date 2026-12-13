@@ -1070,6 +1070,7 @@ FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy
             for (int i = 0; i < count; ++i)
             {
                 auto planet = std::make_unique<Planet>();
+                planet->fictional_world = true;
                 planet->rnd_seed = int(random() & 0x7fffffff) | 1;
                 planet->rng.seed(planet->rnd_seed);
                 const double max_mass = std::min(3*jupiter_mass, host->mass*0.0003);

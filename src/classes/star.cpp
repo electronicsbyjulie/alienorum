@@ -1630,6 +1630,8 @@ bool Star::correct_main_sequence_absmag(double threshold)
                     const size_t length = std::min(updated.size(), sizeof(spectral_type) - 1);
                     std::memcpy(spectral_type, updated.data(), length);
                     spectral_type[length] = '\0';
+                    if (!stellar_parameters.is_object()) stellar_parameters = json::object();
+                    stellar_parameters["luminosity_class_estimated"] = true;
                     break;
                 }
             }
