@@ -1,5 +1,7 @@
 #pragma once
 
+#include "watervapour.h"
+
 #include "climate.h"
 #include "salinity.h"
 #include "vegetation.h"
@@ -15,8 +17,25 @@ namespace alienorum
 
     inline double surface_boiling_k(double pressure)
     {
+        if (pressure >= water_critical_pressure_pa) return water_critical_temperature_k;
         const double inverse = 1.0 / 373.15 - (8.314 / 40660.0) * std::log(std::max(1.0, pressure) / 1e5);
-        return inverse > 0 ? std::min(647.096, 1.0 / inverse) : 647.096;
+        const double approximate = inverse > 0 ? std::min(water_critical_temperature_k, 1.0 / inverse)
+            : water_critical_temperature_k;
+        if (!(pressure > 1e6)) return approximate;
+
+        // Terrain cells typically share the reference pressure between calls.
+        static thread_local double last_pressure = 0, last_temperature = 0;
+        if (pressure == last_pressure) return last_temperature;
+        double low = 273.16, high = water_critical_temperature_k;
+        for (int iteration = 0; iteration < 24; ++iteration)
+        {
+            const double middle = (low + high) * .5;
+            if (liquid_water_saturation_pa(middle) < pressure) low = middle;
+            else high = middle;
+        }
+        const double blend = std::min(1.0, (pressure - 1e6) / 1e6);
+        last_pressure = pressure;
+        return last_temperature = approximate + ((low + high) * .5 - approximate) * blend;
     }
 
     inline double surface_ice_step(double ice, double temperature, double salinity, double pressure,

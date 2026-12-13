@@ -633,3 +633,14 @@ TEST(SurfacePhaseTest, OceanHeatAndPressureChooseIceWaterOrVaporAcrossTheTripleP
         EXPECT_EQ(surface.evaporated_surface, kelvin == 410 || (kelvin == 290 && pressure < 611));
     }
 }
+
+TEST(SurfacePhaseTest, DeepAtmosphereOceanFollowsTheWaterPhaseBoundary)
+{
+    LocalClimate climate;
+    climate.contrast_k = climate.regional_k = climate.dry_belt_k = 0;
+    climate.mean_k = 573.15;
+    EXPECT_EQ(local_surface_state(climate, 1, 0, 0, 0, true, 0, 8e6).liquid, 0);
+    EXPECT_GT(local_surface_state(climate, 1, 0, 0, 0, true, 0, 9e6).liquid, .99);
+    climate.mean_k = 690;
+    EXPECT_EQ(local_surface_state(climate, 1, 0, 0, 0, true, 0, 2e8).liquid, 0);
+}

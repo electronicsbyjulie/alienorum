@@ -55,7 +55,7 @@ namespace alienorum
         static double calculate_escape_velocity(const Planet &p);
         static double calculate_unified_metric(Star &s, Planet &p);
         static double debris_bombardment_factor(const Star& s);
-        // Simulation ceiling for inferred pressures, in Pa; not a physical maximum.
+        // Pressure used by saves from the former capped model, in Pa.
         static constexpr double pressure_ceiling = 1e8;
         static AtmosphericInventory default_inventory(const Star& s);
         static AtmosphericInventory default_inventory(Star& s, Planet& p);

@@ -15,6 +15,7 @@
 #include "planet.h"
 #include "texturegeneration.h"
 #include "pressurehaze.h"
+#include "denseatmosphere.h"
 #include "numeric.h"
 #include "surfacephase.h"
 #include "thermalclimate.h"
@@ -31,6 +32,18 @@
 #include "../globals.h"
 
 using namespace alienorum;
+
+static std::optional<DenseAtmosphereState> dense_surface_air(double pressure, double temperature, AtmosphereComposition* mixture)
+{
+    if (!mixture || !(pressure > dense_atmosphere_pressure_pa)) return std::nullopt;
+    const double total = mixture->H2_portion + mixture->He_portion + mixture->N2_portion + mixture->O2_portion
+        + mixture->O3_portion + mixture->CO2_portion + mixture->CH4_portion + mixture->SO2_portion
+        + mixture->H2O_portion + mixture->H2S_portion + mixture->HCN_portion + mixture->NH3_portion
+        + mixture->C2H6_portion + mixture->N2O_portion + mixture->CO_portion + mixture->Ar_portion;
+    if (!(total > 0)) return std::nullopt;
+    return dense_atmosphere_state(pressure, temperature, mixture->CO2_portion / total, mixture->H2O_portion / total,
+        mixture->mean_molar_mass());
+}
 
 namespace
 {
@@ -550,6 +563,14 @@ void alienorum::Planet::apply_cosmic_shoreline()
     apply_cosmic_shoreline(false);
 }
 
+static cel_obj_type gaseous_planet_type(bool giant, const Orbit* stellar_orbit, double equilibrium)
+{
+    if (!giant) return ice_giant;
+    if (stellar_orbit && stellar_orbit->period > 0 && stellar_orbit->period < 10 * oneday) return hot_jupiter;
+    if (equilibrium >= 350 && equilibrium < 800) return clearskies;
+    return gas_giant;
+}
+
 void alienorum::Planet::apply_cosmic_shoreline(bool refresh_inferred_rotation)
 {
     if (atm && (atm->pressure_supplied || has_seasonal_pressure() ||
@@ -597,15 +618,22 @@ void alienorum::Planet::apply_cosmic_shoreline(bool refresh_inferred_rotation)
             const bool gaseous = envelope.value("outcome", "") == "mini_neptune";
             const cel_obj_type old_type = type;
             const double old_radius = volumetric_mean_radius;
-            if (gaseous != uses_gaseous_map(type))
+            const double modeled_radius = envelope.at(gaseous ? "envelope_radius_m" : "core_radius_m").get<double>();
+            if (gaseous)
             {
-                type = gaseous ? ice_giant : rocky;
+                const bool giant = mass >= giant_mass_cutoff || modeled_radius >= 6 * earth_radius;
+                type = gaseous_planet_type(giant, orbit && orbit->center == &host ? orbit : nullptr,
+                    giant ? equilibrium_temperature() : NAN);
+            }
+            else if (uses_gaseous_map(type)) type = rocky;
+            if (type != old_type)
+            {
                 estimate_radius();
                 set_color_from_type(is_in_con_HZ());
             }
             if (radius_evidence != PlanetMeasurement::observed)
             {
-                volumetric_mean_radius = envelope.at(gaseous ? "envelope_radius_m" : "core_radius_m").get<double>();
+                volumetric_mean_radius = modeled_radius;
                 radius_evidence = PlanetMeasurement::estimated;
                 radius_estimate_supplied = false;
                 radius_error_upper = radius_error_lower = NAN;
@@ -618,6 +646,15 @@ void alienorum::Planet::apply_cosmic_shoreline(bool refresh_inferred_rotation)
             // The volatile budget below uses tidal heat from the final geometry and spin.
             if (refresh_inferred_rotation && (type != old_type || volumetric_mean_radius != old_radius))
                 estimate_rotation();
+        }
+        else if (typeclass() == class_planet && !lock_type && uses_rocky_map(type) && std::isfinite(mass)
+            && mass >= giant_mass_cutoff && radius_evidence != PlanetMeasurement::observed)
+        {
+            // The primordial-envelope fit excludes giant masses. Apply the same size-based
+            // classification as catalog loading before estimating an atmosphere for this body.
+            radius_evidence = PlanetMeasurement::estimated;
+            classify(is_in_con_HZ(), false, false);
+            if (refresh_inferred_rotation) estimate_rotation();
         }
         AtmosphericEstimate estimate = custom_inventory ? CosmicShore::estimate_atmosphere(host, *this, inventory)
             : CosmicShore::estimate_atmosphere(host, *this);
@@ -1237,11 +1274,9 @@ void Planet::classify(bool HZ, bool mnrk, bool ck)
     }
     else
     {
-        const bool giant = (valid_mass && mass >= giant_mass_cutoff) || (measured_radius && radius_earth >= 6.0);
-        if (!giant) type = ice_giant;
-        else if (stellar_orbit && stellar_orbit->period > 0 && stellar_orbit->period < 10 * oneday) type = hot_jupiter;
-        else if (std::isfinite(equilibrium) && equilibrium >= 350 && equilibrium < 800) type = clearskies;
-        else type = gas_giant;
+        const bool giant = (valid_mass && mass >= giant_mass_cutoff) || (measured_radius && radius_earth >= 6.0)
+            || (envelope_selection && structure_radius >= 6 * earth_radius);
+        type = gaseous_planet_type(giant, stellar_orbit, equilibrium);
     }
     classification_evidence["class_code"] = static_cast<int>(type);
     const bool replace_catalog_radius = radius_estimate_supplied && valid_mass && mass < giant_mass_cutoff;
@@ -1352,6 +1387,11 @@ LocalClimate Planet::local_climate(double julian_date)
     const double gravity = estimate_surface_gravity();
     climate.lapse_k_m = std::isfinite(gravity)
         ? 0.0065 * std::clamp(gravity, 0.0, 3.0) * pressure / (pressure + 0.01) : 0;
+    if (gravity > 0)
+    {
+        if (const auto dense = dense_surface_air(pressure * oneatm, climate.mean_k, atm ? atm->comp : nullptr))
+            climate.lapse_k_m += (dense->adiabatic_gradient * gravity * 9.81 - climate.lapse_k_m) * dense->weight;
+    }
     const bool measured_bathymetry = bump_has_bathymetry && surf_map && surf_map->has_calibrated_bump();
     climate.sea_level_m = m_bump_scale > 0 && !measured_bathymetry ? m_bump_scale * (has_water - 0.5) : 0;
     climate.dry_belt_k = climate.mean_k * 0.04 * pressure / (pressure + 0.01);
@@ -1600,8 +1640,10 @@ LocalClimate Planet::current_local_climate(bool include_supplied, double sample_
         gas(c.CH4_portion, .016043, 35.7); gas(c.Ar_portion, .039948, 20.8);
         gas(c.NH3_portion, .017031, 35.1); gas(c.SO2_portion, .064066, 39.9);
     }
-    const double cp = mixture_mass > 0 ? cp_molar / mixture_mass : 1005;
     const double pressure = std::max(0.0, get_surface_pressure(sampling ? jd : NAN));
+    double cp = mixture_mass > 0 ? cp_molar / mixture_mass : 1005;
+    if (const auto dense = dense_surface_air(pressure, climate.mean_k, atm ? atm->comp : nullptr))
+        cp += (dense->heat_capacity - cp) * dense->weight;
     const double atmosphere_column = pressure / gravity;
     const double atmosphere_capacity = atmosphere_column * cp;
     // Sensible heat only: the separate enthalpy columns carry freezing/melting
@@ -2763,8 +2805,26 @@ double alienorum::Planet::atmospheric_horizon_lift()
         molar_mass = atm->comp->mean_molar_mass();
     }
     const double gravity = G * mass / (radius * radius);
-    return SurfaceRefraction::prepare(radius, viewer_eye_height, pressure, temp, gravity,
-        molar_mass, refractivity, surface_air_gradient_k_m).lift;
+    const double eye = std::max(.01, viewer_eye_height);
+    const auto reference = SurfaceRefraction::prepare(radius, eye, pressure, temp, gravity,
+        molar_mass, refractivity, surface_air_gradient_k_m);
+    if (const auto ground = dense_surface_air(pressure, temp, atm ? atm->comp : nullptr))
+    {
+        const double gradient = std::isfinite(surface_air_gradient_k_m) ? surface_air_gradient_k_m
+            : reference.gradient + (ground->adiabatic_gradient * gravity - reference.gradient) * ground->weight;
+        // At eye height the hydrostatic pressure drop is small relative to the column pressure.
+        const double eye_temperature = temp - gradient * eye;
+        const double eye_pressure = pressure - ground->density * gravity * eye;
+        const auto air = dense_surface_air(eye_pressure, eye_temperature, atm->comp);
+        if (air)
+        {
+            const double n_ground = refractive_index_from_density(ground->density, molar_mass, refractivity);
+            const double n_eye = refractive_index_from_density(air->density, molar_mass, refractivity);
+            if (n_eye > 0 && n_ground > 0)
+                return SurfaceRefraction::from_ray_curvature(radius, eye, std::log(n_ground / n_eye) / eye, gradient).lift;
+        }
+    }
+    return reference.lift;
 }
 
 double alienorum::Planet::mean_instellation()
@@ -3004,6 +3064,18 @@ bool Atmosphere::from_json(json j)
     {
         for (const char* key : {"seasonal_pressure", "SeasonalPressure"})
             if (j.contains(key)) seasonal_pressure.from_json(j[key]);
+        if (!pressure_supplied && surface_pressure == CosmicShore::pressure_ceiling && pressure_model.is_object()
+            && pressure_model.value("pressure_capped", json()) == true)
+        {
+            const double stored_column = ocean_numeric(pressure_model, "uncapped_pressure_pa");
+            if (std::isfinite(stored_column) && stored_column > surface_pressure)
+            {
+                surface_pressure = stored_column;
+                pressure_model["pressure_pa"] = stored_column;
+                pressure_model["pressure_basis"] = "retained_column";
+                pressure_model.erase("pressure_capped");
+            }
+        }
     }
     try { j.at("tau").get_to(tau); } catch (...) { ; }
     try { j.at("AtmosphericTau").get_to(tau); } catch (...) { ; }
@@ -3486,8 +3558,10 @@ PressureHaze Planet::pressure_scattering(bool enabled, double* column_height_m)
         molar_mass = gas->mean_molar_mass();
     }
     const double gravity = G * mass / pow(volumetric_mean_radius, 2);
-    const double scale_height = gravity > 0 ? 8.314462618 * temperature / (molar_mass * gravity) : 8000;
+    const auto dense = dense_surface_air(pressure, temperature, atm ? atm->comp : nullptr);
+    const double density_ratio = dense ? dense->molecular_density_ratio : 1;
+    const double scale_height = gravity > 0 ? 8.314462618 * temperature / (molar_mass * gravity * density_ratio) : 8000;
     if (column_height_m) *column_height_m = scale_height;
     return PressureHaze::prepare(pressure, temperature, ratio,
-        get_particulates(), scale_height, enabled);
+        get_particulates(), scale_height, enabled, density_ratio);
 }

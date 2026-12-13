@@ -45,6 +45,11 @@ namespace alienorum
                 : bulk * (1 - dense_hot) + .7 * dense_hot;
             const double ray_curvature = nu > 0 ? nu / (1 + nu) / temperature
                 * (molar_mass * gravity / 8.314462618 - gradient) : 0;
+            return from_ray_curvature(radius, eye, ray_curvature, gradient);
+        }
+
+        static SurfaceRefraction from_ray_curvature(double radius, double eye, double ray_curvature, double gradient)
+        {
             // A finite effective-radius approximation cannot represent atmospheric
             // ducts. Bound that singular limit at 100 geometric radii.
             const double curvature = .5 * std::max(.01 / radius, 1 / radius - ray_curvature);

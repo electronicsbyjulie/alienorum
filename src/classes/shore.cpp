@@ -2,6 +2,7 @@
 #include "numeric.h"
 #include "chemistry.h"
 #include "thermalclimate.h"
+#include "watervapour.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -103,7 +104,17 @@ namespace
     {
         if (temperature >= critical_k) return INFINITY;
         const double exponent = latent_heat / 8.314462618 * (1 / reference_k - 1 / temperature);
-        return std::min(CosmicShore::pressure_ceiling, reference_pa * std::exp(std::min(100.0, exponent)));
+        return reference_pa * std::exp(exponent);
+    }
+
+    double water_vapor_pressure(double temperature)
+    {
+        if (temperature >= water_critical_temperature_k) return INFINITY;
+        const double approximate = vapor_pressure(temperature, 273.16, 611.657,
+            temperature < 273.16 ? 51060 : 45050, water_critical_temperature_k);
+        if (temperature <= 500) return approximate;
+        const double blend = std::min(1.0, (temperature - 500) / 50);
+        return approximate + (liquid_water_saturation_pa(temperature) - approximate) * blend;
     }
 
     bool cold_volatile_regime(double temperature)
@@ -409,6 +420,7 @@ json CosmicShore::input_state(Star& s, Planet& p, const AtmosphericInventory& in
         number(equilibrium), p.has_supplied_mean_temperature() ? number(p.temperature) : json(nullptr),
         authored ? p.atm->comp->to_json() : json(nullptr), number(p.tidal_heat_flux())});
     if (cold_volatile_regime(equilibrium)) state.push_back(cold_budget_model);
+    state.push_back("pressure_from_full_column");
     return state;
 }
 
@@ -455,8 +467,9 @@ const json& CosmicShore::envelope_scenario(Star& s, Planet& p, const Atmospheric
         : transition(2 * std::log(mass / 4.37) - .5 * std::log1p(std::max(0.0, flux - 1) / 100));
     const double score = initial_score * retained / (retained + .001);
     const bool measured = p.radius_evidence == PlanetMeasurement::observed;
-    const bool selected = score >= .5;
     const double present_radius = core_radius + envelope_radius(retained, inventory.age_gyr);
+    const double relative_thickness = (present_radius - core_radius) / core_radius;
+    const bool selected = score >= .5 && relative_thickness >= .10;
     const double base_pressure = G * p.mass * (p.mass * .001) * retained / (4 * _pi * std::pow(core_radius, 4));
     const bool apply = !p.lock_type && !measured && p.mass_evidence != PlanetMeasurement::unknown;
     const std::array<double, 9> inputs = {mass, flux, inventory.age_gyr, inventory.xuv_scale, stellar_mass,
@@ -470,6 +483,7 @@ const json& CosmicShore::envelope_scenario(Star& s, Planet& p, const Atmospheric
         {"energy_limited_loss_fraction", energy_loss}, {"xuv_radius_assumed_m", xuv_radius},
         {"hydrogen_binding_parameter", binding}, {"initial_envelope_score", initial_score}, {"retained_envelope_score", score},
         {"core_radius_m", core_radius}, {"envelope_radius_m", present_radius}, {"base_pressure_pa", base_pressure},
+        {"envelope_thickness_core_fraction", relative_thickness},
         {"outcome", selected ? "mini_neptune" : "secondary_atmosphere"},
         {"selection_applied", apply},
         {"observed_radius_overrides_scenario", measured},
@@ -505,10 +519,10 @@ double CosmicShore::radiative_temperature(Planet& p, double pressure_pa,
             // Preserve the cold-body nitrogen CIA scenario in both radiation paths.
             AtmosphereComposition mixture = *composition;
             const double nitrogen_share = composition->N2_portion * .028014 / mixture.mean_molar_mass();
-            const double nitrogen = std::clamp(pressure_pa * nitrogen_share, 0.0, pressure_ceiling);
+            const double nitrogen = std::max(0.0, pressure_pa * nitrogen_share);
             const double gravity = G * p.mass / std::pow(p.volumetric_mean_radius, 2);
             const double raw_tau = std::pow(nitrogen / 1.5e5, 2) * 1.35 / gravity;
-            tau += (10 * raw_tau / (10 + raw_tau)) / 2.4;
+            tau += (10 / (1 + 10 / raw_tau)) / 2.4;
         }
     }
     const double surface = equilibrium * std::pow(1 + 1.8 * tau, .25);
@@ -630,8 +644,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
             // The .15 reference corresponds to Earth's roughly .0025 vapor mole
             // fraction versus .017 surface saturation at 288 K and one bar.
             const double humidity = inventory.water_column_humidity;
-            const double water_saturation = humidity > 0 ? humidity * vapor_pressure(temperature, 273.16, 611.657,
-                temperature < 273.16 ? 51060 : 45050, 647.10) : 0;
+            const double water_saturation = humidity > 0 ? humidity * water_vapor_pressure(temperature) : 0;
             const double co2_saturation = vapor_pressure(temperature, 216.59, 518500,
                 temperature < 216.59 ? 25000 : 16000, 304.13);
             phase.nitrogen_saturation = nitrogen_vapor_pressure(temperature);
@@ -647,7 +660,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
                 mixture.N2_portion = nitrogen / .028 / total;
                 mixture.H2O_portion = water / .018 / total;
             }
-            const double radiative = radiative_temperature(p, std::min(pressure_ceiling, co2 + nitrogen + water),
+            const double radiative = radiative_temperature(p, co2 + nitrogen + water,
                 authored_composition ? p.atm->comp : &mixture, phase.nitrogen_frost, &inventory);
             const double target = supplied_temperature ? p.temperature : radiative;
             phase.radiative_residual = temperature - radiative;
@@ -666,8 +679,8 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
         {
             const double nitrogen = column * retained[1];
             const double gravity = G * p.mass / std::pow(p.volumetric_mean_radius, 2);
-            const double raw_tau = std::pow(std::min(nitrogen, pressure_ceiling) / 1.5e5, 2) * 1.35 / gravity;
-            seed *= std::pow(1 + .75 * (10 * raw_tau / (10 + raw_tau)), .25);
+            const double raw_tau = std::pow(nitrogen / 1.5e5, 2) * 1.35 / gravity;
+            seed *= std::pow(1 + .75 * (10 / (1 + 10 / raw_tau)), .25);
             if (nitrogen > nitrogen_vapor_pressure(seed)) seed = nitrogen_frost_temperature(flux, inventory);
         }
         const double ceiling = std::max(p.effective_radiating_temperature(), seed) + 650;
@@ -800,7 +813,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     const double pressure = co2 + nitrogen + water;
     if (!std::isfinite(pressure)) return result;
     result.valid = true;
-    result.pressure = std::min(pressure_ceiling, pressure);
+    result.pressure = pressure;
     result.co2_moles = co2 / 0.044;
     result.nitrogen_moles = nitrogen / 0.028;
     result.water_moles = water / 0.018;
@@ -808,7 +821,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     diagnostic["status"] = "estimated";
     diagnostic["pressure_pa"] = result.pressure;
     diagnostic["uncapped_pressure_pa"] = pressure;
-    diagnostic["pressure_capped"] = pressure > pressure_ceiling;
+    diagnostic["pressure_basis"] = "retained_column";
     diagnostic["flux_earth"] = flux;
     diagnostic["climate_proxy_k"] = climate_k;
     diagnostic["water_column_humidity"] = inventory.water_column_humidity;
@@ -856,8 +869,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
             {"assumptions", "Titan_scale_nitrogen_inventory_and_effective_escape;N2_frost_energy_balance;no_explicit_methane_cycle_or_magnetospheric_sputtering"}
         };
     }
-    // Conservation diagnostics keep the non-atmospheric reservoirs visible. The inferred
-    // pressure ceiling is a rendering bound and does not destroy material in this ledger.
+    // Conservation diagnostics keep the non-atmospheric reservoirs visible.
     const double mantle_share = std::exp(-inventory.age_gyr / release_time);
     result.diagnostics["reservoir_mass_fractions"] = json::object();
     const auto ledger = [&](int index, const char* species, double initial, double retained, double air_weight)
@@ -952,8 +964,7 @@ json CosmicShore::seasonal_volatiles(const json& budget, const ThermalOrbit& orb
             const double temperature = curve[i].temperature = std::max(2.7, mean_k * std::pow(std::max(0.0, middle_flux), .25));
             auto& q = equilibrium[i];
             q = available;
-            const double water_saturation = humidity > 0 ? humidity * vapor_pressure(temperature, 273.16, 611.657,
-                temperature < 273.16 ? 51060 : 45050, 647.10) : 0;
+            const double water_saturation = humidity > 0 ? humidity * water_vapor_pressure(temperature) : 0;
             const double co2_saturation = vapor_pressure(temperature, 216.59, 518500,
                 temperature < 216.59 ? 25000 : 16000, 304.13);
             const double nitrogen_saturation = nitrogen_vapor_pressure(temperature);
@@ -1044,7 +1055,7 @@ json CosmicShore::seasonal_volatiles(const json& budget, const ThermalOrbit& orb
         pressure += gas;
     }
     result["uncapped_pressure_pa"] = pressure;
-    result["pressure_pa"] = std::min(pressure_ceiling, pressure);
+    result["pressure_pa"] = pressure;
     return result;
 }
 

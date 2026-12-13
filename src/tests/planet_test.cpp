@@ -13,6 +13,7 @@
 #include "../classes/planet.h"
 #include "../classes/plantform.h"
 #include "../classes/surfacerefraction.h"
+#include "../classes/pressurehaze.h"
 #include "../classes/moon.h"
 #include "../classes/patch.h"
 #include "../classes/orbit_spacing.h"
@@ -1341,6 +1342,75 @@ TEST_F(PlanetClassificationEvidenceTest, EnvelopeOutcomeChangesClassRadiusAndOnl
         if (lock_color) EXPECT_DOUBLE_EQ(world->BV_color, 1.234);
         else EXPECT_NE(world->BV_color, .49);
     }
+}
+
+TEST_F(PlanetClassificationEvidenceTest, DeepSecondaryAtmosphereRetainsTheFullColumn)
+{
+    Star* host = make_star();
+    Planet* world = make_planet(host);
+    world->user_added = true;
+    world->radius_evidence = PlanetMeasurement::observed;
+    world->temperature = 737;
+    world->temperature_supplied = true;
+    AtmosphericInventory inventory;
+    inventory.age_gyr = 4.5;
+    inventory.xuv_scale = 0;
+    inventory.co2_mass_fraction = .01;
+    inventory.nitrogen_mass_fraction = 0;
+    inventory.water_mass_fraction = 0;
+    inventory.weathering_efficiency = 0;
+    inventory.impact_flux_scale = 0;
+    world->ensure_atmosphere()->pressure_model = {{"inventory", inventory.to_json()}};
+    world->apply_cosmic_shoreline();
+
+    ASSERT_EQ(world->type, rocky);
+    const double pressure = world->get_surface_pressure();
+    const auto& model = world->atm->pressure_model;
+    ASSERT_GT(pressure, 2e8);
+    EXPECT_DOUBLE_EQ(model.at("pressure_pa").get<double>(), pressure);
+    const double air_mass_g = model.at("reservoir_mass_fractions").at("CO2").at("atmosphere").get<double>() * earth_mass;
+    const double gravity = G * earth_mass / (earth_radius * earth_radius);
+    EXPECT_NEAR(pressure, .001 * air_mass_g * gravity / (4 * _pi * earth_radius * earth_radius), pressure * .003);
+
+    ThermalOrbit orbit;
+    orbit.period = oneyear;
+    orbit.mean_anomaly = 0;
+    const auto season = CosmicShore::seasonal_volatiles(model, orbit, 737, oneday);
+    ASSERT_TRUE(season.is_object());
+    EXPECT_NEAR(season.at("pressure_pa").get<double>(), pressure, pressure * 1e-6);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, RetainedEnvelopesUseTheGiantSubtypeRules)
+{
+    Star* host = make_star();
+    struct Scenario { double mass, orbit_au; cel_obj_type type; };
+    const Scenario scenarios[] = {{8, .5, ice_giant}, {60, .5, clearskies}, {60, 1, gas_giant}, {100, .07, hot_jupiter}};
+    for (const auto& scenario : scenarios)
+    {
+        Planet* world = make_planet(host, "Envelope scenario", scenario.orbit_au * AU);
+        world->user_added = true;
+        world->mass = scenario.mass * earth_mass;
+        world->mass_evidence = PlanetMeasurement::observed;
+        world->radius_evidence = PlanetMeasurement::estimated;
+        world->orbit->compute_period(world->mass);
+        AtmosphericInventory inventory;
+        inventory.age_gyr = .1;
+        inventory.xuv_scale = 0;
+        world->ensure_atmosphere()->pressure_model = {{"inventory", inventory.to_json()}};
+        world->apply_cosmic_shoreline();
+        EXPECT_EQ(world->type, scenario.type) << world->classification_evidence.dump();
+        EXPECT_GE(world->classification_evidence.at("primordial_envelope").at("envelope_thickness_core_fraction").get<double>(), .10);
+        EXPECT_EQ(world->atm->pressure_model.at("status"), "conventional_1_bar_level");
+    }
+
+    Planet* above_fit = make_planet(host, "Giant above the envelope fit", .07 * AU);
+    above_fit->user_added = true;
+    above_fit->mass = 200 * earth_mass;
+    above_fit->orbit->compute_period(above_fit->mass);
+    above_fit->apply_cosmic_shoreline();
+    EXPECT_EQ(above_fit->type, hot_jupiter);
+    EXPECT_GT(above_fit->volumetric_mean_radius, 6 * earth_radius);
+    EXPECT_EQ(above_fit->atm->pressure_model.at("status"), "conventional_1_bar_level");
 }
 
 TEST_F(PlanetClassificationEvidenceTest, VolatileBudgetReproducesTerrestrialPressureScalesWithoutNames)
@@ -5929,6 +5999,25 @@ TEST_F(OceanPersistenceTest, SurfaceAirGradientPreservesZeroEstimatesAndMissingV
         EXPECT_DOUBLE_EQ(restored.surface_air_gradient_k_m, expected);
         EXPECT_DOUBLE_EQ(restored.to_json()["surface_air_gradient_k_m"], expected);
     }
+}
+
+TEST_F(OceanPersistenceTest, DenseSteamAffectsRefractionAndExtinctionThroughThePlanet)
+{
+    Planet* world = make_planet(make_star());
+    world->temperature = 973.15;
+    world->temperature_supplied = true;
+    world->ensure_atmosphere()->surface_pressure = 2e8;
+    world->atm->ensure_composition()->H2O_portion = 1;
+    const auto haze = world->pressure_scattering(true);
+    const double molecular_density = 498.59 / .018015268 * 6.02214076e23;
+    EXPECT_NEAR(haze.extinction[1], molecular_density * 4.6e-31 * .85, 1e-7);
+
+    world->surface_air_gradient_k_m = .01;
+    const double shallow_gradient = world->atmospheric_horizon_lift();
+    world->surface_air_gradient_k_m = .7;
+    const double steep_gradient = world->atmospheric_horizon_lift();
+    EXPECT_TRUE(std::isfinite(shallow_gradient));
+    EXPECT_LT(steep_gradient, shallow_gradient);
 }
 
 TEST_F(OceanPersistenceTest, PhysicalAtmosphereSetsTheHorizonAndLiveGradientEditsTakeEffect)

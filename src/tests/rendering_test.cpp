@@ -15691,6 +15691,28 @@ TEST_F(RenderingRegressionTest, ObjectPanelMarksBothPlanetCountsWhenAnyCountedPl
     EXPECT_EQ(count_origin_tooltips(fictional, "Fictional", "Count of listed planets in the habitable zone."), 1);
 }
 
+TEST_F(RenderingRegressionTest, ObjectPanelDisplaysTheFullDeepPressureWithAnEstimatedMarker)
+{
+    auto* world = make_planet(make_star());
+    world->ensure_atmosphere()->surface_pressure = 2e8;
+    world->atm->pressure_model = {{"status", "estimated"}, {"model", "volatile_budget_v5"}};
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+
+    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    EXPECT_NE(panel.find("Atmosph.  2000 bar"), std::string::npos) << panel;
+    const auto tooltips = object_panel_tooltips();
+    EXPECT_EQ(count_origin_tooltips(tooltips, "Estimated or extrapolated", "Pressure estimated from the retained atmospheric column."), 1);
+    EXPECT_EQ(count_origin_tooltips(tooltips, "Estimated or extrapolated", "Climate and surface visibility are extrapolated at this pressure."), 1);
+}
+
 TEST_F(RenderingRegressionTest, SystemObjectPanelRoundsRotationBeforeSplittingTheTime)
 {
     auto* world = surface();

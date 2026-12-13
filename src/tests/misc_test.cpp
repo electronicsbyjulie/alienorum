@@ -4,6 +4,8 @@
 #include "../classes/numeric.h"
 #include "../classes/point.h"
 #include "../classes/surfacerefraction.h"
+#include "../classes/denseatmosphere.h"
+#include "../classes/watervapour.h"
 #include "../classes/systemviewcamera.h"
 #include "../classes/surfacescatter.h"
 #include "../classes/surfacebiomes.h"
@@ -1236,6 +1238,24 @@ TEST(SystemViewCameraTest, PanningRotatesTheSurfaceAndLightTogetherAndPreservesT
         surface.x * light.x + surface.y * light.y + surface.z * light.z, 1e-12);
     const SystemViewCamera fallback{Point()};
     EXPECT_TRUE(std::isfinite(fallback.to_camera(Point(0, 1, 0)).y));
+}
+
+TEST(DenseAtmosphereTest, HotSteamUsesMeasuredDensityAndTheWaterPhaseCurve)
+{
+    const auto steam = dense_atmosphere_state(200e6, 973.15, 0, 1, .018015268);
+    ASSERT_TRUE(steam);
+    // NISTIR 5078 table 3, 200 MPa and 700 °C.
+    EXPECT_NEAR(steam->density, 498.59, .02);
+    EXPECT_GT(steam->molecular_density_ratio, 1.1);
+    EXPECT_GT(steam->heat_capacity, 2200);
+    EXPECT_GT(steam->adiabatic_gradient, 0);
+    const auto interpolated = dense_atmosphere_state(200e6, 923.15, 0, 1, .018015268);
+    ASSERT_TRUE(interpolated);
+    EXPECT_NEAR(interpolated->density, 541.84, 4);
+    EXPECT_NEAR(liquid_water_saturation_pa(573.15), 8.588e6, 1000);
+    EXPECT_NEAR(liquid_water_saturation_pa(647.096), 22.064e6, .001);
+    EXPECT_FALSE(dense_atmosphere_state(9.2e6, 737, .965, 0, .04345));
+    EXPECT_FALSE(dense_atmosphere_state(200e6, 973.15, .4, .6, .03));
 }
 
 TEST(SurfaceRefractionTest, DenseHotCarbonDioxideMatchesTheSurfaceCalibration)

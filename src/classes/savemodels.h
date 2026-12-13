@@ -142,7 +142,7 @@ namespace alienorum
                 && pressure->contains("inventory") && (*pressure)["inventory"].is_object())
             {
                 const json original = *pressure;
-                json saved = select(original, {"model", "status", "inventory", "inventory_source"});
+                json saved = select(original, {"model", "status", "inventory", "inventory_source", "pressure_basis"});
                 saved["save_format"] = 1;
                 // Keep baseline differences so a later edit is still recognized as an override.
                 if (original.contains("default_inventory") && original["default_inventory"].is_object())
@@ -224,7 +224,10 @@ namespace alienorum
                 if (saved.value("age_from_host", false)) model["age_from_host"] = true;
                 if (saved.value("composition_generated", false) && planet.atm->comp)
                     model["generated_composition"] = planet.atm->comp->to_json();
-                // Physical state belongs to the saved world, even after model revisions.
+                // Older compact saves discarded their full-column estimate along with other diagnostics.
+                if (!planet.atm->pressure_supplied && planet.atm->surface_pressure == CosmicShore::pressure_ceiling
+                    && saved.value("pressure_basis", "") != "retained_column" && estimate.pressure > planet.atm->surface_pressure)
+                    planet.atm->surface_pressure = estimate.pressure;
                 model["pressure_pa"] = planet.atm->surface_pressure;
                 planet.atm->pressure_model = std::move(model);
             }

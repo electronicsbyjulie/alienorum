@@ -29,6 +29,7 @@
 #include "classes/orbit_spacing.h"
 #include "classes/neighborhoodfilter.h"
 #include "classes/shore.h"
+#include "classes/denseatmosphere.h"
 #include "classes/watercoverage.h"
 #include "visuals.h"
 #include <cstdint>
@@ -1469,22 +1470,34 @@ namespace
         if (!planet.atm) return {};
         const auto& model = planet.atm->pressure_model;
         auto source = evidence_text(model, "source");
-        if (planet.has_seasonal_pressure())
+        const auto describe = [&](std::string detail)
         {
-            if (!source.empty()) source.insert(0, "\n");
-            return {ValueOrigin::estimated, "Pressure interpolated from a seasonal model." + source};
-        }
+            if (!source.empty()) detail += (detail.empty() ? "" : "\n") + source;
+            if (planet.get_surface_pressure() > dense_atmosphere_pressure_pa)
+            {
+                if (!detail.empty()) detail += '\n';
+                detail += "Climate and surface visibility are extrapolated at this pressure.";
+            }
+            return detail;
+        };
+        if (planet.has_seasonal_pressure())
+            return {ValueOrigin::estimated, describe("Pressure interpolated from a seasonal model.")};
         const auto status = evidence_text(model, "status");
-        if (status == "observed" || status == "measured") return {ValueOrigin::observed, std::move(source)};
+        if (status == "observed" || status == "measured") return {ValueOrigin::observed, describe("")};
         if (model.is_object() && (!planet.atm->pressure_supplied || status == "estimated" || status == "inferred"))
-            return {ValueOrigin::estimated, source.empty() ? "Pressure adopted from an atmosphere model." : std::move(source)};
-        return {ValueOrigin::unknown, planet.atm->pressure_supplied ? "Pressure supplied with this body." : ""};
+        {
+            const bool budget = model.value("model", json()) == "volatile_budget_v5";
+            return {ValueOrigin::estimated, describe(budget ? "Pressure estimated from the retained atmospheric column."
+                : source.empty() ? "Pressure adopted from an atmosphere model." : "")};
+        }
+        return {ValueOrigin::unknown, describe(planet.atm->pressure_supplied ? "Pressure supplied with this body." : "")};
     }
 
     ValueEvidence temperature_evidence(const Star* star, const Planet* planet)
     {
         if (planet && !planet->has_supplied_mean_temperature())
-            return {ValueOrigin::estimated, "Temperature calculated from a planetary climate model."};
+            return {ValueOrigin::estimated, planet->get_surface_pressure() > dense_atmosphere_pressure_pa
+                ? "Climate model extrapolated to a dense atmosphere." : "Temperature calculated from a planetary climate model."};
         if (!star) return {};
         const auto& parameters = star->stellar_parameters;
         if (parameters.contains("pastel_temperature"))

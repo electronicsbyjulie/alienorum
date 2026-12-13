@@ -303,6 +303,25 @@ class SerializationTest : public UniverseFixture
     }
 };
 
+TEST_F(SerializationTest, FormerlyCappedPressureRecoversTheSavedColumn)
+{
+    Planet planet;
+    auto* atmosphere = planet.ensure_atmosphere();
+    const json legacy = {{"surface_pressure", 1e8}, {"pressure_supplied", false},
+        {"pressure_model", {{"status", "estimated"}, {"model", "volatile_budget_v5"}, {"pressure_pa", 1e8},
+            {"pressure_capped", true}, {"uncapped_pressure_pa", 2e8}}}};
+    ASSERT_TRUE(atmosphere->from_json(legacy));
+    EXPECT_DOUBLE_EQ(planet.get_surface_pressure(), 2e8);
+    EXPECT_FALSE(atmosphere->pressure_model.contains("pressure_capped"));
+    ASSERT_TRUE(atmosphere->from_json(atmosphere->to_json()));
+    EXPECT_DOUBLE_EQ(planet.get_surface_pressure(), 2e8);
+
+    json authored = legacy;
+    authored["pressure_supplied"] = true;
+    ASSERT_TRUE(atmosphere->from_json(authored));
+    EXPECT_DOUBLE_EQ(planet.get_surface_pressure(), 1e8);
+}
+
 TEST_F(SerializationTest, ThinModelsRestoreDiagnosticsAndPreservePhysicalState)
 {
     Star* host = make_star("Thin host");

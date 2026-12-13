@@ -31,7 +31,7 @@ namespace alienorum
         }
 
         static PressureHaze prepare(double pressure_pa, double temperature_k, double scattering_ratio,
-            double particulates, double scale_height_m, bool enabled = PRESSURE_HAZE)
+            double particulates, double scale_height_m, bool enabled = PRESSURE_HAZE, double molecular_density_ratio = 1)
         {
             PressureHaze result;
             if (!enabled) return result;
@@ -40,11 +40,11 @@ namespace alienorum
                 || !std::isfinite(scattering_ratio) || scattering_ratio <= 0) return result;
             const double ramp = std::clamp((pressure_pa - 2e5) / 8e5, 0.0, 1.0);
             const double activation = ramp * ramp * (3 - 2 * ramp);
-            // Ideal-gas number density times an approximate air cross section at 550 nm.
+            // Number density times an approximate air cross section at 550 nm.
             // Rayleigh wavelength/composition scaling: Bodhaine et al. (1999),
             // https://doi.org/10.1175/1520-0426(1999)016<1854:ORODC>2.0.CO;2 .
-            // Dense-fluid correlations and real-gas corrections are outside this closure.
-            const double beta = pressure_pa / (1.380649e-23 * temperature_k)
+            // The density correction does not model dense-fluid scattering correlations.
+            const double beta = molecular_density_ratio * (pressure_pa / (1.380649e-23 * temperature_k))
                 * 4.6e-31 * scattering_ratio * activation;
             const double dust = std::isfinite(particulates) ? std::clamp(particulates, 0.0, 1.0) : 0;
             const double wavelength[] = {650, 550, 450};
