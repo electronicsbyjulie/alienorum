@@ -90,6 +90,7 @@ add_library(CLASSES STATIC
 	src/classes/objectsearch.cpp
 	src/classes/universe_catalog.cpp
 	src/classes/shore.cpp
+	src/classes/planetinference.cpp
 	src/classes/surfacenavigation.cpp
 	src/classes/sound.cpp
 	src/classes/sscimport.cpp

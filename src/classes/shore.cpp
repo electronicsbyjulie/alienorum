@@ -345,6 +345,7 @@ bool AtmosphericInventory::from_json(const json& value)
         {"water_mass_fraction", &AtmosphericInventory::water_mass_fraction, 1},
         {"weathering_efficiency", &AtmosphericInventory::weathering_efficiency, 1},
         {"water_column_humidity", &AtmosphericInventory::water_column_humidity, 1},
+        {"cloud_fraction", &AtmosphericInventory::cloud_fraction, 1},
         {"xuv_scale", &AtmosphericInventory::xuv_scale, INFINITY},
         {"surface_water_share", &AtmosphericInventory::surface_water_share, 1},
         {"basin_relief_m", &AtmosphericInventory::basin_relief_m, INFINITY},
@@ -380,6 +381,7 @@ json AtmosphericInventory::to_json() const
     result["water_mass_fraction"] = water_mass_fraction;
     result["weathering_efficiency"] = weathering_efficiency;
     result["water_column_humidity"] = water_column_humidity;
+    if (cloud_fraction != .5) result["cloud_fraction"] = cloud_fraction;
     result["xuv_scale"] = xuv_scale;
     result["surface_water_share"] = surface_water_share;
     result["basin_relief_m"] = basin_relief_m;
@@ -596,7 +598,17 @@ const json& CosmicShore::envelope_scenario(Star& s, Planet& p, const Atmospheric
 double CosmicShore::radiative_temperature(Planet& p, double pressure_pa,
     const AtmosphereComposition* composition, bool nitrogen_frost, const AtmosphericInventory* inventory)
 {
-    const double stellar_equilibrium = p.equilibrium_temperature();
+    double stellar_equilibrium = p.equilibrium_temperature();
+    // Sensitivity around the adopted albedo. Use the same pressure dependence
+    // as Planet::cloud_deck_fraction, evaluated at the candidate pressure.
+    // A 0.3 cloud/ground contrast is an assumption. Preserve explicit Bond albedos.
+    if (inventory && inventory->cloud_fraction != .5 && !std::isfinite(p.bond_albedo) && pressure_pa > 100)
+    {
+        const double deck = std::min(1., (std::log10(pressure_pa) - 2) / 3);
+        const double reflected = p.estimate_bond_albedo() + .3 * deck * (inventory->cloud_fraction - .5);
+        const double absorbed = p.est_bolometric_flux() * (1 - std::clamp(reflected, 0., 1.)) / 4;
+        stellar_equilibrium = std::pow(absorbed / STEFAN_BOLTZMANN_NORM, .25);
+    }
     const double tidal_flux = p.tidal_heat_flux();
     double equilibrium = std::pow(std::pow(stellar_equilibrium, 4) + tidal_flux / STEFAN_BOLTZMANN, .25);
     double tau = composition ? atmospheric_tau(pressure_pa * 0.000009869,

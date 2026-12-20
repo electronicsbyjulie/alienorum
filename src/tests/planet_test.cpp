@@ -6310,3 +6310,92 @@ TEST_F(PlanetClassificationEvidenceTest, GiantBrightnessAppliesOnlyLateInTheVola
     EXPECT_LT(history.at("sequence_flux_earth").get<double>(), .1);
     EXPECT_GT(history.at("cold_gyr").get<double>(), 5);
 }
+
+TEST_F(PlanetClassificationEvidenceTest, JointWorldWeightsRespectMeasurementsAndSurviveCompactSave)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->temperature_supplied = true;
+    world->temperature = 288;
+    world->setup_atm_ring_props(false);
+    ASSERT_NE(world->atm, nullptr);
+    const auto fit = world->classification_evidence.at("joint_inference");
+    const auto summary = fit.at("summary");
+    double total = 0, gas = 0;
+    for (const auto& alternative : fit.at("alternatives"))
+    {
+        const double weight = alternative.at("conditional_probability");
+        EXPECT_GE(weight, 0);
+        total += weight;
+        if (alternative.at("hydrogen_envelope_mass_fraction").get<double>() > 0) gas += weight;
+    }
+    EXPECT_NEAR(total, 1, 1e-12);
+    EXPECT_NEAR(summary.at("gas_envelope").get<double>(), gas, 1e-12);
+    EXPECT_GT(summary.at("liquid_water").get<double>(), 0);
+    EXPECT_LE(summary.at("land_and_water"), summary.at("liquid_water"));
+    EXPECT_LE(summary.at("pressure_one_atm"), summary.at("pressure_half_atm"));
+    EXPECT_LE(summary.at("pressure_half_atm").get<double>() + gas, 1 + 1e-12);
+    EXPECT_DOUBLE_EQ(world->mass, earth_mass);
+    EXPECT_DOUBLE_EQ(world->volumetric_mean_radius, earth_radius);
+    EXPECT_DOUBLE_EQ(world->temperature, 288);
+    EXPECT_DOUBLE_EQ(world->get_surface_pressure(), fit.at("representative").at("pressure_pa").get<double>());
+    EXPECT_FLOAT_EQ(world->has_water, fit.at("representative").at("water_level").get<float>());
+    world->apply_cosmic_shoreline();
+    EXPECT_EQ(world->atm->pressure_model.at("scenario_summary"), summary);
+    Serialization::SaveContext context;
+    Planet restored;
+    ASSERT_TRUE(restored.from_json(Serialization::expand_record(
+        Serialization::compact_record(world->to_json(), context), context.header)));
+    restored.orbit->center = host;
+    restored.cenobj = host;
+    SaveModels::restore(restored);
+    ASSERT_NE(restored.atm, nullptr);
+    EXPECT_EQ(restored.atm->pressure_model.at("scenario_summary"), summary);
+
+    world->temperature = 220;
+    world->apply_cosmic_shoreline();
+    EXPECT_DOUBLE_EQ(world->atm->pressure_model.at("scenario_summary").at("liquid_water").get<double>(), 0);
+    world->atm->pressure_model["inventory"]["water_mass_fraction"] = 0;
+    world->apply_cosmic_shoreline();
+    EXPECT_EQ(world->atm->pressure_model.at("inventory_source"), "saved_scenario");
+    EXPECT_FALSE(world->classification_evidence.contains("joint_inference"));
+}
+
+TEST_F(PlanetClassificationEvidenceTest, JointWorldWeightsExcludeCloudPressureFromSurfaceEvents)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host, "Measured giant", 5 * AU);
+    world->user_added = true;
+    world->mass = jupiter_mass;
+    world->volumetric_mean_radius = jupiter_radius;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->apply_cosmic_shoreline();
+    ASSERT_NE(world->atm, nullptr);
+    EXPECT_EQ(world->atm->pressure_model.at("status"), "conventional_1_bar_level");
+    const auto& summary = world->atm->pressure_model.at("scenario_summary");
+    EXPECT_GT(summary.at("gas_envelope").get<double>(), .99);
+    EXPECT_LT(summary.at("pressure_half_atm").get<double>(), .01);
+    EXPECT_LT(summary.at("exposed_solid").get<double>(), .01);
+    EXPECT_LT(summary.at("liquid_water").get<double>(), .01);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, InferredCloudReflectionRespectsVacuumAndSuppliedAlbedo)
+{
+    auto* world = make_planet(make_star());
+    AtmosphericInventory clear, cloudy;
+    clear.cloud_fraction = .2;
+    cloudy.cloud_fraction = .8;
+    const auto temperature = [&](double pressure, const AtmosphericInventory& inventory)
+    {
+        return CosmicShore::radiative_temperature(*world, pressure, nullptr, false, &inventory);
+    };
+    EXPECT_DOUBLE_EQ(temperature(0, clear), temperature(0, cloudy));
+    EXPECT_GT(temperature(oneatm, clear), temperature(oneatm, cloudy));
+    AtmosphericInventory restored;
+    ASSERT_TRUE(restored.from_json(cloudy.to_json()));
+    EXPECT_DOUBLE_EQ(restored.cloud_fraction, .8);
+    world->bond_albedo = .3;
+    EXPECT_DOUBLE_EQ(temperature(oneatm, clear), temperature(oneatm, cloudy));
+}

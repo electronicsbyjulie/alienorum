@@ -1,5 +1,6 @@
 #include "planetinference.h"
 #include "shore.h"
+#include "watervapour.h"
 #include "chemistry.h"
 #include "../housekeeping.h"
 #include <algorithm>
@@ -29,7 +30,7 @@ json alienorum::snapshot_joint_planet_inference(const Planet& planet)
 
 namespace
 {
-    constexpr int revision = 1;
+    constexpr int revision = 3;
 
     json inference_number(double value)
     {
@@ -68,7 +69,7 @@ namespace
         target.orbit->period = source.orbit->period;
         target.albedo = source.albedo;
         target.bond_albedo = source.bond_albedo;
-        if (source.is_bv_observed || source.lock_bv_color) target.BV_color = source.BV_color;
+        target.BV_color = source.BV_color;
         target.sidereal_rotational_period = source.sidereal_rotational_period;
         target.tidal_k2_over_q = source.tidal_k2_over_q;
         target.temperature_supplied = source.has_supplied_mean_temperature();
@@ -80,11 +81,13 @@ namespace
     struct Branch
     {
         double log_weight = -INFINITY;
+        double representative_weight = -INFINITY;
         double mass = 0, radius = 0, core = .33, water = 0, envelope = 0;
         AtmosphericInventory inventory;
         AtmosphericEstimate atmosphere;
         SurfaceWaterEstimate surface;
         double climate = 0;
+        bool liquid = false, exposed = false, continents = false;
         std::string category;
         cel_obj_type type = rocky;
     };
@@ -103,12 +106,10 @@ namespace
         const cel_obj_type old_type = p.type;
         const double old_mass = p.mass, old_radius = p.volumetric_mean_radius;
         p.type = static_cast<cel_obj_type>(selected.at("class_code").get<int>());
-        if (p.mass_evidence != PlanetMeasurement::observed)
-        {
-            if (p.mass_evidence == PlanetMeasurement::minimum && p.msini <= 0) p.msini = p.mass;
+        // A mass inferred solely to evaluate a branch is not an orbital measurement.
+        // Keep catalog lower bounds and unknown masses intact for later reconciliation.
+        if (p.mass_evidence == PlanetMeasurement::estimated && !(p.msini > 0))
             p.mass = selected.at("mass_g");
-            p.mass_evidence = PlanetMeasurement::estimated;
-        }
         if (p.radius_evidence != PlanetMeasurement::observed)
         {
             p.volumetric_mean_radius = selected.at("radius_m");
@@ -121,10 +122,12 @@ namespace
             const bool retain_composition = authored_composition(p);
             if (!air->pressure_supplied) air->surface_pressure = selected.at("pressure_pa");
             air->pressure_model = selected.at("atmosphere_model");
+            air->pressure_model["scenario_summary"] = result.at("summary");
             air->pressure_model["inventory_source"] = "joint_inference";
             air->pressure_model["inference_model"] = "joint_planet_scenarios_v1";
             air->pressure_model["inventory"] = selected.at("inventory");
-            air->pressure_model["default_inventory"] = result.at("default_inventory");
+            // This is the baseline for detecting later edits to the selected history.
+            air->pressure_model["default_inventory"] = selected.at("inventory");
             if (!retain_composition)
             {
                 AtmosphereComposition* gases = air->ensure_composition();
@@ -160,6 +163,8 @@ namespace
         p.classification_evidence["joint_inference"]["representative"].erase("atmosphere_model");
         p.classification_evidence["joint_inference"]["representative"].erase("water_model");
         p.classification_evidence["basis"] = "joint_scenario_posterior";
+        if (p.atm && p.atm->pressure_model.contains("primordial_envelope"))
+            p.classification_evidence["primordial_envelope"] = p.atm->pressure_model.at("primordial_envelope");
         if (p.classification_evidence.contains("primordial_envelope"))
         {
             p.classification_evidence["primordial_envelope"]["selection_applied"] = false;
@@ -170,7 +175,8 @@ namespace
         p.classification_evidence["class_code"] = static_cast<int>(p.type);
         p.classification_evidence["radius_evidence"] = static_cast<int>(p.radius_evidence);
         p.classification_evidence["mass_evidence"] = static_cast<int>(p.mass_evidence);
-        p.classification_evidence["density_g_cm3"] = p.mass / sphere_volume(p.volumetric_mean_radius) * 1e-6;
+        if (p.mass > 0)
+            p.classification_evidence["density_g_cm3"] = p.mass / sphere_volume(p.volumetric_mean_radius) * 1e-6;
         if (old_type != p.type && !p.is_bv_observed) p.set_color_from_type(p.is_in_con_HZ());
         if ((old_type != p.type || old_mass != p.mass || old_radius != p.volumetric_mean_radius)
             && cels && p.seqno >= 0 && p.seqno < ncelobjs && cels[p.seqno] == &p)
@@ -206,12 +212,9 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         : p.mass_evidence == PlanetMeasurement::minimum ? p.mass : 0;
     const json previous = p.classification_evidence.is_object()
         ? p.classification_evidence.value("joint_inference", json(nullptr)) : json(nullptr);
-    const bool generated_rv_mass = previous.is_object() && previous.contains("representative")
-        && previous["representative"].value("mass_g", 0.0) == p.mass
-        && previous.value("rv_minimum_constraint", false) && !previous.value("inclination_mass_constraint", false);
     const bool constrained_inclination = minimum_mass > 0 && p.mass >= minimum_mass
         && (p.transiting || std::isfinite(p.inclination_error_lower) || std::isfinite(p.inclination_error_upper)
-            || (p.mass_evidence == PlanetMeasurement::estimated && p.mass > minimum_mass && !generated_rv_mass));
+            || (p.mass_evidence == PlanetMeasurement::estimated && p.mass > minimum_mass));
     double mass_prior = !observed_radius && minimum_mass <= 0 && p.mass > 0 ? p.mass : 0;
     if (!observed_mass && previous.is_object() && previous.contains("representative")
         && previous["representative"].value("mass_g", 0.0) == p.mass)
@@ -225,43 +228,18 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     reference.volumetric_mean_radius = earth_radius * pow(reference.mass / earth_mass, .27);
     reference.type = rocky;
     AtmosphericInventory inventory = CosmicShore::default_inventory(host, reference);
-    bool custom_inventory = false;
-    if (p.atm && p.atm->pressure_model.is_object() && p.atm->pressure_model.contains("inventory")
-        && p.atm->pressure_model.value("inventory_source", "") != "joint_inference")
-    {
-        const auto& saved = p.atm->pressure_model;
-        if (!saved.contains("default_inventory") || saved["inventory"] != saved["default_inventory"])
-        {
-            AtmosphericInventory authored = inventory;
-            if (!authored.from_json(saved["inventory"])) return false;
-            inventory = authored;
-            custom_inventory = true;
-        }
-    }
-    if (previous.is_object() && previous.contains("representative") && p.atm && p.atm->pressure_model.is_object()
-        && p.atm->pressure_model.contains("inventory")
-        && p.atm->pressure_model.value("inventory_source", "") == "joint_inference"
-        && p.atm->pressure_model["inventory"] != previous["representative"].value("inventory", json(nullptr)))
-    {
-        AtmosphericInventory authored = inventory;
-        if (!authored.from_json(p.atm->pressure_model["inventory"])) return false;
-        inventory = authored;
-        custom_inventory = true;
-    }
-    if (previous.is_object() && previous.value("custom_inventory", false)
-        && p.atm && p.atm->pressure_model.is_object())
-    {
-        AtmosphericInventory authored = inventory;
-        if (authored.from_json(p.atm->pressure_model.value("inventory", json(nullptr))))
-        {
-            inventory = authored;
-            custom_inventory = true;
-        }
-    }
     const json chemistry = planet_formation_chemistry(host);
+    const json age = host.age_diagnostics();
+    const auto age_sample = [&](const char* key)
+    {
+        if (!age.contains(key) || !age[key].is_number()) return inventory.age_gyr;
+        const double bound = age[key];
+        return std::isfinite(bound) && bound >= 0 ? .5 * (bound + inventory.age_gyr) : inventory.age_gyr;
+    };
     json input =
     {
-        {"revision", revision}, {"observed_mass_g", observed_mass ? inference_number(p.mass) : json(nullptr)},
+        {"revision", revision}, {"age_bounds", {age_sample("lower_gyr"), age_sample("upper_gyr")}},
+        {"period_s", inference_number(p.orbit->period)}, {"observed_mass_g", observed_mass ? inference_number(p.mass) : json(nullptr)},
         {"observed_radius_m", observed_radius ? inference_number(p.volumetric_mean_radius) : json(nullptr)},
         {"mass_prior_g", mass_prior}, {"minimum_mass_g", minimum_mass},
         {"inclination_mass_g", constrained_inclination ? inference_number(p.mass) : json(nullptr)},
@@ -275,14 +253,14 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"host_metallicity", {inference_number(host.metallicity), host.metallicity_ratio, host.metallicity_source,
             inference_number(host.metallicity_error_lower), inference_number(host.metallicity_error_upper)}},
         {"albedo", inference_number(p.albedo)}, {"temperature_K", p.has_supplied_mean_temperature() ? inference_number(p.temperature) : json(nullptr)},
-        {"supplied_BV", p.is_bv_observed || p.lock_bv_color ? inference_number(p.BV_color) : json(nullptr)},
+        {"BV", inference_number(p.BV_color)},
         {"pressure_pa", p.atm && p.atm->pressure_supplied ? inference_number(p.atm->surface_pressure) : json(nullptr)},
         {"composition", authored_composition(p) ? p.atm->comp->to_json() : json(nullptr)},
-        {"water_level", p.has_water_supplied ? inference_number(p.has_water) : json(nullptr)},
-        {"custom_inventory", custom_inventory}
+        {"water_level", p.has_water_supplied ? inference_number(p.has_water) : json(nullptr)}
     };
     if (std::isfinite(p.bond_albedo)) input["bond_albedo"] = p.bond_albedo;
-    if (previous.is_object() && previous.value("input_state", json(nullptr)) == input)
+    if (previous.is_object() && previous.value("input_state", json(nullptr)) == input
+        && p.atm && p.atm->pressure_model.contains("scenario_summary"))
     {
         apply_result(p, previous, true);
         return true;
@@ -316,12 +294,21 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     std::map<double, double> gas_priors;
     for (const auto& mass : masses)
     {
+        if (gas_priors.count(mass.first)) continue;
         reference.mass = mass.first;
         reference.volumetric_mean_radius = earth_radius * pow(mass.first / earth_mass, .27);
         const json envelope = CosmicShore::envelope_scenario(host, reference, inventory);
-        const auto empirical = planet_envelope_prior(host, mass.first / earth_mass, flux);
-        gas_priors[mass.first] = std::clamp(mass.first >= giant_mass_cutoff ? .995
-            : envelope.value("retained_envelope_score", empirical.applicable ? empirical.probability : .2), .005, .995);
+        double prior = .995;
+        if (mass.first < giant_mass_cutoff)
+        {
+            if (envelope.contains("retained_envelope_score")) prior = envelope.at("retained_envelope_score");
+            else
+            {
+                const auto empirical = planet_envelope_prior(host, mass.first / earth_mass, flux);
+                prior = empirical.applicable ? empirical.probability : .2;
+            }
+        }
+        gas_priors[mass.first] = std::clamp(prior, .005, .995);
     }
     const std::array<double, 5> waters{{0, inventory.water_mass_fraction, .01, .1, .5}};
     std::array<double, 5> water_priors{{.15, .55, .1, .12, .08}};
@@ -337,24 +324,45 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     double max_log_weight = -INFINITY;
     double core_normalization = 0;
     for (double core : {.1, .33, .65}) core_normalization += exp(-.5 * pow((core - core_center) / .2, 2));
-    const int water_count = custom_inventory ? 1 : 5;
-    const int gas_count = custom_inventory ? 1 : 3;
+    const int water_count = waters.size();
+    // Sparse sensitivity grid around the supplied formation and stellar estimates.
+    // Each row is a complete history. These prior weights express model assumptions.
+    struct History { double weight, gas, age, activity, weathering, humidity, storage, clouds = .5; };
+    const History histories[] =
+    {
+        {.40, 1, inventory.age_gyr, 1, 1, 1, 1},
+        {.12, .1, inventory.age_gyr, 1, 1, 1, 1},
+        {.12, 10, inventory.age_gyr, 1, 1, 1, 1},
+        {.09, 1, age_sample("lower_gyr"), .5, 1, 1, 1},
+        {.09, 1, age_sample("upper_gyr"), 2, 1, 1, 1},
+        {.09, 1, inventory.age_gyr, 1, .25, 2, .5, .8},
+        {.09, 1, inventory.age_gyr, 1, 1, .5, 2, .2}
+    };
+    const int history_count = std::size(histories);
     // Marginalize structural uncertainties cheaply. Run a full coupled atmosphere/water
     // calculation only for the representative structure of each volatile branch.
     for (int w = 0; w < water_count; ++w)
     {
-        for (int g = 0; g < gas_count; ++g)
+        // Vary secondary climate parameters around the formation estimate.
+        // For dry and water-rich end members integrate their prior mass at
+        // the central climate, without counting it as a more probable point.
+        const bool central = w == 1;
+        for (int g = 0; g < (central ? history_count : 1); ++g)
         {
             Branch branch;
-            branch.water = custom_inventory ? inventory.water_mass_fraction : waters[w];
+            branch.water = waters[w];
             branch.inventory = inventory;
             branch.inventory.water_mass_fraction = branch.water;
             if (p.has_water_supplied && p.has_water == 0) branch.inventory.surface_water_share = 0;
-            const double gas_scale = custom_inventory ? 1 : std::array<double, 3>{{.1, 1, 10}}[g];
-            branch.inventory.co2_mass_fraction *= gas_scale;
-            branch.inventory.nitrogen_mass_fraction *= gas_scale;
-            branch.inventory.co2_mass_fraction = std::min(.05, branch.inventory.co2_mass_fraction);
-            branch.inventory.nitrogen_mass_fraction = std::min(.01, branch.inventory.nitrogen_mass_fraction);
+            const auto& history = histories[g];
+            branch.inventory.co2_mass_fraction = std::min(.05, inventory.co2_mass_fraction * history.gas);
+            branch.inventory.nitrogen_mass_fraction = std::min(.01, inventory.nitrogen_mass_fraction * history.gas);
+            branch.inventory.age_gyr = history.age;
+            branch.inventory.xuv_scale *= history.activity;
+            branch.inventory.weathering_efficiency *= history.weathering;
+            branch.inventory.water_column_humidity *= history.humidity;
+            branch.inventory.cloud_fraction = history.clouds;
+            branch.inventory.surface_water_share = std::min(1., branch.inventory.surface_water_share * history.storage);
             double sum = 0, best = -INFINITY;
             std::vector<double> terms;
             for (const auto& mass : masses)
@@ -374,17 +382,17 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
                     if (weight > best)
                     {
                         best = weight;
-                        branch.mass = observed_mass || constrained_inclination ? p.mass : mass.first;
+                        branch.mass = observed_mass || minimum_mass > 0 ? p.mass : mass.first;
                         branch.radius = observed_radius ? p.volumetric_mean_radius
-                            : observed_mass || constrained_inclination ? radius * pow(p.mass / mass.first, 1 / 3.7) : radius;
+                            : observed_mass || minimum_mass > 0 ? radius * pow(p.mass / mass.first, 1 / 3.7) : radius;
                         branch.core = core;
                     }
                 }
             }
             for (double term : terms) sum += exp(term - best);
             branch.log_weight = best + log(sum)
-                + log(custom_inventory ? 1 : water_priors[w])
-                + log(custom_inventory ? 1 : std::array<double, 3>{{.2, .6, .2}}[g]);
+                + log(water_priors[w])
+                + (central ? log(history.weight) : 0);
             Planet candidate;
             geometry(candidate, p);
             candidate.mass = branch.mass;
@@ -392,9 +400,9 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
             candidate.type = rocky;
             branch.atmosphere = CosmicShore::estimate_atmosphere(host, candidate, branch.inventory);
             if (!branch.atmosphere.valid) continue;
-            branch.atmosphere.diagnostics["age_origin"] = custom_inventory ? "scenario_inventory"
-                : host.fictional_origin.is_object() && host.fictional_origin.contains("age_gyr")
-                    ? "stellar_formation_scenario" : host.age_diagnostics().value("source", "stellar_age_estimate");
+            branch.atmosphere.diagnostics["stellar_age"] = age;
+            branch.atmosphere.diagnostics["age_origin"] = host.fictional_origin.is_object() && host.fictional_origin.contains("age_gyr")
+                    ? "stellar_formation_scenario" : age.value("source", "stellar_age_estimate");
             branch.surface = CosmicShore::estimate_surface_water(candidate, branch.atmosphere.diagnostics);
             if (!branch.surface.valid) continue;
             branch.climate = branch.atmosphere.diagnostics.value("climate_proxy_k", 255 * pow(flux, .25));
@@ -413,16 +421,27 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
             }
             if (p.has_water_supplied)
                 branch.log_weight += log_likelihood(branch.surface.level, p.has_water, .1, .1, .05);
-            const double coverage = p.has_water_supplied ? (p.has_water >= 1 ? 1 : p.has_water > 0 ? .5 : 0)
-                : branch.surface.diagnostics.value("coverage_fraction", 0.0);
-            const double boiling = pressure > 611.657
-                ? std::clamp(1 / (1 / 373.15 - 8.314462618 / 40660 * log(pressure / oneatm)), 273.16, 647.096) : 273.15;
-            if (branch.climate > lava_T_cutoff) { branch.category = "lava_world"; branch.type = lavaworld; }
-            else if (branch.climate < water_freezing && coverage > .05) { branch.category = "ice_world"; branch.type = icy; }
-            else if (branch.climate >= boiling && branch.water > .001) { branch.category = "steam_world"; branch.type = rocky; }
-            else if (coverage >= .95 && pressure > 611.657) { branch.category = "ocean_world"; branch.type = waterworld; }
-            else if (coverage > .05 && pressure > 611.657) { branch.category = "mixed_land_and_water"; branch.type = rocky; }
-            else { branch.category = "dry_rock"; branch.type = rocky; }
+            const double coverage = p.has_water_supplied && (p.has_water <= 0 || p.has_water >= 1)
+                ? std::clamp<double>(p.has_water, 0, 1) : branch.surface.diagnostics.value("coverage_fraction", 0.0);
+            // Ice coverage and liquid water are separate. A frozen ocean over
+            // silicate rock does not by itself imply an ice-rich interior.
+            const bool frozen = branch.climate < water_freezing;
+            const bool stable = !frozen && branch.climate < water_critical_temperature_k
+                && pressure >= 611.657 && pressure >= liquid_water_saturation_pa(branch.climate);
+            branch.liquid = stable && coverage > 0;
+            branch.exposed = branch.climate < lava_T_cutoff && (!branch.liquid || coverage < 1);
+            branch.continents = branch.liquid && coverage >= .05 && coverage <= .95;
+            if (branch.climate >= lava_T_cutoff) { branch.category = "lava_world"; branch.type = lavaworld; }
+            else if (frozen && coverage > .05)
+            {
+                branch.category = "ice_world";
+                branch.type = branch.water >= .1 ? icy : rocky;
+            }
+            else if (!frozen && !stable && branch.water > .001) branch.category = "steam_world";
+            else if (branch.liquid && coverage > .95) { branch.category = "ocean_world"; branch.type = waterworld; }
+            else if (branch.liquid) branch.category = "mixed_land_and_water";
+            else branch.category = "dry_rock";
+            branch.representative_weight = branch.log_weight + (central ? 0 : log(history.weight));
             max_log_weight = std::max(max_log_weight, branch.log_weight);
             branches.push_back(std::move(branch));
         }
@@ -434,7 +453,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {
             if (p.atm && p.atm->pressure_supplied && p.atm->surface_pressure == 0) continue;
             Branch branch;
-            branch.water = custom_inventory ? inventory.water_mass_fraction : waters[w];
+            branch.water = waters[w];
             double best = -INFINITY, sum = 0;
             std::vector<double> terms;
             for (const auto& mass : masses)
@@ -448,17 +467,17 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
                 if (weight > best)
                 {
                     best = weight;
-                    branch.mass = observed_mass || constrained_inclination ? p.mass : mass.first;
+                    branch.mass = observed_mass || minimum_mass > 0 ? p.mass : mass.first;
                     branch.radius = observed_radius ? p.volumetric_mean_radius
                         : envelope_radius(branch.mass, fraction, flux, inventory.age_gyr, branch.water);
                 }
             }
             for (double term : terms) sum += exp(term - best);
             branch.log_weight = best + log(sum) + log(fraction == .01 ? .6 : .2)
-                + log(custom_inventory ? 1 : water_priors[w]);
+                + log(water_priors[w]);
             // Authored vacuum or surface water strongly disfavors a deep primordial envelope.
             if (p.atm && p.atm->pressure_supplied && p.atm->surface_pressure < .1 * oneatm) branch.log_weight -= 20;
-            if (p.has_water_supplied && p.has_water > 0) branch.log_weight -= 20;
+            if (p.has_water_supplied && p.has_water > 0) continue;
             if (authored_composition(p))
             {
                 const double hydrogen_helium = p.atm->comp->H2_portion + p.atm->comp->He_portion;
@@ -468,13 +487,13 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
             if (branch.envelope + branch.water + inventory.co2_mass_fraction + inventory.nitrogen_mass_fraction >= 1) continue;
             branch.inventory = inventory;
             branch.inventory.water_mass_fraction = branch.water;
-            branch.type = branch.mass >= giant_mass_cutoff ? gas_giant : ice_giant;
+            branch.type = branch.mass >= giant_mass_cutoff || branch.radius >= 6 * earth_radius ? gas_giant : ice_giant;
             if (branch.type == gas_giant)
             {
                 if (p.orbit->period > 0 && p.orbit->period < 10 * oneday) branch.type = hot_jupiter;
                 else if (255 * pow(flux, .25) >= 350 && 255 * pow(flux, .25) < 800) branch.type = clearskies;
             }
-            branch.category = branch.mass >= giant_mass_cutoff ? "gas_giant" : "hydrogen_envelope";
+            branch.category = branch.type != ice_giant ? "gas_giant" : "hydrogen_envelope";
             branch.atmosphere.valid = true;
             branch.atmosphere.pressure = 1e5;
             branch.atmosphere.diagnostics = {{"model", "cloud_reference_v1"}, {"status", "conventional_1_bar_level"}};
@@ -483,42 +502,73 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
             envelope_reference.mass = branch.mass;
             envelope_reference.volumetric_mean_radius = branch.radius;
             envelope_reference.type = branch.type;
-            branch.atmosphere.diagnostics["primordial_envelope"] = CosmicShore::envelope_scenario(host, envelope_reference, inventory);
-            branch.climate = envelope_reference.effective_radiating_temperature();
+
+            branch.climate = p.has_supplied_mean_temperature() ? p.temperature : envelope_reference.effective_radiating_temperature();
+            branch.representative_weight = branch.log_weight;
             max_log_weight = std::max(max_log_weight, branch.log_weight);
             branches.push_back(std::move(branch));
         }
     }
     if (branches.empty() || !std::isfinite(max_log_weight)) return false;
     std::map<std::string, double> totals;
-    double normalization = 0;
+    double normalization = 0, exposed = 0, liquid = 0, half_atm = 0, full_atm = 0, continents = 0;
+    double atmosphere = 0, condensed = 0, envelope_weight = 0;
     for (const auto& branch : branches)
     {
         const double weight = exp(branch.log_weight - max_log_weight);
         normalization += weight;
         totals[branch.category] += weight;
+        if (branch.envelope > 0)
+        {
+            envelope_weight += weight;
+            atmosphere += weight;
+            continue; // A cloud reference level cannot establish surface pressure.
+        }
+        const double pressure = p.atm && p.atm->pressure_supplied ? p.atm->surface_pressure : branch.atmosphere.pressure;
+        if (pressure >= .01 * oneatm) atmosphere += weight;
+        if (pressure >= .5 * oneatm) half_atm += weight;
+        if (pressure >= oneatm) full_atm += weight;
+        if (branch.exposed) exposed += weight;
+        if (branch.liquid) liquid += weight;
+        if (branch.continents) continents += weight;
+        if (branch.surface.diagnostics.value("equivalent_depth_m", 0.) >= 1) condensed += weight;
     }
-    const auto winning = std::max_element(totals.begin(), totals.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    // Compare structures before subdividing their climates. Splitting rocky
+    // scenarios into more climate labels must not favor a gaseous planet.
+    const bool gaseous = envelope_weight > normalization / 2;
+    auto winning = totals.end();
+    for (auto it = totals.begin(); it != totals.end(); ++it)
+    {
+        const bool envelope = it->first == "gas_giant" || it->first == "hydrogen_envelope";
+        if (envelope == gaseous && (winning == totals.end() || it->second > winning->second)) winning = it;
+    }
     const Branch* selected = nullptr;
     for (const auto& branch : branches)
-        if (branch.category == winning->first && (!selected || branch.log_weight > selected->log_weight)) selected = &branch;
+        if (branch.category == winning->first && (!selected || branch.representative_weight > selected->representative_weight)) selected = &branch;
     json alternatives = json::array();
     for (const auto& total : totals)
     {
         const Branch* representative = nullptr;
         for (const auto& branch : branches)
-            if (branch.category == total.first && (!representative || branch.log_weight > representative->log_weight)) representative = &branch;
+            if (branch.category == total.first && (!representative || branch.representative_weight > representative->representative_weight)) representative = &branch;
         alternatives.push_back({{"category", total.first}, {"conditional_probability", total.second / normalization},
             {"mass_g", representative->mass}, {"radius_m", representative->radius},
             {"bulk_water_mass_fraction", representative->water}, {"hydrogen_envelope_mass_fraction", representative->envelope},
             {"pressure_pa", representative->atmosphere.pressure}, {"climate_K", representative->climate}});
+    }
+    if (selected->envelope > 0)
+    {
+        reference.mass = selected->mass;
+        reference.volumetric_mean_radius = selected->radius;
+        reference.type = selected->type;
     }
     json mixture = authored_composition(p) ? p.atm->comp->to_json()
         : selected->envelope > 0 ? json{{"H2", .85}, {"He", .145}, {"CH4", .005}} : composition(selected->atmosphere);
     AtmosphereComposition normalized(&p);
     normalized.from_json(mixture);
     mixture = normalized.to_json();
-    const json representative =
+    if (mixture.is_null()) mixture = json::object();
+    json representative =
     {
         {"class_code", static_cast<int>(selected->type)}, {"mass_g", selected->mass}, {"radius_m", selected->radius},
         {"core_mass_fraction_of_dry_interior", selected->core}, {"bulk_water_mass_fraction", selected->water},
@@ -529,26 +579,37 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"water_level", p.has_water_supplied ? p.has_water : selected->surface.valid ? selected->surface.level : 0},
         {"atmosphere_model", selected->atmosphere.diagnostics}, {"water_model", selected->surface.diagnostics}
     };
+    if (selected->envelope > 0)
+        representative["atmosphere_model"]["primordial_envelope"] = CosmicShore::envelope_scenario(host, reference, selected->inventory);
+    const json summary =
+    {
+        {"category", winning->first}, {"category_weight", winning->second / normalization},
+        {"exposed_solid", exposed / normalization}, {"liquid_water", liquid / normalization},
+        {"pressure_half_atm", half_atm / normalization}, {"pressure_one_atm", full_atm / normalization},
+        {"substantial_atmosphere", atmosphere / normalization}, {"condensed_metre", condensed / normalization},
+        {"land_and_water", continents / normalization}, {"gas_envelope", envelope_weight / normalization},
+        {"prior_dominated", !observed_mass || !observed_radius}
+    };
     const json result =
     {
-        {"model", "joint_planet_scenarios_v1"}, {"input_state", input}, {"mass_prior_g", mass_prior},
+        {"summary", summary}, {"model", "joint_planet_scenarios_v1"}, {"input_state", input}, {"mass_prior_g", mass_prior},
         {"selection_applied", true},
-        {"custom_inventory", custom_inventory}, {"default_inventory", inventory.to_json()},
+        {"default_inventory", inventory.to_json()},
         {"selected_category", winning->first}, {"selected_probability", winning->second / normalization},
         {"alternatives", alternatives}, {"representative", representative},
-        {"selection", "highest_integrated_category_weight_then_highest_weight_joint_representative"},
+        {"selection", "modal_structure_then_climate_then_joint_representative"},
         {"probability_interpretation", "Conditional_on_explicit_approximate_models_and_assumed_priors;not_calibrated_occurrence_rates"},
         {"independent_radius_constraint", observed_radius}, {"independent_mass_constraint", observed_mass},
         {"rv_minimum_constraint", minimum_mass > 0}, {"structural_mass_samples", masses.size()},
         {"inclination_mass_constraint", constrained_inclination},
         {"prior_dominated", !observed_mass || !observed_radius},
-        {"water_branch_priors", water_priors}, {"gas_inventory_scale_priors", {.2, .6, .2}},
+        {"water_branch_priors", water_priors}, {"history_count", history_count},
         {"core_prior", {{"mean", core_center}, {"sigma", .2}, {"grid", {.1, .33, .65}}}},
         {"mass_prior", observed_mass ? "supplied_mass_and_errors" : constrained_inclination
             ? "supplied_RV_deprojection_or_inclination" : minimum_mass > 0 ? "isotropic_RV_inclination"
             : mass_prior > 0 ? "broad_supplied_mass_estimate" : "log_uniform_0.001_to_3162_Earth_masses"},
         {"climate_branches", branches.size()},
-        {"limitations", "Broad_formation_and_gas_priors;compressed_water_volume_proxy;representative_climate_per_volatile_branch;no_detailed_interior_or_spectral_retrieval"},
+        {"limitations", "Broad_formation_and_gas_priors;compressed_water_volume_proxy;secondary_climate_variation_at_formation_inventory_only;no_detailed_interior_or_spectral_retrieval"},
         {"sources", {"https://arxiv.org/abs/1512.08827", "https://arxiv.org/abs/1311.0329", "https://arxiv.org/abs/1609.03908"}}
     };
     apply_result(p, result);

@@ -17,6 +17,7 @@ namespace alienorum
         double water_mass_fraction = 2.3e-4;
         double weathering_efficiency = 1;
         double water_column_humidity = .15; // Effective mixed-column vapor relative to surface saturation.
+        double cloud_fraction = .5; // Reference cloudiness for the adopted albedo.
         double xuv_scale = 1;
         double surface_water_share = 1;
         double basin_relief_m = 2500; // RMS relief at Earth gravity; a scenario assumption.

@@ -16120,3 +16120,61 @@ TEST_F(RenderingRegressionTest, NearEdgeOnSystemRingsStayInsideTheirProjectedExt
         }
     }
 }
+
+TEST_F(RenderingRegressionTest, SystemPanelShowsWeightedPlanetScenarios)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    world->mass_evidence = PlanetMeasurement::observed;
+    world->radius_evidence = PlanetMeasurement::observed;
+    world->apply_cosmic_shoreline();
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    for (const auto* label : {"Model scenarios", "Solid surface", "Liquid water", "At least 0.5 atm",
+        "At least 1 atm", "Land and water", "Gas envelope", "%"})
+        EXPECT_NE(panel.find(label), std::string::npos) << panel;
+}
+
+TEST_F(RenderingRegressionTest, SystemPanelScrollsPastScenariosOnShortDisplays)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->apply_cosmic_shoreline();
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    auto& io = ImGui::GetIO();
+    const auto draw = [&]()
+    {
+        ImGui::EndFrame();
+        io.DisplaySize = ImVec2(640, 240);
+        ImGui::NewFrame();
+        draw_objinf_window(io);
+    };
+    draw();
+    draw();
+    draw();
+    auto* window = ImGui::FindWindowByName("Object (N)");
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(window->ScrollbarY);
+    EXPECT_GT(window->ScrollMax.y, 0);
+    ImGui::SetScrollY(window, window->ScrollMax.y);
+    draw();
+    EXPECT_NEAR(window->Scroll.y, window->ScrollMax.y, 1);
+    EXPECT_LE(window->DC.CursorMaxPos.y, window->InnerRect.Max.y + 1);
+}

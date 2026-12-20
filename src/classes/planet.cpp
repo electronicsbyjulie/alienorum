@@ -28,6 +28,7 @@
 #include "point.h"
 #include "patch.h"
 #include "shore.h"
+#include "planetinference.h"
 #include "celestial.h"
 #include "../globals.h"
 
@@ -509,7 +510,8 @@ static bool constrained_atmospheric_composition(const Planet& planet)
 {
     return planet.atm && (planet.atm->pressure_supplied
         || (planet.atm->pressure_model.is_object()
-            && planet.atm->pressure_model.value("status", "") == "estimated"));
+            && (planet.atm->pressure_model.value("status", "") == "estimated"
+                || planet.atm->pressure_model.value("inventory_source", "") == "joint_inference")));
 }
 
 static void record_climate_consistency(Planet& planet)
@@ -604,6 +606,14 @@ void alienorum::Planet::apply_cosmic_shoreline(bool refresh_inferred_rotation)
             custom_inventory = !unchanged_default && !legacy_default;
             if (custom_inventory) inventory = saved;
         }
+        // An authored budget fixes a single history. For inferred inventories,
+        // compare the whole population before applying any one envelope fit.
+        if (!custom_inventory && apply_joint_planet_inference(host, *this))
+        {
+            record_climate_consistency(*this);
+            return;
+        }
+        if (classification_evidence.is_object()) classification_evidence.erase("joint_inference");
         const json& envelope = CosmicShore::envelope_scenario(host, *this, inventory);
         if (envelope.value("applicable", false) && envelope.value("selection_applied", false))
         {
@@ -1143,7 +1153,7 @@ void Planet::classify(bool HZ, bool mnrk, bool ck)
         ? minimum_mass / sphere_volume(volumetric_mean_radius) * 1e-6 : NAN;
     const double density_constraint = measured_radius && valid_mass ? density : NAN;
     json published_evidence = json::object();
-    for (const char* key : {"bulk_composition", "atmosphere_observations"})
+    for (const char* key : {"bulk_composition", "atmosphere_observations", "joint_inference"})
     {
         if (classification_evidence.contains(key))
             published_evidence[key] = std::move(classification_evidence[key]);

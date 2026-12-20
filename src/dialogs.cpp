@@ -1526,7 +1526,8 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
 {
     if (!cels[1]) return;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x, menu ? menu_ht : 0), ImGuiCond_Always, ImVec2(1, 0));
-    if (!begin_app_dialog("Object (N)", objinfwnd, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(io.DisplaySize.x, io.DisplaySize.y - (menu ? menu_ht : 0)));
+    if (!begin_app_dialog("Object (N)", objinfwnd, ImGuiWindowFlags_NoMove
         | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::End();
@@ -1780,6 +1781,39 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 const double pressure = planet->get_surface_pressure();
                 const auto unit = pressure_display_unit(pressure);
                 show(surface_pressure_evidence(*planet), "Atmosph.  %.6g %s", unit.from_base(pressure), unit.symbol);
+            }
+            if (planet && planet->atm && !planet->atm->pressure_supplied && !planet->lock_type)
+            {
+                const auto& model = planet->atm->pressure_model;
+                const auto summary = model.find("scenario_summary");
+                if (summary != model.end() && summary->is_object())
+                {
+                    const auto& weights = *summary;
+                    ImGui::Separator();
+                    ImGui::TextUnformatted("Model scenarios");
+                    const auto share = [&](const char* key, const char* label, const char* detail)
+                    {
+                        const auto value = weights.find(key);
+                        if (value == weights.end() || !value->is_number()) return;
+                        const double percent = value->get<double>() * 100;
+                        if (!std::isfinite(percent)) return;
+                        std::string explanation = std::string(detail)
+                            + "\nWeighted share of modeled worlds. These estimates depend on assumed histories.";
+                        if (weights.value("prior_dominated", json(false)) == true)
+                            explanation += "\nMass or radius lacks an independent measurement.";
+                        const auto text = percent > 0 && percent < 1 ? "<1" : percent > 99 && percent < 100
+                            ? ">99" : std::to_string(std::lround(percent));
+                        show({ValueOrigin::estimated, explanation}, "%-17s %s%%", label, text.c_str());
+                    };
+                    share("exposed_solid", "Solid surface", "Exposed rock or ice, excluding global liquid oceans and molten surfaces.");
+                    share("liquid_water", "Liquid water", "Surface water stable at the modeled global temperature and pressure.");
+                    share("pressure_half_atm", "At least 0.5 atm", "Surface pressure of at least half Earth's. Cloud reference levels are excluded.");
+                    share("pressure_one_atm", "At least 1 atm", "Surface pressure at least as high as Earth's at sea level.");
+                    share("land_and_water", "Land and water", "Liquid water covers 5 to 95 percent of the surface.");
+                    share("condensed_metre", "Water or ice", "Surface water or ice equivalent to a global layer at least one metre deep.");
+                    share("substantial_atmosphere", "Atmosphere", "At least 0.01 atm or a deep gas envelope.");
+                    share("gas_envelope", "Gas envelope", "A retained hydrogen and helium envelope.");
+                }
             }
             ValueEvidence gravity{ValueOrigin::unknown, "Calculated from the adopted mass and radius."};
             if (planet && (planet->mass_evidence == PlanetMeasurement::estimated || planet->mass_evidence == PlanetMeasurement::minimum
