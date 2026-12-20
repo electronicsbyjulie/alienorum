@@ -4138,7 +4138,7 @@ void Map::generate_rocky_map(CelestialObject *cel)
             force_has_water = true;
         }
 
-        if (!p->preserve_loaded_parameters) p->temperature = 0;
+        if (!p->preserve_loaded_parameters && !p->has_supplied_mean_temperature()) p->temperature = 0;
         double T_surf = p->estimate_surface_temperature();
         double pressure = p->get_surface_pressure();
 
@@ -4146,10 +4146,7 @@ void Map::generate_rocky_map(CelestialObject *cel)
         const bool water_constrained = p->has_water_supplied || p->surface_water_model.is_object();
         pressure = p->get_surface_pressure();
         T_surf = p->estimate_surface_temperature();
-        // Use the same pressure correction as water cloud generation.
-        const double inverse_boil = 1.0 / (water_freezing + 100.0)
-            - (8.314 / 40660.0) * std::log(std::max(1.0, pressure) / 1.0e5);
-        const double Tboil = inverse_boil > 0 ? std::min(647.096, 1.0 / inverse_boil) : 647.096;
+        const double Tboil = surface_boiling_k(pressure);
 
         if (!p->preserve_loaded_parameters && !water_constrained && !force_has_water && pressure >= 5*oneatm && T_surf >= 400)
         {

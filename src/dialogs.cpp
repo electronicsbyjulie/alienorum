@@ -1788,31 +1788,19 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 const auto summary = model.find("scenario_summary");
                 if (summary != model.end() && summary->is_object())
                 {
-                    const auto& weights = *summary;
-                    ImGui::Separator();
-                    ImGui::TextUnformatted("Model scenarios");
-                    const auto share = [&](const char* key, const char* label, const char* detail)
+                    const auto weight = summary->find("category_weight");
+                    if (weight != summary->end() && weight->is_number())
                     {
-                        const auto value = weights.find(key);
-                        if (value == weights.end() || !value->is_number()) return;
-                        const double percent = value->get<double>() * 100;
-                        if (!std::isfinite(percent)) return;
-                        std::string explanation = std::string(detail)
-                            + "\nWeighted share of modeled worlds. These estimates depend on assumed histories.";
-                        if (weights.value("prior_dominated", json(false)) == true)
-                            explanation += "\nMass or radius lacks an independent measurement.";
-                        const auto text = percent > 0 && percent < 1 ? "<1" : percent > 99 && percent < 100
-                            ? ">99" : std::to_string(std::lround(percent));
-                        show({ValueOrigin::estimated, explanation}, "%-17s %s%%", label, text.c_str());
-                    };
-                    share("exposed_solid", "Solid surface", "Exposed rock or ice, excluding global liquid oceans and molten surfaces.");
-                    share("liquid_water", "Liquid water", "Surface water stable at the modeled global temperature and pressure.");
-                    share("pressure_half_atm", "At least 0.5 atm", "Surface pressure of at least half Earth's. Cloud reference levels are excluded.");
-                    share("pressure_one_atm", "At least 1 atm", "Surface pressure at least as high as Earth's at sea level.");
-                    share("land_and_water", "Land and water", "Liquid water covers 5 to 95 percent of the surface.");
-                    share("condensed_metre", "Water or ice", "Surface water or ice equivalent to a global layer at least one metre deep.");
-                    share("substantial_atmosphere", "Atmosphere", "At least 0.01 atm or a deep gas envelope.");
-                    share("gas_envelope", "Gas envelope", "A retained hydrogen and helium envelope.");
+                        const double confidence = weight->get<double>();
+                        if (confidence >= 0 && confidence <= 1)
+                        {
+                            const auto percent = confidence > 0 && confidence < .01 ? "<1"
+                                : confidence > .99 && confidence < 1 ? ">99"
+                                : std::to_string(std::lround(100 * confidence));
+                            show({ValueOrigin::estimated, "How strongly the model favors this kind of world. Individual details may vary."},
+                                "Confidence  %s%%", percent.c_str());
+                        }
+                    }
                 }
             }
             ValueEvidence gravity{ValueOrigin::unknown, "Calculated from the adopted mass and radius."};

@@ -1,6 +1,7 @@
 #include "planetinference.h"
 #include "shore.h"
-#include "watervapour.h"
+#include "surfaceclimate.h"
+#include "thermalclimate.h"
 #include "chemistry.h"
 #include "../housekeeping.h"
 #include <algorithm>
@@ -30,7 +31,7 @@ json alienorum::snapshot_joint_planet_inference(const Planet& planet)
 
 namespace
 {
-    constexpr int revision = 3;
+    constexpr int revision = 4;
 
     json inference_number(double value)
     {
@@ -88,9 +89,61 @@ namespace
         SurfaceWaterEstimate surface;
         double climate = 0;
         bool liquid = false, exposed = false, continents = false;
+        double open_share = 0, frozen_share = 0, coverage = 0;
         std::string category;
         cel_obj_type type = rocky;
     };
+
+    // Sample equal areas and equal time intervals, independent of the viewing
+    // date. This screening calculation omits the renderer's evolving ice thickness.
+    void surface_phases(Branch& branch, Planet& candidate, const Planet& source, double pressure)
+    {
+        if (!(branch.coverage > 0) || branch.climate >= lava_T_cutoff) return;
+        candidate.temperature = branch.climate;
+        candidate.temperature_supplied = true;
+        candidate.ensure_atmosphere()->surface_pressure = pressure;
+        candidate.surface_water_model = branch.surface.diagnostics;
+        candidate.ocean_salinity_g_kg = source.ocean_salinity_g_kg;
+        const double freezing = candidate.ocean_chemistry().at("freezing_k");
+        const double boiling = surface_boiling_k(pressure);
+        auto climate = candidate.local_climate();
+        // The random terrain realization and the current substellar longitude
+        // carry no evidence about composition. Average over the underlying belts.
+        climate.regional_k = 0;
+        climate.sun_x = -1;
+        climate.sun_y = climate.sun_z = 0;
+        ThermalOrbit orbit;
+        orbit.eccentricity = source.orbit->eccentricity;
+        orbit.period = source.orbit->period;
+        const int seasons = orbit.eccentricity > 0 && orbit.eccentricity < 1
+            && orbit.period > 0 && std::isfinite(orbit.period) ? 8 : 1;
+        const double gravity = G * candidate.mass / (candidate.volumetric_mean_radius * candidate.volumetric_mean_radius);
+        const double capacity = 2.09e8 + 1005 * pressure / gravity;
+        const double feedback = std::max(.01, 4 * (STEFAN_BOLTZMANN * pow(candidate.equilibrium_temperature(), 4)
+            + candidate.tidal_heat_flux()) / climate.mean_k);
+        const double reference = source.has_supplied_mean_temperature() && seasons > 1
+            ? sqrt(1 - orbit.eccentricity * orbit.eccentricity) : 1;
+        constexpr int belts = 32;
+        const double weight = 1. / (seasons * belts);
+        for (int season = 0; season < seasons; ++season)
+        {
+            orbit.mean_anomaly = 2 * _pi * (season + .5) / seasons;
+            const double flux = seasons == 1 ? 1 : reference * ThermalHistory(orbit, capacity / feedback).global_flux;
+            climate.current_conditions = true;
+            climate.water_seasonal_flux.fill(flux);
+            for (int i = 0; i < belts; ++i)
+            {
+                // Uniform in sine of latitude, or in cosine of the stellar
+                // zenith angle for synchronous rotation. No continental warming.
+                const double u = (2. * i + 1) / belts - 1;
+                const double x = climate.stellar_locked ? -u : sqrt(1 - u * u);
+                const double z = climate.stellar_locked ? sqrt(1 - u * u) : u;
+                const double temperature = climate.temperature(x, 0, z, -1, true, false, false);
+                if (temperature < freezing) branch.frozen_share += weight;
+                else if (pressure >= 611.657 && temperature < boiling) branch.open_share += weight;
+            }
+        }
+    }
 
     json composition(const AtmosphericEstimate& atmosphere)
     {
@@ -253,7 +306,8 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"host_metallicity", {inference_number(host.metallicity), host.metallicity_ratio, host.metallicity_source,
             inference_number(host.metallicity_error_lower), inference_number(host.metallicity_error_upper)}},
         {"albedo", inference_number(p.albedo)}, {"temperature_K", p.has_supplied_mean_temperature() ? inference_number(p.temperature) : json(nullptr)},
-        {"BV", inference_number(p.BV_color)},
+        {"BV", inference_number(p.BV_color)}, {"salinity", inference_number(p.ocean_salinity_g_kg)},
+        {"salt_scale", estimate_ocean_chemistry(host.stellar_abundances, host.metallicity).at("salt_inventory_scale")},
         {"pressure_pa", p.atm && p.atm->pressure_supplied ? inference_number(p.atm->surface_pressure) : json(nullptr)},
         {"composition", authored_composition(p) ? p.atm->comp->to_json() : json(nullptr)},
         {"water_level", p.has_water_supplied ? inference_number(p.has_water) : json(nullptr)}
@@ -423,23 +477,26 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
                 branch.log_weight += log_likelihood(branch.surface.level, p.has_water, .1, .1, .05);
             const double coverage = p.has_water_supplied && (p.has_water <= 0 || p.has_water >= 1)
                 ? std::clamp<double>(p.has_water, 0, 1) : branch.surface.diagnostics.value("coverage_fraction", 0.0);
-            // Ice coverage and liquid water are separate. A frozen ocean over
-            // silicate rock does not by itself imply an ice-rich interior.
-            const bool frozen = branch.climate < water_freezing;
-            const bool stable = !frozen && branch.climate < water_critical_temperature_k
-                && pressure >= 611.657 && pressure >= liquid_water_saturation_pa(branch.climate);
-            branch.liquid = stable && coverage > 0;
-            branch.exposed = branch.climate < lava_T_cutoff && (!branch.liquid || coverage < 1);
+            branch.coverage = coverage;
+            surface_phases(branch, candidate, p, pressure);
+            branch.liquid = branch.open_share > 0;
+            branch.exposed = branch.climate < lava_T_cutoff && (coverage < 1 || branch.frozen_share > 0);
             branch.continents = branch.liquid && coverage >= .05 && coverage <= .95;
             if (branch.climate >= lava_T_cutoff) { branch.category = "lava_world"; branch.type = lavaworld; }
-            else if (frozen && coverage > .05)
+            else if (branch.liquid && coverage > .95)
+            {
+                // An ice cap is compatible with a global basin. Preserve the
+                // modeled waterline and compact interior on partially frozen worlds.
+                branch.category = "ocean_world";
+                if (coverage == 1 && branch.frozen_share == 0) branch.type = waterworld;
+            }
+            else if (branch.liquid) branch.category = "mixed_land_and_water";
+            else if (branch.frozen_share > 0)
             {
                 branch.category = "ice_world";
                 branch.type = branch.water >= .1 ? icy : rocky;
             }
-            else if (!frozen && !stable && branch.water > .001) branch.category = "steam_world";
-            else if (branch.liquid && coverage > .95) { branch.category = "ocean_world"; branch.type = waterworld; }
-            else if (branch.liquid) branch.category = "mixed_land_and_water";
+            else if (branch.climate >= surface_boiling_k(pressure) && branch.water > .001) branch.category = "steam_world";
             else branch.category = "dry_rock";
             branch.representative_weight = branch.log_weight + (central ? 0 : log(history.weight));
             max_log_weight = std::max(max_log_weight, branch.log_weight);
@@ -513,6 +570,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     std::map<std::string, double> totals;
     double normalization = 0, exposed = 0, liquid = 0, half_atm = 0, full_atm = 0, continents = 0;
     double atmosphere = 0, condensed = 0, envelope_weight = 0;
+    double ice = 0, ten_bar = 0, land = 0;
     for (const auto& branch : branches)
     {
         const double weight = exp(branch.log_weight - max_log_weight);
@@ -528,20 +586,18 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         if (pressure >= .01 * oneatm) atmosphere += weight;
         if (pressure >= .5 * oneatm) half_atm += weight;
         if (pressure >= oneatm) full_atm += weight;
+        if (pressure >= 1e6) ten_bar += weight;
+        if (branch.frozen_share > 0) ice += weight;
+        if (branch.climate < lava_T_cutoff && branch.coverage < 1) land += weight;
         if (branch.exposed) exposed += weight;
         if (branch.liquid) liquid += weight;
         if (branch.continents) continents += weight;
         if (branch.surface.diagnostics.value("equivalent_depth_m", 0.) >= 1) condensed += weight;
     }
-    // Compare structures before subdividing their climates. Splitting rocky
-    // scenarios into more climate labels must not favor a gaseous planet.
-    const bool gaseous = envelope_weight > normalization / 2;
-    auto winning = totals.end();
-    for (auto it = totals.begin(); it != totals.end(); ++it)
-    {
-        const bool envelope = it->first == "gas_giant" || it->first == "hydrogen_envelope";
-        if (envelope == gaseous && (winning == totals.end() || it->second > winning->second)) winning = it;
-    }
+    // Rank complete outcomes across both structures. A majority for a
+    // parent group can otherwise conceal a more probable individual outcome.
+    const auto winning = std::max_element(totals.begin(), totals.end(),
+        [](const auto& a, const auto& b) { return a.second < b.second; });
     const Branch* selected = nullptr;
     for (const auto& branch : branches)
         if (branch.category == winning->first && (!selected || branch.representative_weight > selected->representative_weight)) selected = &branch;
@@ -574,6 +630,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"core_mass_fraction_of_dry_interior", selected->core}, {"bulk_water_mass_fraction", selected->water},
         {"hydrogen_envelope_mass_fraction", selected->envelope}, {"inventory", selected->inventory.to_json()},
         {"pressure_pa", p.atm && p.atm->pressure_supplied ? p.atm->surface_pressure : selected->atmosphere.pressure},
+        {"open_basin_area_time_share", selected->open_share}, {"frozen_basin_area_time_share", selected->frozen_share},
         {"predicted_pressure_pa", selected->atmosphere.pressure}, {"composition", mixture},
         {"climate_K", p.has_supplied_mean_temperature() ? p.temperature : selected->climate},
         {"water_level", p.has_water_supplied ? p.has_water : selected->surface.valid ? selected->surface.level : 0},
@@ -584,6 +641,9 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     const json summary =
     {
         {"category", winning->first}, {"category_weight", winning->second / normalization},
+        {"selected_open_water", selected->liquid}, {"selected_surface_ice", selected->frozen_share > 0},
+        {"surface_ice", ice / normalization}, {"land", land / normalization}, {"pressure_ten_bar", ten_bar / normalization},
+        {"selected_basin_coverage", selected->coverage}, {"phase_model", "regional_orbital_screen_v1"},
         {"exposed_solid", exposed / normalization}, {"liquid_water", liquid / normalization},
         {"pressure_half_atm", half_atm / normalization}, {"pressure_one_atm", full_atm / normalization},
         {"substantial_atmosphere", atmosphere / normalization}, {"condensed_metre", condensed / normalization},
@@ -597,7 +657,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"default_inventory", inventory.to_json()},
         {"selected_category", winning->first}, {"selected_probability", winning->second / normalization},
         {"alternatives", alternatives}, {"representative", representative},
-        {"selection", "modal_structure_then_climate_then_joint_representative"},
+        {"selection", "highest_weight_outcome_then_joint_representative"},
         {"probability_interpretation", "Conditional_on_explicit_approximate_models_and_assumed_priors;not_calibrated_occurrence_rates"},
         {"independent_radius_constraint", observed_radius}, {"independent_mass_constraint", observed_mass},
         {"rv_minimum_constraint", minimum_mass > 0}, {"structural_mass_samples", masses.size()},

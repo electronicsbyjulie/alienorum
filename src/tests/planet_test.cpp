@@ -6399,3 +6399,82 @@ TEST_F(PlanetClassificationEvidenceTest, InferredCloudReflectionRespectsVacuumAn
     world->bond_albedo = .3;
     EXPECT_DOUBLE_EQ(temperature(oneatm, clear), temperature(oneatm, cloudy));
 }
+
+TEST_F(PlanetClassificationEvidenceTest, RegionalWaterPhasesAgreeWithGeneratedTerrainAndRankedAlternatives)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->temperature_supplied = true;
+    world->temperature = 270;
+    world->ocean_salinity_g_kg = 0;
+    world->fictitious_map_height = 64;
+    world->ring_status_known = true;
+    world->setup_atm_ring_props(false);
+    ASSERT_NE(world->atm, nullptr);
+    const auto fit = world->classification_evidence.at("joint_inference");
+    const auto& summary = fit.at("summary");
+    EXPECT_TRUE(summary.at("selected_open_water").get<bool>());
+    EXPECT_TRUE(summary.at("selected_surface_ice").get<bool>());
+    EXPECT_GT(summary.at("liquid_water").get<double>(), .5);
+    EXPECT_GT(summary.at("surface_ice").get<double>(), .5);
+    EXPECT_GT(summary.at("liquid_water").get<double>() + summary.at("surface_ice").get<double>(), 1);
+    EXPECT_LE(summary.at("pressure_ten_bar"), summary.at("pressure_one_atm"));
+    for (const auto& alternative : fit.at("alternatives"))
+        EXPECT_LE(alternative.at("conditional_probability"), summary.at("category_weight"));
+
+    world->surf_map = new Map(world);
+    world->surf_map->generate_rocky_map(world);
+    wait_for_texture_tasks();
+    ASSERT_TRUE(world->surf_map->is_complete());
+    EXPECT_DOUBLE_EQ(world->temperature, 270);
+    int open = 0, ice = 0;
+    for (unsigned y = 0; y < 64; ++y)
+    {
+        for (unsigned x = 0; x < 128; ++x)
+        {
+            const auto material = world->surf_map->surface_pixel(x, y).second;
+            if (material == SurfaceMaterial::water) ++open;
+            if (material == SurfaceMaterial::ice) ++ice;
+        }
+    }
+    EXPECT_GT(open, 0);
+    EXPECT_GT(ice, 0);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, JointWaterInferenceRespondsToSalinityAndOrbitalExcursions)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->temperature_supplied = true;
+    world->temperature = 255;
+    world->ocean_salinity_g_kg = 0;
+    const auto liquid = [&]()
+    {
+        world->apply_cosmic_shoreline();
+        return world->atm->pressure_model.at("scenario_summary").at("liquid_water").get<double>();
+    };
+    const double fresh = liquid();
+    world->ocean_salinity_g_kg = 230;
+    EXPECT_GT(liquid(), fresh);
+    world->ocean_salinity_g_kg = 0;
+    EXPECT_DOUBLE_EQ(liquid(), fresh);
+    world->orbit->eccentricity = .6;
+    EXPECT_DOUBLE_EQ(liquid(), fresh);
+
+    // A longer orbit allows more time to warm the mixed layer near periapsis.
+    // Increase luminosity by 16 at four times the distance to keep flux fixed.
+    const double flux = world->est_bolometric_flux();
+    world->orbit->eccentricity = 0;
+    host->absolute_magnitude -= 5 * std::log10(4.);
+    world->orbit->semimajor_axis = 4 * AU;
+    world->orbit->compute_period(world->mass);
+    EXPECT_NEAR(world->est_bolometric_flux(), flux, 1e-6);
+    EXPECT_NEAR(world->orbit->period / oneyear, 8, .01);
+    EXPECT_DOUBLE_EQ(liquid(), fresh);
+    world->orbit->eccentricity = .6;
+    EXPECT_GT(liquid(), fresh);
+}

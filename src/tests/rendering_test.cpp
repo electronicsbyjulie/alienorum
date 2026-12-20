@@ -16138,9 +16138,13 @@ TEST_F(RenderingRegressionTest, SystemPanelShowsWeightedPlanetScenarios)
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
     const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    const double selected_weight = world->classification_evidence.at("joint_inference").at("selected_probability");
+    const auto expected = "Confidence  " + std::to_string(std::lround(100 * selected_weight)) + "%";
+    ASSERT_NE(panel.find(expected), std::string::npos) << panel;
+    EXPECT_EQ(panel.find("Confidence"), panel.rfind("Confidence")) << panel;
     for (const auto* label : {"Model scenarios", "Solid surface", "Liquid water", "At least 0.5 atm",
-        "At least 1 atm", "Land and water", "Gas envelope", "%"})
-        EXPECT_NE(panel.find(label), std::string::npos) << panel;
+        "At least 1 atm", "Land and water", "Gas envelope", "Atmosphere "})
+        EXPECT_EQ(panel.find(label), std::string::npos) << panel;
 }
 
 TEST_F(RenderingRegressionTest, SystemPanelScrollsPastScenariosOnShortDisplays)
@@ -16177,4 +16181,55 @@ TEST_F(RenderingRegressionTest, SystemPanelScrollsPastScenariosOnShortDisplays)
     draw();
     EXPECT_NEAR(window->Scroll.y, window->ScrollMax.y, 1);
     EXPECT_LE(window->DC.CursorMaxPos.y, window->InnerRect.Max.y + 1);
+}
+
+TEST_F(RenderingRegressionTest, SystemPanelSeparatesTheDisplayedWorldFromOverlappingWaterAndIceEstimates)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->temperature_supplied = true;
+    world->temperature = 270;
+    world->apply_cosmic_shoreline();
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    const auto& fit = world->classification_evidence.at("joint_inference");
+    const double selected_weight = fit.at("selected_probability");
+    const auto expected = "Confidence  " + std::to_string(std::lround(100 * selected_weight)) + "%";
+    EXPECT_NE(panel.find(expected), std::string::npos) << panel;
+    for (const auto* label : {"Shown:", "Outcome weight", "Exposed land", "Liquid water", "Surface ice",
+        "At least 10 bar", "Water or ice", "Ocean with ice", "Frozen water"})
+        EXPECT_EQ(panel.find(label), std::string::npos) << panel;
+}
+
+TEST_F(RenderingRegressionTest, SystemPanelConfidenceUsesCategoryWeightAndOmitsMissingEstimates)
+{
+    auto* world = make_planet(make_star());
+    auto& summary = world->ensure_atmosphere()->pressure_model["scenario_summary"];
+    summary = {{"liquid_water", .02}, {"gas_envelope", .40}};
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto readout = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
+    EXPECT_EQ(readout().find("Confidence"), std::string::npos);
+    summary["category_weight"] = .522;
+    EXPECT_NE(readout().find("Confidence  52%"), std::string::npos);
+    summary["category_weight"] = .996;
+    EXPECT_NE(readout().find("Confidence  >99%"), std::string::npos);
+    summary["category_weight"] = 0;
+    EXPECT_NE(readout().find("Confidence  0%"), std::string::npos);
 }
