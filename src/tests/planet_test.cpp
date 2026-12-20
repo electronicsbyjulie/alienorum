@@ -6253,3 +6253,60 @@ TEST(PlanetOrbitTest, InclinationSamplerUsesTheOrbiterAndHost)
     EXPECT_LT(prograde * fiftyseven, 18);
     EXPECT_NEAR(sample_orbit_inclination(moon, .9, .01), _pi - prograde, 1e-12);
 }
+
+TEST_F(PlanetClassificationEvidenceTest, StellarHistoryTracksEarlyHeatAndChangingHabitableZone)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    AtmosphericInventory scenario;
+    const auto estimate = CosmicShore::estimate_atmosphere(*host, *world, scenario);
+    ASSERT_TRUE(estimate.valid);
+    const auto& solar = estimate.diagnostics.at("irradiation_history");
+    const double now = estimate.diagnostics.at("flux_earth");
+    EXPECT_NEAR(solar.at("sequence_flux_earth").get<double>() / now, .7, .12);
+    EXPECT_GT(solar.at("initial_flux_earth").get<double>(), now);
+    EXPECT_GT(solar.at("hot_gyr").get<double>(), 0);
+    EXPECT_GT(solar.at("hz_gyr").get<double>(), 4);
+    EXPECT_NEAR(solar.at("hot_gyr").get<double>() + solar.at("hz_gyr").get<double>()
+        + solar.at("cold_gyr").get<double>(), 4.5, 1e-10);
+    world->user_added = true;
+    world->apply_cosmic_shoreline();
+    ASSERT_NE(world->atm, nullptr);
+    EXPECT_TRUE(world->atm->pressure_model.contains("irradiation_history"));
+
+    host->mass = .3 * solar_mass;
+    strcpy(host->spectral_type, "M3V");
+    host->temperature = 3400;
+    host->absolute_magnitude = 11;
+    world->orbit->semimajor_axis = AU * std::sqrt(host->bolometric_luminosity(3400) / .65);
+    host->metallicity_ratio = "[M/H]";
+    host->metallicity = -.5;
+    const auto poor = CosmicShore::estimate_atmosphere(*host, *world, scenario);
+    host->metallicity = .5;
+    const auto rich = CosmicShore::estimate_atmosphere(*host, *world, scenario);
+    const auto& dwarf = rich.diagnostics.at("irradiation_history");
+    EXPECT_GT(dwarf.at("hot_gyr").get<double>(), .1);
+    EXPECT_GT(dwarf.at("hz_gyr").get<double>(), 3);
+    EXPECT_TRUE(dwarf.at("metallicity_extrapolated").get<bool>());
+    EXPECT_GT(rich.diagnostics.at("xuv_dose_solar"), poor.diagnostics.at("xuv_dose_solar"));
+    EXPECT_LT(rich.diagnostics.at("water_release_and_retention"), poor.diagnostics.at("water_release_and_retention"));
+}
+
+TEST_F(PlanetClassificationEvidenceTest, GiantBrightnessAppliesOnlyLateInTheVolatileHistory)
+{
+    auto* host = make_star();
+    strcpy(host->spectral_type, "K0III");
+    host->temperature = 4750;
+    host->absolute_magnitude = .5;
+    host->volumetric_mean_radius = 10 * solar_radius;
+    auto* world = make_planet(host, "Outer planet", 8 * AU);
+    AtmosphericInventory scenario;
+    scenario.age_gyr = 11;
+    const auto result = CosmicShore::estimate_atmosphere(*host, *world, scenario);
+    ASSERT_TRUE(result.valid);
+    const auto& history = result.diagnostics.at("irradiation_history");
+    EXPECT_TRUE(history.at("evolved").get<bool>());
+    EXPECT_LT(history.at("turnoff_gyr").get<double>(), scenario.age_gyr);
+    EXPECT_LT(history.at("sequence_flux_earth").get<double>(), .1);
+    EXPECT_GT(history.at("cold_gyr").get<double>(), 5);
+}

@@ -1,4 +1,6 @@
 #include "shore.h"
+#include "stellarevolution.h"
+#include "habitablezone.h"
 #include "numeric.h"
 #include "chemistry.h"
 #include "thermalclimate.h"
@@ -97,6 +99,94 @@ namespace
         const double delta = std::abs(a - b);
         const double ratio = delta > 1e-8 ? -std::expm1(-delta) / delta : 1 - delta * 0.5;
         return std::clamp(a * std::exp(-std::min(a, b)) * ratio, 0.0, 1.0);
+    }
+
+    // Analytic scenarios anchored to current photometry at fixed orbital distance.
+    // The grid supplies a lifetime, not a time series of individual stellar tracks.
+    struct Irradiation
+    {
+        struct Interval { double duration, steam_energy; };
+        std::array<Interval, 128> intervals{};
+        int count = 0;
+        double xuv = 0, hot = 0, temperate = 0, cold = 0, steam_xuv = 0;
+        double early_flux = 0, sequence_flux = 0, contraction = 0, turnoff = 0;
+        double saturation = 0, sensitivity = 0, temperature = 0;
+        bool metal = false, evolved = false, remnant = false;
+    };
+
+    Irradiation irradiation(Star& s, double flux, double mass, double age)
+    {
+        Irradiation h;
+        h.temperature = s.estimate_temperature();
+        if (!(h.temperature > 0) || !std::isfinite(h.temperature)) h.temperature = 5780;
+        h.metal = std::isfinite(s.metallicity)
+            && (s.metallicity_ratio == "[Fe/H]" || s.metallicity_ratio == "[M/H]");
+        const double z = h.metal ? s.metallicity : 0;
+        double m = s.mass > 0 && std::isfinite(s.mass) ? s.mass / solar_mass : 1;
+        h.remnant = s.is_white_dwarf();
+        if (!s.is_main_sequence() || s.is_evolved())
+        {
+            const auto fit = s.evolution_diagnostics();
+            h.evolved = s.is_evolved() || (fit.is_object() && fit.value("phase", 0) > 0);
+            if (h.evolved && fit.is_object()) m = fit.value("initial_mass_solar", m);
+        }
+        m = std::clamp(m, .08, 100.0);
+        // See et al. (2025), arXiv:2509.21276 motivates the sign for solar analogs.
+        // Taper the assumed sensitivity outside that range as an explicit extrapolation.
+        h.sensitivity = .3 * std::min({1., m / .7, 1.3 / m});
+        h.saturation = std::clamp(.1 * std::pow(m, -2.5)
+            * std::pow(10., std::clamp(h.sensitivity * z, -6., 6.)), .01, 5.);
+        double life = StellarEvolutionGrid::instance().main_sequence_lifetime_gyr(m, z);
+        if (!(life > 0) || !std::isfinite(life) || m < .8) life = 10 * std::pow(m, -2.5);
+        // Compressed grid ages can straddle the turnoff. Respect the fitted phase.
+        h.turnoff = h.evolved ? std::min(life, age * .95) : std::max(age, life);
+        h.contraction = std::min(.3 * h.turnoff, .04 * std::pow(m, -1.8));
+        const double present = s.bolometric_luminosity(h.temperature);
+        const double terminal = h.evolved && present > 0 && std::isfinite(present)
+            ? 2 * std::pow(m, 3.5) / present : 1;
+        const double giant_end = h.remnant ? std::min(age * .99, 1.1 * h.turnoff) : age;
+        const auto light = [&](double t)
+        {
+            // Gough-like brightening (about 70% at solar birth), preceded by
+            // contraction with a finite 1 Myr luminosity plateau.
+            if (t <= h.turnoff)
+            {
+                const double fraction = std::max(0., t - h.contraction) / std::max(1e-12, h.turnoff - h.contraction);
+                const double excess = std::max(1., (h.contraction + .001) / (t + .001));
+                return terminal * std::pow(excess, .67) / (2.4 - 1.4 * fraction);
+            }
+            // Log-linear giant branch and, for white dwarfs, a cooling segment.
+            const double peak = h.remnant ? 500 * terminal : 1;
+            if (t > giant_end) return std::pow(peak, (age - t) / (age - giant_end));
+            return terminal * std::pow(peak / terminal, (t - h.turnoff) / (giant_end - h.turnoff));
+        };
+        const double scale = flux / light(age);
+        h.early_flux = scale * light(0);
+        h.sequence_flux = scale * light(std::min(age, h.contraction));
+        const auto zone = conservative_hz(h.temperature, mass);
+        double start = 0;
+        // Resolve short early and late phases separately. Integrate activity
+        // exactly on each interval and sample luminosity at its midpoint.
+        for (double end : {std::min(age, h.contraction), std::min(age, h.turnoff), giant_end, age})
+        {
+            if (end <= start) continue;
+            const double base = start;
+            for (int i = 1; i <= 32; ++i)
+            {
+                const double t = i == 32 ? end : base + (end - base) * i * i / 1024.;
+                const double f = scale * light(.5 * (start + t));
+                const double energy = f * (activity_integral(t, h.saturation) - activity_integral(start, h.saturation));
+                h.xuv += energy;
+                const double steam = energy * transition((f - zone.inner_flux) / .025);
+                h.intervals[h.count++] = {t - start, steam};
+                h.steam_xuv += steam;
+                if (f > zone.inner_flux) h.hot += t - start;
+                else if (f < zone.outer_flux) h.cold += t - start;
+                else h.temperate += t - start;
+                start = t;
+            }
+        }
+        return h;
     }
 
     double vapor_pressure(double temperature, double reference_k, double reference_pa,
@@ -421,6 +511,19 @@ json CosmicShore::input_state(Star& s, Planet& p, const AtmosphericInventory& in
         authored ? p.atm->comp->to_json() : json(nullptr), number(p.tidal_heat_flux())});
     if (cold_volatile_regime(equilibrium)) state.push_back(cold_budget_model);
     state.push_back("pressure_from_full_column");
+    state.push_back("irradiation_v1");
+    state.push_back(number(s.estimate_temperature()));
+    state.push_back(number(s.bolometric_luminosity()));
+    state.push_back(s.spectral_type);
+    if (!s.is_main_sequence() || s.is_evolved())
+    {
+        const auto fit = s.evolution_diagnostics();
+        if (fit.is_object())
+        {
+            state.push_back(fit.value("phase", 0));
+            state.push_back(fit.value("initial_mass_solar", 0.));
+        }
+    }
     return state;
 }
 
@@ -443,14 +546,11 @@ const json& CosmicShore::envelope_scenario(Star& s, Planet& p, const Atmospheric
     };
     const double xuv_radius = std::max(2 * core_radius, core_radius + envelope_radius(initial, .1));
     const double stellar_mass = std::isfinite(s.mass) && s.mass > 0 ? s.mass / solar_mass : 1;
-    const bool metal_used = std::isfinite(s.metallicity) && (s.metallicity_ratio == "[Fe/H]" || s.metallicity_ratio == "[M/H]")
-        && stellar_mass >= .7 && stellar_mass <= 1.3 && s.is_main_sequence();
-    const double saturation = std::clamp(.1 * std::pow(stellar_mass, -2.5)
-        * (metal_used ? std::pow(10.0, std::clamp(.3 * s.metallicity, -6.0, 6.0)) : 1), .01, 5.0);
+    const auto history = irradiation(s, flux, mass, inventory.age_gyr);
     // Energy-limited escape: eta*pi*R_XUV^3*integral(F_XUV dt)/(G*M^2).
     // Saturated L_XUV/L_bol=1e-3 and heating efficiency=0.1 are scenario choices.
     // A fixed expanded early radius is a conservative loss proxy, not a cooling integration.
-    const double xuv_energy = 1361 * flux * 1e-3 * activity_integral(inventory.age_gyr, saturation)
+    const double xuv_energy = 1361 * 1e-3 * history.xuv
         * 1e9 * oneyear * inventory.xuv_scale;
     const double mass_kg = p.mass * .001;
     const double energy_loss = .1 * _pi * std::pow(xuv_radius, 3) * xuv_energy / (G * 1000 * mass_kg * mass_kg);
@@ -473,7 +573,7 @@ const json& CosmicShore::envelope_scenario(Star& s, Planet& p, const Atmospheric
     const double base_pressure = G * p.mass * (p.mass * .001) * retained / (4 * _pi * std::pow(core_radius, 4));
     const bool apply = !p.lock_type && !measured && p.mass_evidence != PlanetMeasurement::unknown;
     const std::array<double, 9> inputs = {mass, flux, inventory.age_gyr, inventory.xuv_scale, stellar_mass,
-        metal_used ? s.metallicity : 0, initial_score, measured ? 1.0 : 0.0, apply ? 1.0 : 0.0};
+        history.xuv, initial_score, measured ? 1.0 : 0.0, apply ? 1.0 : 0.0};
     static thread_local std::array<double, 9> previous{};
     static thread_local json cached;
     if (!cached.is_null() && previous == inputs) return cached;
@@ -566,23 +666,18 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
 
     const bool stellar_mass_known = std::isfinite(s.mass) && s.mass > 0;
     const double stellar_mass = stellar_mass_known ? s.mass / solar_mass : 1;
-    // Metallicity enters the activity history only, never as a pressure/inventory multiplier.
-    // The 0.3 dex sensitivity is an explicit scenario assumption, not a fitted law.
-    // See et al. (2025), https://arxiv.org/abs/2509.21276 motivates the direction for
-    // solar-like stars; extrapolation to other stellar regimes is deliberately avoided.
-    const bool metallicity_used = std::isfinite(s.metallicity)
-        && (s.metallicity_ratio == "[Fe/H]" || s.metallicity_ratio == "[M/H]")
-        && stellar_mass >= 0.7 && stellar_mass <= 1.3 && s.is_main_sequence();
-    const double metal_activity = metallicity_used ? std::pow(10.0, std::clamp(0.3 * s.metallicity, -6.0, 6.0)) : 1;
-    const double saturation_time = std::clamp(0.1 * std::pow(stellar_mass, -2.5) * metal_activity, 0.01, 5.0);
-    const double dose = activity_integral(inventory.age_gyr, saturation_time)
-        / activity_integral(reference_age, 0.1) * inventory.xuv_scale;
+    const auto history = irradiation(s, flux, planet_mass, inventory.age_gyr);
+    // The empirical escape calibration is relative to a solar history at 1 AU.
+    // Integrated solar luminosity weighted by activity is about 85% of the
+    // constant-present-luminosity approximation over 4.5 Gyr.
+    const double dose = history.xuv / flux / (.85 * activity_integral(reference_age, 0.1)) * inventory.xuv_scale;
     const double mean_activity = inventory.age_gyr > 0 ? dose * reference_age / inventory.age_gyr : 0;
 
     // Effective heavy-gas escape and early degassing, calibrated only to the approximate
     // Venus/Earth/Mars pressure scales. These are not energy-limited hydrogen loss rates.
     // Interior/outgassing motivation: Hill et al., https://arxiv.org/abs/2605.00170 .
-    double loss_rate = std::min(1e12, 0.035 * flux * mean_activity * std::pow(11200 / velocity, 6));
+    const double exposed_rate = std::min(1e12, 0.035 * flux * mean_activity * std::pow(11200 / velocity, 6));
+    double loss_rate = exposed_rate;
     double escape_temperature = 0, binding_parameter = 0;
     if (cold)
     {
@@ -598,8 +693,21 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     const double release_time = cold ? 0.1 : std::clamp(0.15 * std::sqrt(planet_mass), 0.01, 2.0);
     const double heavy_retention = released_and_retained(inventory.age_gyr, release_time, loss_rate);
     const double steam = transition((flux - 1.15) / 0.025);
-    const double water_retention = released_and_retained(inventory.age_gyr, release_time,
-        cold ? 0 : loss_rate * (1 + 500 * steam));
+    const double steam_share = history.xuv > 0 ? history.steam_xuv / history.xuv : 0;
+    // Apply the steam enhancement only to water already released. The
+    // calibrated heavy-gas background remains a lifetime effective rate.
+    const double background = cold ? 0 : loss_rate;
+    // Even a currently frozen body can have passed through a steam phase.
+    const double steam_factor = history.xuv > 0 ? 500 * inventory.age_gyr * exposed_rate / history.xuv : 0;
+    double water_retention = 0, mantle = 1;
+    for (int i = 0; i < history.count; ++i)
+    {
+        const auto& step = history.intervals[i];
+        const double rate = background + steam_factor * step.steam_energy / step.duration;
+        water_retention = water_retention * std::exp(-rate * step.duration)
+            + mantle * released_and_retained(step.duration, release_time, rate);
+        mantle *= std::exp(-step.duration / release_time);
+    }
     const double original_water = inventory.water_mass_fraction * water_retention;
     const double deep_water = original_water * (1 - inventory.surface_water_share);
     std::array<double, 3> pools = {inventory.co2_mass_fraction * heavy_retention,
@@ -778,13 +886,24 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
             const double protected_share = std::max(0.0, 1 - gas_share - surface_share);
             impact_lost[i] = pools[i] * (gas_share * -std::expm1(-gas_dose)
                 + surface_share * -std::expm1(-surface_dose));
-            const double escape_dose = inventory.age_gyr * (i == 2
-                ? (cold ? 0 : loss_rate * (1 + 500 * steam)) : loss_rate);
-            // Continuous late delivery has a distribution of residence times;
-            // do not expose every delivered molecule to a full system age.
+            // Spread arrivals uniformly. Only subsequent steam episodes
+            // can remove an impactor's water.
+            const auto delivered = [&](double impact_dose, bool gas)
+            {
+                if (i != 2) return survival(impact_dose + (gas ? inventory.age_gyr * loss_rate : 0));
+                double retained = 0;
+                for (int j = 0; j < history.count; ++j)
+                {
+                    const auto& step = history.intervals[j];
+                    const double share = step.duration / inventory.age_gyr;
+                    const double exposure = impact_dose * share + background * step.duration
+                        + steam_factor * step.steam_energy;
+                    retained = retained * std::exp(-exposure) + share * survival(exposure);
+                }
+                return retained;
+            };
             delivery_retained[i] = arrived[i] * capture * (protected_share
-                + gas_share * survival(gas_dose + escape_dose)
-                + surface_share * survival(surface_dose + (i == 2 ? escape_dose : 0)));
+                + gas_share * delivered(gas_dose, true) + surface_share * delivered(surface_dose, false));
             delivery_lost[i] = arrived[i] - delivery_retained[i];
             pools[i] = std::max(0.0, pools[i] - impact_lost[i]) + delivery_retained[i];
             impacts["species"][species[i]] = {{"arrived_mass_fraction", arrived[i]},
@@ -841,8 +960,17 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     };
     diagnostic["age_origin"] = "scenario_inventory";
     diagnostic["stellar_mass_assumed"] = !stellar_mass_known;
-    diagnostic["metallicity_used"] = metallicity_used;
-    diagnostic["metallicity_activity_sensitivity_assumed"] = .3;
+    diagnostic["metallicity_used"] = history.metal;
+    diagnostic["metallicity_activity_sensitivity_assumed"] = history.sensitivity;
+    diagnostic["irradiation_history"] =
+    {
+        {"model", "fixed_orbit_and_spectrum_phase_proxy_v1"}, {"evolved", history.evolved},
+        {"white_dwarf", history.remnant}, {"contraction_gyr", history.contraction},
+        {"turnoff_gyr", history.turnoff}, {"initial_flux_earth", history.early_flux},
+        {"sequence_flux_earth", history.sequence_flux}, {"saturation_gyr", history.saturation},
+        {"hot_gyr", history.hot}, {"hz_gyr", history.temperate}, {"cold_gyr", history.cold},
+        {"steam_xuv_share", steam_share}, {"metallicity_extrapolated", history.metal && history.sensitivity < .3}
+    };
     diagnostic["xuv_dose_solar"] = dose;
     diagnostic["heavy_release_and_retention"] = heavy_retention;
     diagnostic["water_release_and_retention"] = water_retention;
@@ -908,7 +1036,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
             {"diagnostic", "primordial_envelope"}}
     });
     diagnostic["structure_interpretation"] = "Conditional_alternatives;no_calibrated_composition_probabilities";
-    if (metallicity_used) result.diagnostics["metallicity_dex"] = s.metallicity;
+    if (history.metal) result.diagnostics["metallicity_dex"] = s.metallicity;
     return result;
 }
 
