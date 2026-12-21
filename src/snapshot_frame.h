@@ -3,8 +3,11 @@
 #include <SDL.h>
 #include <SDL_opengl.h>
 
+#include "display_filter.h"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
+
+extern bool redlight_mode;
 
 namespace alienorum
 {
@@ -55,6 +58,7 @@ namespace alienorum
         PFNGLFRAMEBUFFERTEXTURE2DPROC attach = nullptr;
         PFNGLCHECKFRAMEBUFFERSTATUSPROC status = nullptr;
         PFNGLBLITFRAMEBUFFERPROC blit = nullptr;
+        DisplayFilter filter;
         GLuint framebuffer = 0, color = 0;
         int width = 0, height = 0;
 
@@ -94,6 +98,7 @@ namespace alienorum
 
         void release()
         {
+            filter.release();
             if (framebuffer) erase(1, &framebuffer);
             if (color) glDeleteTextures(1, &color);
             framebuffer = color = 0;
@@ -101,6 +106,25 @@ namespace alienorum
 
         template<class Capture>
         void present(ImDrawData& frame, const ImDrawList* scene, int offset, bool clean_capture, Capture capture)
+        {
+            const int w = int(frame.DisplaySize.x * frame.FramebufferScale.x);
+            const int h = int(frame.DisplaySize.y * frame.FramebufferScale.y);
+            const bool filtered = redlight_mode && w > 0 && h > 0;
+            const bool clean = clean_capture && scene;
+            present_layers(frame, scene, offset, clean, [&]()
+            {
+                if (filtered) filter.apply(w, h);
+                capture();
+                // A clean snapshot precedes the overlays. Composite them on the
+                // original scene so no filtered pixel is ever used as input.
+                if (filtered && clean) filter.restore();
+            });
+            if (filtered && clean) filter.apply(w, h);
+        }
+
+        private:
+        template<class Capture>
+        void present_layers(ImDrawData& frame, const ImDrawList* scene, int offset, bool clean_capture, Capture capture)
         {
             if (!offset || !framebuffer || !frame.CmdListsCount || frame.CmdLists[0] != scene)
             {

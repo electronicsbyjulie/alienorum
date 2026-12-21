@@ -492,7 +492,7 @@ void wrapped_line(ImVec2 term1, ImVec2 term2, ImU32 color, float thickness, ImGu
             const int a = outside(x1, y1), b = outside(x2, y2);
             if (!(a | b))
             {
-                ImGui::GetBackgroundDrawList()->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), rgba_apply_redlight(color), thickness);
+                ImGui::GetBackgroundDrawList()->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), color, thickness);
                 return;
             }
             if (a & b) return;

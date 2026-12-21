@@ -834,7 +834,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
     if (whereami > 0 && cels[whereami]->type >= least_planet && cels[whereami]->type <= most_planet
         && ((Planet*)cels[whereami])->is_in_con_HZ())
     {
-        ImVec4 hzcolor = redlight_mode ? ImVec4(1, 0, 0, 1) : ImVec4(0, 1, 0, 1);
+        ImVec4 hzcolor = ImVec4(0, 1, 0, 1);
         ImGui::TextColored(hzcolor, "In Habitable Zone");
     }
 
@@ -1955,7 +1955,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 show(axis, "SMA:      %.4f AU", orbit->semimajor_axis / AU);
                 if (planet && planet->is_in_con_HZ())
                 {
-                    ImVec4 hzcolor = redlight_mode ? ImVec4(1, 0, 0, 1) : ImVec4(0, 1, 0, 1);
+                    ImVec4 hzcolor = ImVec4(0, 1, 0, 1);
                     ImGui::TextColored(hzcolor, "          Habitable Zone");
                 }
                 show(orbit_value(orbit->eccentricity_source), "Eccentr.: %.4f", orbit->eccentricity);
@@ -2086,7 +2086,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
             }
             if (((Planet*)cels[i])->is_in_con_HZ())
             {
-                ImVec4 hzcolor = redlight_mode ? ImVec4(1, 0, 0, 1) : ImVec4(0, 1, 0, 1);
+                ImVec4 hzcolor = ImVec4(0, 1, 0, 1);
                 ImGui::TextColored(hzcolor, "          Habitable Zone");
             }
         }
@@ -4093,7 +4093,7 @@ void draw_objedit_window(ImGuiIO& io)
                             // Draw border and background color
                             ImDrawList* draw_list = ImGui::GetWindowDrawList();
                             draw_list->AddRectFilled(canvas_p0, canvas_p1, IM_COL32(0, 0, 0, 255));
-                            draw_list->AddRect(canvas_p0, canvas_p1, rgba_apply_redlight(IM_COL32(0, 16, 128, 255)));
+                            draw_list->AddRect(canvas_p0, canvas_p1, IM_COL32(0, 16, 128, 255));
 
                             for (y=0; y<180; y++)
                             {
@@ -4103,7 +4103,7 @@ void draw_objedit_window(ImGuiIO& io)
                                     xrad = x * fiftyseventh;
 
                                     rgb = map->color_at(yrad, xrad-_pi);
-                                    imu = rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255));
+                                    imu = IM_COL32(rgb.r, rgb.g, rgb.b, 255);
                                     draw_list->AddRectFilled(ImVec2(canvas_p0.x+x, canvas_p0.y+y), ImVec2(canvas_p0.x+x+1, canvas_p0.y+y+1), imu);
                                 }
                             }
@@ -4982,7 +4982,7 @@ void draw_ast_window(ImGuiIO & io)
         }
     }
     ImGui::SameLine();
-    ImGui::TextColored(redlight_mode ? ImVec4(255, 24, 0, 255) : msg_color, "%s", mesg.c_str());
+    ImGui::TextColored(msg_color, "%s", mesg.c_str());
 
     ImGui::SetWindowSize(ImVec2(0, 0));                         // Auto size to fit contents.
     ImVec2 pos = ImGui::GetWindowPos(), siz = ImGui::GetWindowSize();
@@ -5180,7 +5180,7 @@ void draw_sat_window(ImGuiIO& io)
         }
 
         ImGui::SameLine();
-        ImGui::TextColored(redlight_mode ? ImVec4(255, 24, 0, 255) : msg_color, "%s", mesg.c_str());
+        ImGui::TextColored(msg_color, "%s", mesg.c_str());
     }
 
     ImGui::SetWindowSize(ImVec2(0, 0));
@@ -5424,7 +5424,7 @@ void draw_comet_window(ImGuiIO & io)
         }
     }
     ImGui::SameLine();
-    ImGui::TextColored(redlight_mode ? ImVec4(255, 24, 0, 255) : msg_color, "%s", mesg.c_str());
+    ImGui::TextColored(msg_color, "%s", mesg.c_str());
 
     ImGui::SetWindowSize(ImVec2(0, 0));                         // Auto size to fit contents.
     ImVec2 cpos = ImGui::GetWindowPos(), csiz = ImGui::GetWindowSize();

@@ -373,8 +373,8 @@ void pan_with_crosshairs(ImGuiIO& io)
         {
             ImVec2 topcen(dispcx, 0), botcen(dispcx, (int)io.DisplaySize.y-1),
                 leftcen(0, dispcy), rightcen((int)io.DisplaySize.x-1, dispcy);
-            ImGui::GetBackgroundDrawList()->AddLine(topcen, botcen, rgba_apply_redlight(IM_COL32(0, 0, 255, 128)), 1);
-            ImGui::GetBackgroundDrawList()->AddLine(leftcen, rightcen, rgba_apply_redlight(IM_COL32(0, 0, 255, 128)), 1);
+            ImGui::GetBackgroundDrawList()->AddLine(topcen, botcen, IM_COL32(0, 0, 255, 128), 1);
+            ImGui::GetBackgroundDrawList()->AddLine(leftcen, rightcen, IM_COL32(0, 0, 255, 128), 1);
         }
     }
     else if (ImGui::IsMouseDown(1))
@@ -390,8 +390,8 @@ void pan_with_crosshairs(ImGuiIO& io)
         {
             ImVec2 topcen(dispcx, 0), botcen(dispcx, (int)io.DisplaySize.y-1),
                 leftcen(0, dispcy), rightcen((int)io.DisplaySize.x-1, dispcy);
-            ImGui::GetBackgroundDrawList()->AddLine(topcen, botcen, rgba_apply_redlight(IM_COL32(0, 255, 0, 64)), 1);
-            ImGui::GetBackgroundDrawList()->AddLine(leftcen, rightcen, rgba_apply_redlight(IM_COL32(0, 255, 0, 64)), 1);
+            ImGui::GetBackgroundDrawList()->AddLine(topcen, botcen, IM_COL32(0, 255, 0, 64), 1);
+            ImGui::GetBackgroundDrawList()->AddLine(leftcen, rightcen, IM_COL32(0, 255, 0, 64), 1);
         }
     }
     else if (ImGui::IsMouseDown(0))
@@ -407,8 +407,8 @@ void pan_with_crosshairs(ImGuiIO& io)
         {
             ImVec2 topcen(dispcx, 0), botcen(dispcx, (int)io.DisplaySize.y-1),
                 leftcen(0, dispcy), rightcen((int)io.DisplaySize.x-1, dispcy);
-            ImGui::GetBackgroundDrawList()->AddLine(topcen, botcen, rgba_apply_redlight(IM_COL32(255, 96, 0, 96)), 1);
-            ImGui::GetBackgroundDrawList()->AddLine(leftcen, rightcen, rgba_apply_redlight(IM_COL32(255, 96, 0, 96)), 1);
+            ImGui::GetBackgroundDrawList()->AddLine(topcen, botcen, IM_COL32(255, 96, 0, 96), 1);
+            ImGui::GetBackgroundDrawList()->AddLine(leftcen, rightcen, IM_COL32(255, 96, 0, 96), 1);
         }
     }
     else

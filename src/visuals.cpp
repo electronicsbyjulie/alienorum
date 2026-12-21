@@ -235,9 +235,9 @@ void draw_ra_dec_lines()
 
     int i, j;
     Cartesian2D prev, zdes;
-    ImU32 gc = rgba_apply_redlight(Color::adjust_alpha(global_style.grid_color, 0.1));
-    ImU32 gcb = rgba_apply_redlight(Color::adjust_alpha(global_style.grid_color_brighter, 0.15));
-    ImU32 ec = rgba_apply_redlight(Color::adjust_alpha(global_style.ecliptic_color, 0.25));
+    ImU32 gc = Color::adjust_alpha(global_style.grid_color, 0.1);
+    ImU32 gcb = Color::adjust_alpha(global_style.grid_color_brighter, 0.15);
+    ImU32 ec = Color::adjust_alpha(global_style.ecliptic_color, 0.25);
     double node = (whereami >= 0) ? cels[whereami]->equinox_RA : 0;
     myeq = (whereami >= 0) ? cels[whereami]->equinox_RA : 0;
     npaz = (view_mode == vm_horizon) ? fmod(npdummy.RA_as_radians(here, myeq), _pi*2) : 0;
@@ -1125,7 +1125,7 @@ static ImU32 pressure_haze_blend(ImU32 color, const std::array<double, 3>& trans
 static ImU32 pressure_haze_color(const PressureHaze& haze, ImU32 color, double distance)
 {
     if (!haze.active()) return color;
-    const ImU32 airlight = rgba_apply_redlight(IM_COL32(haze.light[0], haze.light[1], haze.light[2], 255));
+    const ImU32 airlight = IM_COL32(haze.light[0], haze.light[1], haze.light[2], 255);
     const std::array<double, 3> transmission =
     {
         haze.transmission(distance, 0), haze.transmission(distance, 1), haze.transmission(distance, 2)
@@ -1142,7 +1142,7 @@ static void draw_pressure_haze_sky(Planet* planet, const PressureHaze& haze)
     frame = ImGui::GetFrameCount();
     world = planet;
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(dispcx * 2, dispcy * 2),
-        rgba_apply_redlight(IM_COL32(haze.light[0], haze.light[1], haze.light[2], haze.sky_opacity * 255)));
+        IM_COL32(haze.light[0], haze.light[1], haze.light[2], haze.sky_opacity * 255));
 }
 
 // The ring plane's normal in camera space -- the planet's local +Y (polar) axis, rotated
@@ -1259,8 +1259,6 @@ int draw_sphere_gpu(CelestialObject* cel, double arad)
         ? Color::color_from_star(4.2, (Star*)cel, cel->BV_color)
         : Color::color_from_planet(4.2, cel);
     RGB3 rgb = Color::rgb_from_color(col, -1);
-    // Redlight (night-vision) mode is applied once, in the shader, after lighting/texturing --
-    // applying it here too would double it up for the untextured fallback case.
     ImU32 solid_color = IM_COL32(rgb.r, rgb.g, rgb.b, 255);
 
     // Gas giants (Jupiter etc.) get their texture into cloud_map, never surf_map -- rocky
@@ -1348,7 +1346,7 @@ int draw_sphere_gpu(CelestialObject* cel, double arad)
         }
     }
     in.night_illum = night_map ? 0.0 : starlight;
-    in.redlight_mode = redlight_mode;
+    in.redlight_mode = false;
     // The band of lit air on this world's own limb. Its height is the world's own pressure
     // scale height (so a hydrogen giant's is puffy and Mars's is thin), and its colors come from
     // the same place its skies do -- see atmosphere_colors() above.
@@ -1521,7 +1519,7 @@ void draw_ring_gpu(CelestialObject* cel, double arad)
     in.light_dir[0] = light_dir.x; in.light_dir[1] = light_dir.y; in.light_dir[2] = light_dir.z;
     in.self_luminous = self_luminous;
     in.amt_lit = (view_mode == vm_system) ? std::clamp((1 - light_dir.z) * .5, 0.0, 1.0) : pl->amt_lit;
-    in.redlight_mode = redlight_mode;
+    in.redlight_mode = false;
 
     queue_ring_impostor(in,
         (view_mode == vm_system) ? (arad * 10.0 / dispcx) : zoom,
@@ -1782,8 +1780,8 @@ int draw_sphere(CelestialObject* cel, double arad)
     std::vector<Point> tdland;
     std::vector<double> tdlat, tdlon;
     std::vector<bool> tdvalid;
-    ImU32 gc = rgba_apply_redlight(IM_COL32(176, 170, 164, 255));
-    ImU32 gm = rgba_apply_redlight(IM_COL32(  0, 255,   0, 255));
+    ImU32 gc = IM_COL32(176, 170, 164, 255);
+    ImU32 gm = IM_COL32(  0, 255,   0, 255);
     double atm_pressure = (whereami >= 0 && uses_rocky_map(cels[whereami]->type)) ? ((Planet*)cels[whereami])->get_surface_pressure() : 0;
     double atm_yellowing = 0;
     if (atm_pressure && view_mode == vm_horizon)
@@ -1801,7 +1799,7 @@ int draw_sphere(CelestialObject* cel, double arad)
             ? Color::color_from_star(0, (Star*)cel, cel->BV_color)
             : Color::color_from_planet(0, cel, planet_bv_correction);
         RGB3 wrgb = Color::rgb_from_color(wcol, -1);
-        gc = rgba_apply_redlight(IM_COL32(wrgb.r, wrgb.g, wrgb.b, 255));
+        gc = IM_COL32(wrgb.r, wrgb.g, wrgb.b, 255);
     }
 
     bool prev_valid = false;
@@ -2182,7 +2180,7 @@ int draw_sphere(CelestialObject* cel, double arad)
                                 }
                             }
 
-                            imcol = rgba_apply_redlight(IM_COL32(polyr, polyg, polyb, 255));
+                            imcol = IM_COL32(polyr, polyg, polyb, 255);
 
                             ImGui::GetBackgroundDrawList()->AddConvexPolyFilled(points, 4, imcol);
                             if (m > lastm+1 && m > previous_start+1 && tdvalid[m-2])
@@ -2219,7 +2217,7 @@ int draw_sphere(CelestialObject* cel, double arad)
         }
 
         // Certain vars are left over from the last iteration; assume values are still good.
-        ImU32 imcol = rgba_apply_redlight(IM_COL32(is_day*rgb.r, is_day*rgb.g, is_day*rgb.b, 255));
+        ImU32 imcol = IM_COL32(is_day*rgb.r, is_day*rgb.g, is_day*rgb.b, 255);
         ImGui::GetBackgroundDrawList()->AddConvexPolyFilled(points.get(), n, imcol);
     }
 
@@ -2363,8 +2361,8 @@ int draw_sphere(CelestialObject* cel, double arad)
                                 points[i].y += sgn(points[i].y-polycy);
                             }
 
-                            ImU32 imcol = rgba_apply_redlight(IM_COL32(rgb.r * is_day * daylight.red,
-                                rgb.g * is_day * daylight.green, rgb.b * is_day * daylight.blue, ring_opacity));
+                            ImU32 imcol = IM_COL32(rgb.r * is_day * daylight.red,
+                                rgb.g * is_day * daylight.green, rgb.b * is_day * daylight.blue, ring_opacity);
                             ImGui::GetBackgroundDrawList()->AddConvexPolyFilled(points, 4, imcol);
 
                             cel->onscreen = true;
@@ -2426,15 +2424,15 @@ static void draw_radial_glow(ImVec2 c, double r_in, double r_out, RGB3 rgb,
     const int nring = 16;
     int nseg = (int)fmin(64.0, fmax(24.0, r_out * 0.5));
 
-    dl->AddCircleFilled(c, r_in, rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, (int)peak_alpha)), 0);
+    dl->AddCircleFilled(c, r_in, IM_COL32(rgb.r, rgb.g, rgb.b, (int)peak_alpha), 0);
 
     dl->PrimReserve(nring*nseg*6, nring*nseg*4);
     for (int i=0; i<nring; i++)
     {
         double f0 = (double)i/nring, f1 = (double)(i+1)/nring;
         double ra = r_in + (r_out-r_in)*f0, rb = r_in + (r_out-r_in)*f1;
-        ImU32 ca = rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, (int)(peak_alpha*pow(1.0-f0, falloff))));
-        ImU32 cb = rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, (int)(peak_alpha*pow(1.0-f1, falloff))));
+        ImU32 ca = IM_COL32(rgb.r, rgb.g, rgb.b, (int)(peak_alpha*pow(1.0-f0, falloff)));
+        ImU32 cb = IM_COL32(rgb.r, rgb.g, rgb.b, (int)(peak_alpha*pow(1.0-f1, falloff)));
         for (int s=0; s<nseg; s++)
         {
             double t0 = s*(_pi*2.0/nseg), t1 = (s+1)*(_pi*2.0/nseg);
@@ -2619,7 +2617,7 @@ static void draw_flare(double flare, Color col, double vmag, const FlareDisc& di
             double h1 = flare_hash(k), h2 = flare_hash(k + 977), h3 = flare_hash(k + 3121);
             int a = (int)(30.0 * haze * (0.25 + 0.75 * h2));
             if (a < 1) continue;
-            ImU32 scol = rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, a));
+            ImU32 scol = IM_COL32(rgb.r, rgb.g, rgb.b, a);
             double ang = (k + (h3 - 0.5) * 1.7) * (_pi * 2.0 / nfine);
             draw_streak(ang, disc_px * 0.7, disc_px + corona_len * (0.18 + 0.82 * pow(h1, 1.8)),
                 0.6 + 1.2 * h2, scol);
@@ -2653,7 +2651,7 @@ static void draw_flare(double flare, Color col, double vmag, const FlareDisc& di
 
             int a = (int)(105.0 * weight * spike_str);
             if (a < 1) continue;
-            ImU32 fcol = rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, a));
+            ImU32 fcol = IM_COL32(rgb.r, rgb.g, rgb.b, a);
 
             // A little length variation so the corona does not look mechanically even.
             double vary = 0.78 + 0.22 * (double)((k * 7) % 5) / 4.0;
@@ -2753,7 +2751,7 @@ static void draw_corona(ImVec2 at, double sun_px, double obsc, double BV)
                         at.y + sin(theta) * radius + cos(theta) * halfwidth * side);
                     const int alpha = side == 0 ? int(opacity) : 0;
                     dl->PrimWriteVtx(vertex, uv,
-                        rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, alpha)));
+                        IM_COL32(rgb.r, rgb.g, rgb.b, alpha));
                 }
                 if (row == 0) continue;
                 const unsigned int previous = first + (row - 1) * 3;
@@ -2775,11 +2773,11 @@ static void draw_corona(ImVec2 at, double sun_px, double obsc, double BV)
     int bailyr = 255, bailyg = 62, bailyb = 40;
     int lbr = bailyr, lbg = bailyg, lbb = bailyb;
     float ringsz = r_in*1.02, steepness = 1.13;           // steepness must be more than 1 no matter what
-    // ImU32 fire = rgba_apply_redlight(IM_COL32(bailyr, bailyg, bailyb, (int)(210*strength)));
+    // ImU32 fire = IM_COL32(bailyr, bailyg, bailyb, (int)(210*strength));
     // dl->AddCircle(at, r_in*1.02, fire, 0, fmax(1.0, r_in*0.035));
     for (; ringsz > r_in; ringsz -= 0.5)
     {
-        ImU32 fire = rgba_apply_redlight(IM_COL32(lbr, lbg, lbb, (int)(210*strength)));
+        ImU32 fire = IM_COL32(lbr, lbg, lbb, (int)(210*strength));
         dl->AddCircle(at, ringsz, fire, 0);
         // lbr starts out at 255 so don't try to increase it.
         lbg = std::min(255, (int)(lbg*steepness));
@@ -2797,7 +2795,7 @@ static void draw_corona(ImVec2 at, double sun_px, double obsc, double BV)
         ImVec2 bailyxy = ImVec2(at.x + cos(ang)*(r_in + reach*0.5), at.y + sin(ang)*(r_in + reach*0.5));
         for (; beadsz > 0.5; beadsz -= 0.5)
         {
-            dl->AddCircleFilled(bailyxy, beadsz, rgba_apply_redlight(IM_COL32(lbr, lbg, lbb, (int)(190*strength))), 0);
+            dl->AddCircleFilled(bailyxy, beadsz, IM_COL32(lbr, lbg, lbb, (int)(190*strength)), 0);
             // lbr starts out at 255 so don't try to increase it.
             lbg = std::min(255, (int)(lbg*steepness));
             lbb = std::min(255, (int)(lbb*steepness));
@@ -3068,7 +3066,7 @@ static double draw_galaxy(CelestialObject* cel, double appmag)
         dl->PushTexture((ImTextureID)(intptr_t)tex_id);
         dl->PrimReserve(nring * nvalid * 6, nring * nvalid * 4);
         int alpha_val = (int)fmin(255.0, fmax(0.0, peak));
-        ImU32 vcol = rgba_apply_redlight(IM_COL32(255, 255, 255, alpha_val));
+        ImU32 vcol = IM_COL32(255, 255, 255, alpha_val);
 
         for (int r = 0; r < nring; r++)
         {
@@ -3124,7 +3122,7 @@ static double draw_galaxy(CelestialObject* cel, double appmag)
                 lattice[r * nseg + s] = (unsigned char)fmin(255.0, fmax(0.0, v));
             }
         }
-        #define galaxy_vtx_col(rho, sigma) rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, lattice[(rho)*nseg + (sigma)]))
+        #define galaxy_vtx_col(rho, sigma) IM_COL32(rgb.r, rgb.g, rgb.b, lattice[(rho)*nseg + (sigma)])
 
         dl->PrimReserve(nring * nvalid * 6, nring * nvalid * 4);
         for (int r = 0; r < nring; r++)
@@ -3277,8 +3275,8 @@ static ImU32 comet_vtx(int r, int g, int b, double value)
         b += (int)((255 - b) * w);
     }
 
-    return rgba_apply_redlight(Color::black_to_transparent(
-        IM_COL32((int)(r*value), (int)(g*value), (int)(b*value), 255)));
+    return Color::black_to_transparent(
+        IM_COL32((int)(r*value), (int)(g*value), (int)(b*value), 255));
 }
 
 // Surface brightness down the axis of the tail, t running from the head to the tip. Steep, and it
@@ -3845,7 +3843,7 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
             {
                 double sel_r = fmax(cels[i]->drawnxmax - cels[i]->drawnxmin, cels[i]->drawnymax - cels[i]->drawnymin) * 0.5 + 2;
                 ImGui::GetBackgroundDrawList()->AddCircle(xycoord, sel_r,
-                    rgba_apply_redlight(global_style.selected_color), 0, 2);
+                    global_style.selected_color, 0, 2);
             }
             goto labels_step;
         }
@@ -3866,12 +3864,12 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
             cels[i]->location.local_position, light->location.local_position) < cels[i]->volumetric_mean_radius;
 
         ImU32 satcol = (i == selected)
-            ? rgba_apply_redlight(global_style.selected_color)
+            ? global_style.selected_color
             : (in_shadow
-                ? rgba_apply_redlight(IM_COL32(128,  96,  64, 255))
+                ? IM_COL32(128,  96,  64, 255)
                 : (whtbkgd
-                    ? rgba_apply_redlight(IM_COL32(  0,   0,   0, 255))
-                    : rgba_apply_redlight(IM_COL32(255, 255, 255, 255))));
+                    ? IM_COL32(  0,   0,   0, 255)
+                    : IM_COL32(255, 255, 255, 255)));
 
         if (show_labels || lbl_localsys || show_consln || show_grid)
         {
@@ -3936,7 +3934,7 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
                 : Color::color_from_planet(appmag, cel, planet_bv_correction);
             const RGB3 rgb = Color::rgb_from_color(color, -1);
             ImGui::GetBackgroundDrawList()->AddCircleFilled(xycoord, bloomrad,
-                rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255)));
+                IM_COL32(rgb.r, rgb.g, rgb.b, 255));
             cel->drawnxmin = cel->drawnx - bloomrad;
             cel->drawnxmax = cel->drawnx + bloomrad;
             cel->drawnymin = cel->drawny - bloomrad;
@@ -3959,7 +3957,7 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         if (selected == i)
         {
             xycoord = ImVec2(cels[i]->drawnx, cels[i]->drawny);
-            ImGui::GetBackgroundDrawList()->AddCircle(xycoord, bloomrad+2, rgba_apply_redlight(global_style.selected_color), 0, 2);
+            ImGui::GetBackgroundDrawList()->AddCircle(xycoord, bloomrad+2, global_style.selected_color, 0, 2);
         }
     }
     else
@@ -4064,7 +4062,7 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
     if (selected == i && cels[1])
     {
         xycoord = ImVec2(cels[i]->drawnx, cels[i]->drawny);
-        ImGui::GetBackgroundDrawList()->AddCircle(xycoord, bloomrad+2, rgba_apply_redlight(global_style.selected_color), 0, 2);
+        ImGui::GetBackgroundDrawList()->AddCircle(xycoord, bloomrad+2, global_style.selected_color, 0, 2);
     }
 
 
@@ -4242,8 +4240,8 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         }
         #else
         ImGui::GetBackgroundDrawList()->AddText(font, lfontsz, ImVec2(cels[i]->drawnx - sz.x/2, dy),
-            rgba_apply_redlight(Color::ensure_wcag_contrast(
-                label_selected ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true)),
+            Color::ensure_wcag_contrast(
+                label_selected ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true),
             dispname);
         #endif
         cels[i]->label_shown = true;
@@ -4342,7 +4340,7 @@ void draw_galaxy_band()
         {
             alpha = 255;
         }
-        ImU32 vcol = rgba_apply_redlight(IM_COL32(255, 255, 255, alpha));
+        ImU32 vcol = IM_COL32(255, 255, 255, alpha);
 
         for (int i = 0; i <= N_lon; i++)
         {
@@ -4367,7 +4365,7 @@ void draw_galaxy_band()
                 double atm_yellowing = Color::compute_atmospheric_yellowing(atm_pressure, zenith_rad);
                 Color ycol = Color::color_from_magnitude_indices(0, -bv_correction + atm_yellowing);
                 RGB3 yrgb = Color::rgb_from_color(ycol, -1);
-                vtx.col = rgba_apply_redlight(IM_COL32(yrgb.r, yrgb.g, yrgb.b, alpha));
+                vtx.col = IM_COL32(yrgb.r, yrgb.g, yrgb.b, alpha);
             }
             else
             {
@@ -4665,7 +4663,7 @@ void draw_objects()
             : Color::color_from_magnitude_indices(fmin(vmag_cache[i] + 5, -4), cels[i]->BV_color);
         RGB3 rgb = Color::rgb_from_color(col, 1);
         if (whtbkgd) rgb.invert_luminance();
-        ImU32 imcol = (i==selected) ? rgba_apply_redlight(global_style.selected_orbit_color) : rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 64));
+        ImU32 imcol = (i==selected) ? global_style.selected_orbit_color : IM_COL32(rgb.r, rgb.g, rgb.b, 64);
         CelestialLocation was = cels[i]->location;
         bool is_star = (cels[i]->typeclass() == class_star),
             is_moon = (cels[i]->typeclass() == class_moon),
@@ -4934,9 +4932,9 @@ void draw_system_view()
                     const ImVec2 center((int)object->drawnx, (int)object->drawny);
                     const float height = std::clamp(float(radius * .55), 5.0f, 12.0f);
                     const float width = height * .7f;
-                    const ImU32 frame = rgba_apply_redlight(IM_COL32(224, 254, 245, 255));
-                    const ImU32 border = rgba_apply_redlight(IM_COL32(0, 24, 16, 255));
-                    const ImU32 sand = rgba_apply_redlight(IM_COL32(255, 192, 110, 255));
+                    const ImU32 frame = IM_COL32(224, 254, 245, 255);
+                    const ImU32 border = IM_COL32(0, 24, 16, 255);
+                    const ImU32 sand = IM_COL32(255, 192, 110, 255);
                     // draw->AddCircleFilled(center, height + 3, IM_COL32(0, 0, 0, 210));
                     for (float sign : {-1.0f, 1.0f})
                     {
@@ -4970,8 +4968,8 @@ void draw_system_view()
         object->drawnymin = position.y - radius;
         object->drawnymax = position.y + radius;
         object->onscreen = true;
-        const ImU32 outline = rgba_apply_redlight(global_style.objlbl_color);
-        draw->AddCircleFilled(position, radius, rgba_apply_redlight(IM_COL32(96, 96, 96, 255)));
+        const ImU32 outline = global_style.objlbl_color;
+        draw->AddCircleFilled(position, radius, IM_COL32(96, 96, 96, 255));
         draw->AddCircle(position, radius, outline);
         const ImVec2 text = ImGui::CalcTextSize("?");
         draw->AddText(ImVec2(fmax(text.x * 0.5 + 2.0, position.x) - text.x * 0.5,
@@ -5063,7 +5061,7 @@ void draw_system_view()
             int y2 = s->drawny + sdrad * 0.7;
 
             ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(x1*curscale,y1), ImVec2(x2*curscale,y2),
-                rgba_apply_redlight(IM_COL32(0, 255, 192, 32)));
+                IM_COL32(0, 255, 192, 32));
         }
 
         // actual draw with scaling applied
@@ -5075,7 +5073,7 @@ void draw_system_view()
         }
         if (selected == s->seqno)
         {
-            ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(s->drawnx, s->drawny), sdrad+2, rgba_apply_redlight(global_style.selected_color), 0, 2);
+            ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(s->drawnx, s->drawny), sdrad+2, global_style.selected_color, 0, 2);
         }
         cursor = s->drawnx + sdrad + padding*curscale;
         if (lbl_localsys)
@@ -5101,8 +5099,8 @@ void draw_system_view()
 
             #else
             ImGui::GetBackgroundDrawList()->AddText(font, lfontsz, ImVec2(fmax(0, s->drawnx - lsz.x/2), dy),
-                rgba_apply_redlight(Color::ensure_wcag_contrast(
-                    (s->seqno == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true)),
+                Color::ensure_wcag_contrast(
+                    (s->seqno == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true),
                 dispname);
             #endif
         }
@@ -5128,7 +5126,7 @@ void draw_system_view()
             }
             if (selected == p->seqno)
             {
-                ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(p->drawnx, p->drawny), pdrad+2, rgba_apply_redlight(global_style.selected_color), 0, 2);
+                ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(p->drawnx, p->drawny), pdrad+2, global_style.selected_color, 0, 2);
             }
             cursor = p->drawnx + pdradr + padding * curscale;
             // std::cout << "Draw " << p->name << " at " << p->drawnx << "," << p->drawny << std::endl;
@@ -5165,8 +5163,8 @@ void draw_system_view()
 
                 #else
                 ImGui::GetBackgroundDrawList()->AddText(font, lfontsz, ImVec2(p->drawnx - lsz.x/2, dy),
-                    rgba_apply_redlight(Color::ensure_wcag_contrast(
-                        (p->seqno == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true)),
+                    Color::ensure_wcag_contrast(
+                        (p->seqno == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true),
                     dispname);
                 #endif
             }
@@ -5246,15 +5244,15 @@ void draw_system_view()
                     labels2draw.push_back(llbl);
                     #else
                     ImGui::GetBackgroundDrawList()->AddText(global_font, global_font_size, ImVec2(m->drawnx - lsz.x/2, dy),
-                        rgba_apply_redlight(Color::ensure_wcag_contrast(
-                            (i == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true)),
+                        Color::ensure_wcag_contrast(
+                            (i == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true),
                         dispname);
                     #endif
                 }
             }
 
             csel = cels[selected];
-            ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(csel->drawnx, csel->drawny), selrad+2, rgba_apply_redlight(global_style.selected_color), 0, 2);
+            ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(csel->drawnx, csel->drawny), selrad+2, global_style.selected_color, 0, 2);
         }
     }
 }
@@ -5303,7 +5301,7 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
     {
         Color objcol = Color::color_from_star(0, (Star*)obj, obj->BV_color);
         objcol.normalize(255);
-        ImU32 obj32 = rgba_apply_redlight(IM_COL32((int)objcol.red, (int)objcol.green, (int)objcol.blue, 255));
+        ImU32 obj32 = IM_COL32((int)objcol.red, (int)objcol.green, (int)objcol.blue, 255);
         icon_draw->AddCircleFilled(objdxy, 11, icon_border);
         icon_draw->AddCircleFilled(objdxy, 10, obj32);
         double lstep = _pi / 9;
@@ -5325,7 +5323,7 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
         icon_draw->AddCircleFilled(objdxy, ico_sz + 1.5f, icon_border);
         if (view_mode == vm_bumpmap)
         {
-            icon_draw->AddCircleFilled(objdxy, ico_sz, rgba_apply_redlight(IM_COL32(204, 204, 204, 255)));
+            icon_draw->AddCircleFilled(objdxy, ico_sz, IM_COL32(204, 204, 204, 255));
             return;
         }
         spawn_texture_load(obj);
@@ -5357,7 +5355,7 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
                 dy = objdxy.y - y;
 
                 ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(dx,dy), ImVec2(dx+1,dy+1),
-                    rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255))
+                    IM_COL32(rgb.r, rgb.g, rgb.b, 255)
                     );
             }
         }
@@ -5369,10 +5367,10 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
         int i = obj->seqno;
 
         ImU32 satcol = (i == selected)
-            ? rgba_apply_redlight(global_style.selected_color)
+            ? global_style.selected_color
             : ((line_of_sight < cel->volumetric_mean_radius)
-                ? rgba_apply_redlight(IM_COL32(128,  96,  64, 255))
-                : rgba_apply_redlight(IM_COL32(255, 255, 255, 255)));
+                ? IM_COL32(128,  96,  64, 255)
+                : IM_COL32(255, 255, 255, 255));
 
         draw_satellite_icon(ImVec2(objdxy.x + 2, objdxy.y + 3), IM_COL32(0, 0, 0, 140));
         bloomrad = draw_satellite_icon(objdxy, satcol);
@@ -5381,7 +5379,7 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
         {
             dx = objdxy.x;
             dy = objdxy.y;
-            ImU32 col = rgba_apply_redlight((i == trackidx) ? IM_COL32(255, 255, 255, 64) : global_style.selected_color);
+            ImU32 col = (i == trackidx) ? IM_COL32(255, 255, 255, 64) : global_style.selected_color;
             ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx,0), ImVec2(dx,dy-ln_spc), col);
             ImGui::GetBackgroundDrawList()->AddLine(ImVec2(0,dy), ImVec2(dx-ln_spc-circ_sz,dy), col);
             ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx,dy+ln_spc), ImVec2(dx,dispcy*2), col);
@@ -5402,8 +5400,8 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
             labels2draw.push_back(llbl);
             #else
             ImGui::GetBackgroundDrawList()->AddText(global_font, global_font_size, ImVec2(obj->drawnx - sz.x/2, obj->drawny+bloomrad+1),
-                rgba_apply_redlight(Color::ensure_wcag_contrast(
-                    (i == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true)),
+                Color::ensure_wcag_contrast(
+                    (i == selected) ? global_style.selected_color : global_style.objlbl_color, whtbkgd, 4.5, -1, true),
                 dispname);
             #endif
         }
@@ -5429,10 +5427,10 @@ void sc_draw_object(CelestialObject *obj, CelestialObject *cel)
                 if (dx1 >= -1000 && dy1 >= 0)
                 {
                     satcol = (i == selected)
-                        ? rgba_apply_redlight(global_style.selected_color)
+                        ? global_style.selected_color
                         : (satsunlit
-                            ? rgba_apply_redlight(IM_COL32(128,  96,  64, 128))
-                            : rgba_apply_redlight(IM_COL32(255, 255, 255, 128)));
+                            ? IM_COL32(128,  96,  64, 128)
+                            : IM_COL32(255, 255, 255, 128));
 
                     dx2a = dx2;
                     if (dx2a < (dx1-dispcx)) dx2a += dispcx*2;
@@ -5545,7 +5543,7 @@ static void draw_sunclock_surface(CelestialObject *cel)
     sclk_in.daylight_tint[2] = daylight.blue;
 
     sclk_in.self_luminous = self_luminous;
-    sclk_in.redlight_mode = redlight_mode;
+    sclk_in.redlight_mode = false;
 
     if (dwh)
     {
@@ -5710,7 +5708,7 @@ static void draw_sunclock_surface(CelestialObject *cel)
                 }
 
                 ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(dx, dy), ImVec2(dx+step, dy+step),
-                    rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255)));
+                    IM_COL32(rgb.r, rgb.g, rgb.b, 255));
             }
         }
     }
@@ -5752,8 +5750,8 @@ void draw_view_title(float scene_offset)
     const std::string title = std::string(prefix) + object->name;
     const float top = view_title_top() - scene_offset;
     auto* draw = ImGui::GetBackgroundDrawList();
-    const ImU32 background = rgba_apply_redlight(whtbkgd ? IM_COL32_WHITE : IM_COL32_BLACK);
-    const ImU32 foreground = rgba_apply_redlight(whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE);
+    const ImU32 background = whtbkgd ? IM_COL32_WHITE : IM_COL32_BLACK;
+    const ImU32 foreground = whtbkgd ? IM_COL32_BLACK : IM_COL32_WHITE;
     if (view_mode == vm_system)
     {
         draw->AddRectFilled(ImVec2(0, top), ImVec2(ImGui::GetIO().DisplaySize.x, top + ImGui::GetFontSize() + 10), background);
@@ -5966,11 +5964,11 @@ void draw_sunclock(float scene_offset)
         while (dy < 0) dy += dispcy*2;
         while (dy >= dispcy*2) dy -= dispcy*2;
 
-        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx,0), ImVec2(dx,dy-ln_spc), rgba_apply_redlight(global_style.selected_color));
-        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(0,dy), ImVec2(dx-ln_spc,dy), rgba_apply_redlight(global_style.selected_color));
-        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx,dy+ln_spc), ImVec2(dx,dispcy*2), rgba_apply_redlight(global_style.selected_color));
-        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx+ln_spc,dy), ImVec2(dispcx*2,dy), rgba_apply_redlight(global_style.selected_color));
-        ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(dx,dy), circ_sz, rgba_apply_redlight(global_style.selected_color), 0, 2);
+        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx,0), ImVec2(dx,dy-ln_spc), global_style.selected_color);
+        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(0,dy), ImVec2(dx-ln_spc,dy), global_style.selected_color);
+        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx,dy+ln_spc), ImVec2(dx,dispcy*2), global_style.selected_color);
+        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(dx+ln_spc,dy), ImVec2(dispcx*2,dy), global_style.selected_color);
+        ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(dx,dy), circ_sz, global_style.selected_color, 0, 2);
     }
 
     if (show_sats && first_sat >= 0) for (i=first_sat; i<ncelobjs; i++)
@@ -6382,8 +6380,8 @@ static void draw_planetary_rain(Planet *p)
     int b_c = (int)(230 * is_day + 60 * (1.0 - is_day));
 
     const auto snow_light = cumulus_top_color(overhead_cloud_lighting);
-    const ImU32 snow_rgb = rgba_apply_redlight(IM_COL32(255 * snow_light[0],
-        255 * snow_light[1], 255 * snow_light[2], 255));
+    const ImU32 snow_rgb = IM_COL32(255 * snow_light[0],
+        255 * snow_light[1], 255 * snow_light[2], 255);
     const PressureHaze snow_haze = snow_fraction > 0 ? surface_pressure_haze(p) : PressureHaze{};
 
     // Precompute camera orientation matrix for linear world-to-camera rotation
@@ -6506,7 +6504,7 @@ static void draw_planetary_rain(Planet *p)
         int a_c = (int)std::clamp((42.0 + 75.0 * u0) * dist_fade, 12.0, 160.0);
         float line_w = (float)std::clamp(0.85 / (zc_head * 0.28), 0.6, 2.0);
 
-        ImU32 pcol = rgba_apply_redlight(IM_COL32(r_c, g_c, b_c, a_c));
+        ImU32 pcol = IM_COL32(r_c, g_c, b_c, a_c);
         ImVec2 p_head((float)sx_head, (float)sy_head);
         ImVec2 p_tail((float)sx_tail, (float)sy_tail);
 
@@ -6521,7 +6519,7 @@ static void draw_planetary_rain(Planet *p)
             int splash_alpha = (int)(std::clamp(130.0 * (1.0f - splash_prog) * dist_fade, 0.0, 130.0));
             if (splash_alpha > 5)
             {
-                ImU32 splash_col = rgba_apply_redlight(IM_COL32(r_c, g_c, b_c, splash_alpha));
+                ImU32 splash_col = IM_COL32(r_c, g_c, b_c, splash_alpha);
                 ImVec2 splash_radii(splash_r, splash_r * 0.35f);
                 ImGui::GetBackgroundDrawList()->AddEllipse(p_head, splash_radii, splash_col, 8, 1.0f);
             }
@@ -6536,10 +6534,10 @@ static void draw_planetary_rain(Planet *p)
         if (haze_y1 > haze_y0)
         {
             int haze_alpha = (int)(26.0 * (rain_intensity - 0.15) / 0.85);
-            ImU32 haze_col = rgba_apply_redlight(IM_COL32(
+            ImU32 haze_col = IM_COL32(
                 r_c * (1 - snow_fraction) + 255 * snow_light[0] * snow_fraction,
                 g_c * (1 - snow_fraction) + 255 * snow_light[1] * snow_fraction,
-                b_c * (1 - snow_fraction) + 255 * snow_light[2] * snow_fraction, haze_alpha));
+                b_c * (1 - snow_fraction) + 255 * snow_light[2] * snow_fraction, haze_alpha);
             ImGui::GetBackgroundDrawList()->AddRectFilled(
                 ImVec2(0, haze_y0), ImVec2((float)(dispcx * 2.0), haze_y1), haze_col);
         }
@@ -6655,8 +6653,8 @@ void draw_horizon()
             ? std::array<double, 3>{1, 1, 1} : haze.illumination_tint(source_tint);
         const auto lit_scenery_color = [&](double red, double green, double blue, int alpha)
         {
-            return rgba_apply_redlight(IM_COL32(red * incident_tint[0], green * incident_tint[1],
-                blue * incident_tint[2], alpha));
+            return IM_COL32(red * incident_tint[0], green * incident_tint[1],
+                blue * incident_tint[2], alpha);
         };
 
         Map *map = gaseous ? cel->cloud_map : cel->surf_map;
@@ -6771,8 +6769,8 @@ void draw_horizon()
         const auto ground_light = sampled_illumination(current_lighting, viewer_lat, viewer_lon);
         const auto surface_color_with_light = [&](const RGB3& sample, const std::array<double, 3>& light)
         {
-            return rgba_apply_redlight(IM_COL32(fmin(255, light[0] * sample.r),
-                fmin(255, light[1] * sample.g), fmin(255, light[2] * sample.b), 255));
+            return IM_COL32(fmin(255, light[0] * sample.r),
+                fmin(255, light[1] * sample.g), fmin(255, light[2] * sample.b), 255);
         };
         const auto lit_surface_color = [&](const RGB3& sample)
         {
@@ -7248,7 +7246,7 @@ void draw_horizon()
         double hz_fx = -1e9, hz_y = 1e9, hz_y1 = 1e9, hz_fy = 1e9;
         ImVec2 points[4];
         bool faded = !dragging && gaseous;
-        ImU32 terraincol = rgba_apply_redlight(IM_COL32(rgb.r, rgb.g, rgb.b, 255));
+        ImU32 terraincol = IM_COL32(rgb.r, rgb.g, rgb.b, 255);
         #if lavaworld_crust_fissures
         if (show_terrain)
         {
@@ -7257,7 +7255,7 @@ void draw_horizon()
                 int crust_r = (int)fmin(55.0, fmax(18.0, rgb.r * 0.22));
                 int crust_g = (int)fmin(42.0, fmax(14.0, rgb.g * 0.18));
                 int crust_b = (int)fmin(42.0, fmax(14.0, rgb.b * 0.18));
-                terraincol = rgba_apply_redlight(IM_COL32(crust_r, crust_g, crust_b, 255));
+                terraincol = IM_COL32(crust_r, crust_g, crust_b, 255);
             }
         }
         #endif
@@ -7294,7 +7292,7 @@ void draw_horizon()
             {
                 for (l=0; l<=fadelength; l++)
                 {
-                    ImU32 fadecol = rgba_apply_redlight(IM_COL32(fader + fademr*l, fadeg + fademg*l, rgb.b, fademult*l));
+                    ImU32 fadecol = IM_COL32(fader + fademr*l, fadeg + fademg*l, rgb.b, fademult*l);
                     points[0] = ImVec2(dispcx*2, hz_y1);
                     points[1] = ImVec2(0, hz_y);
                     points[2] = ImVec2(0, hz_y+2);
@@ -8017,8 +8015,8 @@ void draw_horizon()
                         double y_top = y_base - cur_h;
                         int shimmer_alpha = (int)(fmin(85.0, fmax(15.0, 52.0 * plume_var)));
 
-                        ImU32 col_base = rgba_apply_redlight(IM_COL32(255, 120, 25, shimmer_alpha));
-                        ImU32 col_top = rgba_apply_redlight(IM_COL32(230, 70, 10, 0));
+                        ImU32 col_base = IM_COL32(255, 120, 25, shimmer_alpha);
+                        ImU32 col_top = IM_COL32(230, 70, 10, 0);
 
                         ImGui::GetBackgroundDrawList()->AddRectFilledMultiColor(
                             ImVec2((float)ix, (float)y_top),
@@ -8058,7 +8056,7 @@ void draw_horizon()
                             double x_curr = rx_base + flutter;
 
                             int r_alpha = (int)(fmax(0.0, (1.0 - h_frac)) * (75.0 + 35.0 * sin(t_shim * 12.0 + ri)));
-                            ImU32 ribbon_col = rgba_apply_redlight(IM_COL32(255, 145, 40, r_alpha));
+                            ImU32 ribbon_col = IM_COL32(255, 145, 40, r_alpha);
 
                             ImVec2 p_curr((float)x_curr, (float)y_curr);
                             ImGui::GetBackgroundDrawList()->AddLine(p_prev, p_curr, ribbon_col, 1.8f);
@@ -8138,7 +8136,7 @@ void draw_horizon()
                 HorizonGroundHaze gpu_haze;
                 if (haze.active())
                 {
-                    const ImU32 airlight = rgba_apply_redlight(IM_COL32(haze.light[0], haze.light[1], haze.light[2], 255));
+                    const ImU32 airlight = IM_COL32(haze.light[0], haze.light[1], haze.light[2], 255);
                     const int shifts[] = {IM_COL32_R_SHIFT, IM_COL32_G_SHIFT, IM_COL32_B_SHIFT};
                     for (int channel = 0; channel < 3; ++channel)
                     {
@@ -9768,7 +9766,7 @@ void draw_horizon()
                                 }
                             }
 
-                            ImU32 w_col = pressure_haze_color(haze, rgba_apply_redlight(IM_COL32(cr, cg, cb, ca)), dist_m);
+                            ImU32 w_col = pressure_haze_color(haze, IM_COL32(cr, cg, cb, ca), dist_m);
                             float line_th = fmax(1.0f, (float)(1.5 / fmax(1.0, dist_m * 0.1)));
                             auto* waves = ImGui::GetBackgroundDrawList();
                             // Clip the stroke to the same pixel centers used for ground paint.
@@ -10002,15 +10000,15 @@ void draw_horizon()
                                     double pulse = 0.88 + 0.12 * sin(wave_t * 2.3 + fi * 0.9 + si * 0.35);
 
                                     // Incandescent outer margin (ember vermilion)
-                                    ImU32 col_outer = rgba_apply_redlight(IM_COL32((int)(210 * pulse), 45, 10, 165));
+                                    ImU32 col_outer = IM_COL32((int)(210 * pulse), 45, 10, 165);
                                     ImGui::GetBackgroundDrawList()->AddLine(p_prev, p_next, col_outer, base_w * 2.2f);
 
                                     // Molten lava stream (fiery orange)
-                                    ImU32 col_mid = rgba_apply_redlight(IM_COL32((int)(255 * pulse), (int)(125 * pulse), 20, 230));
+                                    ImU32 col_mid = IM_COL32((int)(255 * pulse), (int)(125 * pulse), 20, 230);
                                     ImGui::GetBackgroundDrawList()->AddLine(p_prev, p_next, col_mid, base_w * 1.3f);
 
                                     // White-hot golden incandescent core
-                                    ImU32 col_core = rgba_apply_redlight(IM_COL32(255, (int)(230 * pulse), (int)(140 * pulse), 255));
+                                    ImU32 col_core = IM_COL32(255, (int)(230 * pulse), (int)(140 * pulse), 255);
                                     ImGui::GetBackgroundDrawList()->AddLine(p_prev, p_next, col_core, base_w * 0.65f);
                                 }
 
@@ -10058,13 +10056,13 @@ void draw_horizon()
                                             float b_w = (float)fmax(0.7, fmin(6.5, 4.5 / sqrt(fmax(0.5, b_avg_depth))));
                                             double pulse = 0.88 + 0.12 * sin(wave_t * 2.3 + fi * 0.9 + bi * 0.4);
 
-                                            ImU32 col_outer = rgba_apply_redlight(IM_COL32((int)(195 * pulse), 40, 10, 140));
+                                            ImU32 col_outer = IM_COL32((int)(195 * pulse), 40, 10, 140);
                                             ImGui::GetBackgroundDrawList()->AddLine(b_prev, b_next, col_outer, b_w * 1.8f);
 
-                                            ImU32 col_mid = rgba_apply_redlight(IM_COL32((int)(255 * pulse), (int)(110 * pulse), 15, 210));
+                                            ImU32 col_mid = IM_COL32((int)(255 * pulse), (int)(110 * pulse), 15, 210);
                                             ImGui::GetBackgroundDrawList()->AddLine(b_prev, b_next, col_mid, b_w * 1.0f);
 
-                                            ImU32 col_core = rgba_apply_redlight(IM_COL32(255, (int)(220 * pulse), (int)(120 * pulse), 240));
+                                            ImU32 col_core = IM_COL32(255, (int)(220 * pulse), (int)(120 * pulse), 240);
                                             ImGui::GetBackgroundDrawList()->AddLine(b_prev, b_next, col_core, b_w * 0.5f);
                                         }
 
@@ -10079,8 +10077,8 @@ void draw_horizon()
                                     if (prev_valid)
                                     {
                                         float node_r = (float)fmax(1.2, fmin(5.5, 4.0 / sqrt(fmax(0.5, depth_prev))));
-                                        ImU32 node_outer = rgba_apply_redlight(IM_COL32(255, 110, 20, 180));
-                                        ImU32 node_inner = rgba_apply_redlight(IM_COL32(255, 235, 130, 240));
+                                        ImU32 node_outer = IM_COL32(255, 110, 20, 180);
+                                        ImU32 node_inner = IM_COL32(255, 235, 130, 240);
                                         ImGui::GetBackgroundDrawList()->AddCircleFilled(p_prev, node_r * 1.5f, node_outer);
                                         ImGui::GetBackgroundDrawList()->AddCircleFilled(p_prev, node_r * 0.7f, node_inner);
                                     }
@@ -10562,11 +10560,6 @@ void draw_horizon()
                     {
                         auto blocked = scenery_shadow_fraction(shadow_source.flux * sin(shadow_source.elevation),
                             shadow_source.color, total_light);
-                        if (redlight_mode)
-                        {
-                            const double attenuation = .2126 * blocked[0] + .7152 * blocked[1] + .0722 * blocked[2];
-                            blocked = {attenuation, attenuation, attenuation};
-                        }
                         const double visibility = std::clamp(pow(total_flux * 2.5e-11, 1.0 / 5.5), 0.0, 1.0);
                         const double shadow_strength = shadow_base_alpha / 255.0 * visibility
                             * std::min(1.0, shadow_source.elevation * 2.5) * scenery_light.shadow;
@@ -10694,7 +10687,7 @@ void draw_horizon()
                 plant_view.ambient = amb_light;
                 plant_view.incident_color = ImVec4(incident_tint[0], incident_tint[1], incident_tint[2], 1);
                 plant_view.airlight = ImVec4(haze.light[0] / 255.0f, haze.light[1] / 255.0f, haze.light[2] / 255.0f, 1);
-                plant_view.redlight = redlight_mode;
+                plant_view.redlight = false;
                 #if PLANT_CROWN_TEXTURES
                 plant_view.crown_textures = p && horizon_fast_path(202);
                 if (p) plant_view.crown_texture = p->crown_texture_parameters();
@@ -10715,7 +10708,7 @@ void draw_horizon()
                     {
                         haze.transmission(distance, 0), haze.transmission(distance, 1), haze.transmission(distance, 2)
                     };
-                    const ImU32 airlight = rgba_apply_redlight(IM_COL32(haze.light[0], haze.light[1], haze.light[2], 255));
+                    const ImU32 airlight = IM_COL32(haze.light[0], haze.light[1], haze.light[2], 255);
                     for (int vertex = first_vertex; vertex < scenery_draw_list->VtxBuffer.Size; ++vertex)
                     {
                         ImU32 &color = scenery_draw_list->VtxBuffer[vertex].col;
@@ -11155,8 +11148,8 @@ void draw_horizon()
                             {
                                 float rim_rx = (float)(rw * 0.46);
                                 float rim_ry = (float)fmax(1.0, rw * 0.10);
-                                ImU32 rim_outer = rgba_apply_redlight(IM_COL32(255, 105, 20, 160));
-                                ImU32 rim_inner = rgba_apply_redlight(IM_COL32(255, 230, 90, 210));
+                                ImU32 rim_outer = IM_COL32(255, 105, 20, 160);
+                                ImU32 rim_inner = IM_COL32(255, 230, 90, 210);
                                 ImGui::GetBackgroundDrawList()->AddEllipseFilled(
                                     ImVec2((float)rx, (float)ry),
                                     ImVec2(rim_rx, rim_ry),
@@ -11195,7 +11188,7 @@ void draw_horizon()
                 labels2draw.push_back(llbl);
             }
             #else
-            ImGui::GetBackgroundDrawList()->AddText(ImVec2(hz_dx[j], hz_dy[j]), rgba_apply_redlight(mkrcol), compass[i]);
+            ImGui::GetBackgroundDrawList()->AddText(ImVec2(hz_dx[j], hz_dy[j]), mkrcol, compass[i]);
             if (hzbrt >= 144) ImGui::GetBackgroundDrawList()->AddText(ImVec2(hz_dx[j]-1, hz_dy[j]), mkrcol, compass[i]);
             #endif
         }
@@ -11334,7 +11327,7 @@ void draw_horizon()
                         a_c = 235;
                     }
 
-                    ImU32 pcol = rgba_apply_redlight(IM_COL32(r_c, g_c, b_c, a_c));
+                    ImU32 pcol = IM_COL32(r_c, g_c, b_c, a_c);
                     ImVec2 p_head((float)sx_head, (float)sy_head);
                     ImVec2 p_tail((float)sx_tail, (float)sy_tail);
 
@@ -11343,7 +11336,7 @@ void draw_horizon()
 
                     if (p_type >= 7)
                     {
-                        ImU32 core_col = rgba_apply_redlight(IM_COL32(255, 255, 210, 255));
+                        ImU32 core_col = IM_COL32(255, 255, 210, 255);
                         ImGui::GetBackgroundDrawList()->AddCircleFilled(p_head, pt_sz * 0.40f, core_col);
                     }
 
@@ -11351,7 +11344,7 @@ void draw_horizon()
                     if (cur_y < y_ground + 0.35)
                     {
                         float spark_r = (float)fmax(0.8, fmin(4.5, 3.2 / (zc_rot * 0.35)));
-                        ImU32 spark_col = rgba_apply_redlight(IM_COL32(255, 175, 50, (int)(180 * (1.0 - (cur_y - y_ground) / 0.35))));
+                        ImU32 spark_col = IM_COL32(255, 175, 50, (int)(180 * (1.0 - (cur_y - y_ground) / 0.35)));
                         ImGui::GetBackgroundDrawList()->AddCircle(p_head, spark_r, spark_col, 8, 1.2f);
                     }
                 }
@@ -11472,7 +11465,7 @@ void draw_sky_gradient()
                 sky_rows[y] = {float(rr * a), float(gg * a), float(bb * a), float(a)};
                 sky_grad[y] = RGB3(color.r * a, color.g * a, color.b * a);
             }
-            queue_dithered_sky(sky_rows, redlight_mode);
+            queue_dithered_sky(sky_rows);
         }
     }
 }
@@ -11693,7 +11686,7 @@ void draw_cons_lines()
             }
 
             wrapped_line(ImVec2(dx1, dy1), ImVec2(dx2, dy2),
-                rgba_apply_redlight(Color::adjust_alpha(global_style.consline_color, 0.21)),
+                Color::adjust_alpha(global_style.consline_color, 0.21),
                 1, io);
         }
     }
@@ -11768,7 +11761,7 @@ void draw_cons_lines()
             labels2draw.push_back(label);
             #else
             ImGui::GetBackgroundDrawList()->AddText(label.font, label.fontsz, label.pos,
-                rgba_apply_redlight(label.color), label.text.c_str());
+                label.color, label.text.c_str());
             #endif
         }
     }
@@ -11804,7 +11797,7 @@ void draw_coordinate_axes()
         labels2draw.push_back(label);
         #else
         ImGui::GetBackgroundDrawList()->AddText(label.font, label.fontsz, label.pos,
-            rgba_apply_redlight(label.color), label.text.c_str());
+            label.color, label.text.c_str());
         #endif
     }
 }
@@ -11814,7 +11807,7 @@ void draw_cached_labels()
     for (const DrawLabel& llbl : labels2draw)
     {
         if (!label_on_screen(llbl.pos, label_size(llbl))) continue;
-        ImGui::GetBackgroundDrawList()->AddText(llbl.font, llbl.fontsz, llbl.pos, rgba_apply_redlight(llbl.color), llbl.text.c_str());
+        ImGui::GetBackgroundDrawList()->AddText(llbl.font, llbl.fontsz, llbl.pos, llbl.color, llbl.text.c_str());
     }
     labels2draw.clear();
 }
@@ -11830,9 +11823,9 @@ void draw_mouse_cursor(ImGuiIO& io, float scene_offset)
     circle_size = cursor_size / 2.5;
 
     ImU32 cc[3];
-    cc[0] = rgba_apply_redlight(Color::adjust_alpha(global_style.cursor_color1, 0.18));
-    cc[1] = rgba_apply_redlight(Color::adjust_alpha(global_style.cursor_color2, 0.17));
-    cc[2] = rgba_apply_redlight(Color::adjust_alpha(global_style.cursor_color3, 0.16));
+    cc[0] = Color::adjust_alpha(global_style.cursor_color1, 0.18);
+    cc[1] = Color::adjust_alpha(global_style.cursor_color2, 0.17);
+    cc[2] = Color::adjust_alpha(global_style.cursor_color3, 0.16);
 
     int i;
 
@@ -12017,8 +12010,8 @@ static void draw_lavaworld_rock_clouds(Planet *p)
             int ca = (int)(50 + 35 * under_lit);
 
             #if lavaworld_rock_cloud_complexity <= 2
-            ImU32 puff_col = rgba_apply_redlight(IM_COL32(cr, cg, cb, ca));
-            ImU32 puff_core_col = rgba_apply_redlight(IM_COL32((int)fmin(255.0, cr * 1.15), (int)fmin(255.0, cg * 1.15), cb, (int)(ca * 1.35)));
+            ImU32 puff_col = IM_COL32(cr, cg, cb, ca);
+            ImU32 puff_core_col = IM_COL32((int)fmin(255.0, cr * 1.15), (int)fmin(255.0, cg * 1.15), cb, (int)(ca * 1.35));
 
             ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(px, py), pr, puff_col, 32);
             ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(px, py), pr * 0.55f, puff_core_col, 32);
@@ -12030,7 +12023,7 @@ static void draw_lavaworld_rock_clouds(Planet *p)
                 double ofmax = (double)pi * inv_plex;
                 double lpr = pr * (1.0 - 0.44 * ofmax);
                 double rgmult = 1.0 + 0.15 * ofmax, amult = 1.0 + 0.35 * ofmax;
-                ImU32 puff_col = rgba_apply_redlight(IM_COL32((int)fmin(255.0, cr * rgmult), (int)fmin(255.0, cg * rgmult), cb, (int)(ca * amult)));
+                ImU32 puff_col = IM_COL32((int)fmin(255.0, cr * rgmult), (int)fmin(255.0, cg * rgmult), cb, (int)(ca * amult));
                 ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(px, py), lpr, puff_col, 32);
             }
             #endif
@@ -12197,7 +12190,7 @@ bool draw_cloudy_sky()
     in.light[0] = (float)lighting.daylight;
     in.light[1] = (float)lighting.body;
     in.light[2] = p->overcast ? 1.0f : 0.0f;
-    in.light[3] = redlight_mode ? 1.0f : 0.0f;
+    in.light[3] = 0;
 
     if (sun_obj && sun_obj->typeclass() == class_star)
     {

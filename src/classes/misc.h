@@ -232,7 +232,7 @@ struct DrawLabel
     ImFont *font;
     double fontsz = global_font_size;
     ImVec2 pos;
-    ImU32 color;                // DO NOT apply rgba_apply_redlight(); draw_cached_labels() does it for you and it's bad to apply redlight twice.
+    ImU32 color;                // Keep the original color through label caching and compositing.
     std::string text;
 };
 

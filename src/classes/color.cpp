@@ -302,7 +302,7 @@ Color Color::fire_from_unity_range(double input)
 
 RGB3 Color::rgb_from_color(Color c, double mult)
 {
-    return rgb_from_color(c, mult, global_inverse_gamma, redlight_mode);
+    return rgb_from_color(c, mult, global_inverse_gamma, false);
 }
 
 RGB3 Color::rgb_from_color(Color c, double mult, double inverse_gamma, bool apply_redlight)
@@ -630,7 +630,7 @@ ImVec4 rgba_apply_redlight(ImVec4 i)
     if (!redlight_mode) return i;
     float r = i.x, g = i.y, b = i.z, a = i.w;
     rgb_apply_redlight(&r, &g, &b);
-    return ImVec4(r, g, b, a);
+    return ImVec4(std::min(1.f, r), g, b, a);
 }
 
 void apply_default_style()
@@ -638,48 +638,48 @@ void apply_default_style()
     ImGuiStyle* style = &ImGui::GetStyle();
     ImVec4* colors = style->Colors;
 
-    // Lines without rgba_apply_redlight() added haven't been changed yet from ImGui defaults.
-    colors[ImGuiCol_Text]                   = redlight_mode ? ImVec4(0.90f, 0.05f, 0.00f, 1.00f) : global_style.text_color;
-    colors[ImGuiCol_TextDisabled]           = redlight_mode ? ImVec4(0.60f, 0.05f, 0.00f, 1.00f) : global_style.graytext_color;
-    colors[ImGuiCol_WindowBg]               = rgba_apply_redlight(global_style.window_bg_color);
-    colors[ImGuiCol_ChildBg]                = rgba_apply_redlight(global_style.input_bg_color);
-    colors[ImGuiCol_PopupBg]                = rgba_apply_redlight(global_style.window_bg_color);
-    colors[ImGuiCol_Border]                 = rgba_apply_redlight(global_style.border_color);
-    colors[ImGuiCol_BorderShadow]           = rgba_apply_redlight(global_style.border_shadow);
-    colors[ImGuiCol_FrameBg]                = rgba_apply_redlight(global_style.frame_bg_color);
-    colors[ImGuiCol_FrameBgHovered]         = rgba_apply_redlight(global_style.frame_bg_hover);
-    colors[ImGuiCol_FrameBgActive]          = rgba_apply_redlight(global_style.frame_bg_active);
-    colors[ImGuiCol_TitleBg]                = rgba_apply_redlight(global_style.title_bg_color);
-    colors[ImGuiCol_TitleBgActive]          = rgba_apply_redlight(global_style.title_bg_active);
-    colors[ImGuiCol_TitleBgCollapsed]       = rgba_apply_redlight(global_style.title_bg_collapsed);
-    colors[ImGuiCol_MenuBarBg]              = rgba_apply_redlight(global_style.menu_bg_color);
-    colors[ImGuiCol_ScrollbarBg]            = rgba_apply_redlight(global_style.scroll_bg_color);
-    colors[ImGuiCol_ScrollbarGrab]          = rgba_apply_redlight(global_style.scroll_grab_color);
-    colors[ImGuiCol_ScrollbarGrabHovered]   = rgba_apply_redlight(global_style.scroll_hov_color);
-    colors[ImGuiCol_ScrollbarGrabActive]    = rgba_apply_redlight(global_style.scroll_acv_color);
-    colors[ImGuiCol_CheckMark]              = rgba_apply_redlight(global_style.checkmark_color);
-    colors[ImGuiCol_SliderGrab]             = rgba_apply_redlight(global_style.slider_color);
-    colors[ImGuiCol_SliderGrabActive]       = rgba_apply_redlight(global_style.slider_acv_color);
-    colors[ImGuiCol_Button]                 = rgba_apply_redlight(global_style.button_color);
-    colors[ImGuiCol_ButtonHovered]          = rgba_apply_redlight(global_style.button_hov_color);
-    colors[ImGuiCol_ButtonActive]           = rgba_apply_redlight(global_style.button_acv_color);
+    // Keep source colors intact. The display filter runs after compositing.
+    colors[ImGuiCol_Text]                   = global_style.text_color;
+    colors[ImGuiCol_TextDisabled]           = global_style.graytext_color;
+    colors[ImGuiCol_WindowBg]               = global_style.window_bg_color;
+    colors[ImGuiCol_ChildBg]                = global_style.input_bg_color;
+    colors[ImGuiCol_PopupBg]                = global_style.window_bg_color;
+    colors[ImGuiCol_Border]                 = global_style.border_color;
+    colors[ImGuiCol_BorderShadow]           = global_style.border_shadow;
+    colors[ImGuiCol_FrameBg]                = global_style.frame_bg_color;
+    colors[ImGuiCol_FrameBgHovered]         = global_style.frame_bg_hover;
+    colors[ImGuiCol_FrameBgActive]          = global_style.frame_bg_active;
+    colors[ImGuiCol_TitleBg]                = global_style.title_bg_color;
+    colors[ImGuiCol_TitleBgActive]          = global_style.title_bg_active;
+    colors[ImGuiCol_TitleBgCollapsed]       = global_style.title_bg_collapsed;
+    colors[ImGuiCol_MenuBarBg]              = global_style.menu_bg_color;
+    colors[ImGuiCol_ScrollbarBg]            = global_style.scroll_bg_color;
+    colors[ImGuiCol_ScrollbarGrab]          = global_style.scroll_grab_color;
+    colors[ImGuiCol_ScrollbarGrabHovered]   = global_style.scroll_hov_color;
+    colors[ImGuiCol_ScrollbarGrabActive]    = global_style.scroll_acv_color;
+    colors[ImGuiCol_CheckMark]              = global_style.checkmark_color;
+    colors[ImGuiCol_SliderGrab]             = global_style.slider_color;
+    colors[ImGuiCol_SliderGrabActive]       = global_style.slider_acv_color;
+    colors[ImGuiCol_Button]                 = global_style.button_color;
+    colors[ImGuiCol_ButtonHovered]          = global_style.button_hov_color;
+    colors[ImGuiCol_ButtonActive]           = global_style.button_acv_color;
     colors[ImGuiCol_Header]                 = ImVec4(0.40f, 0.40f, 0.90f, 0.45f);
     colors[ImGuiCol_HeaderHovered]          = ImVec4(0.45f, 0.45f, 0.90f, 0.80f);
     colors[ImGuiCol_HeaderActive]           = ImVec4(0.53f, 0.53f, 0.87f, 0.80f);
-    colors[ImGuiCol_Separator]              = rgba_apply_redlight(global_style.sep_color);
-    colors[ImGuiCol_SeparatorHovered]       = rgba_apply_redlight(global_style.sep_color);
-    colors[ImGuiCol_SeparatorActive]        = rgba_apply_redlight(global_style.sep_color);
+    colors[ImGuiCol_Separator]              = global_style.sep_color;
+    colors[ImGuiCol_SeparatorHovered]       = global_style.sep_color;
+    colors[ImGuiCol_SeparatorActive]        = global_style.sep_color;
     colors[ImGuiCol_ResizeGrip]             = ImVec4(1.00f, 1.00f, 1.00f, 0.10f);
     colors[ImGuiCol_ResizeGripHovered]      = ImVec4(0.78f, 0.82f, 1.00f, 0.60f);
     colors[ImGuiCol_ResizeGripActive]       = ImVec4(0.78f, 0.82f, 1.00f, 0.90f);
-    colors[ImGuiCol_InputTextCursor]        = rgba_apply_redlight(global_style.text_cursor_color);
+    colors[ImGuiCol_InputTextCursor]        = global_style.text_cursor_color;
     colors[ImGuiCol_TabHovered]             = colors[ImGuiCol_HeaderHovered];
     colors[ImGuiCol_Tab]                    = colors[ImGuiCol_TitleBg];
     colors[ImGuiCol_TabSelected]            = colors[ImGuiCol_FrameBgActive];
     colors[ImGuiCol_TabSelectedOverline]    = colors[ImGuiCol_FrameBgHovered];
-    colors[ImGuiCol_TabDimmed]              = rgba_apply_redlight(global_style.grayed_color);
-    colors[ImGuiCol_TabDimmedSelected]      = rgba_apply_redlight(global_style.grayed_brighter_color);
-    colors[ImGuiCol_TabDimmedSelectedOverline] = rgba_apply_redlight(global_style.grayed_brighter_color);
+    colors[ImGuiCol_TabDimmed]              = global_style.grayed_color;
+    colors[ImGuiCol_TabDimmedSelected]      = global_style.grayed_brighter_color;
+    colors[ImGuiCol_TabDimmedSelectedOverline] = global_style.grayed_brighter_color;
     colors[ImGuiCol_PlotLines]              = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     colors[ImGuiCol_PlotLinesHovered]       = ImVec4(0.90f, 0.70f, 0.00f, 1.00f);
     colors[ImGuiCol_PlotHistogram]          = ImVec4(0.90f, 0.70f, 0.00f, 1.00f);

@@ -68,7 +68,7 @@ OBJS = $(IMGUI_OBJS)
 OBJS += $(addsuffix .o, $(addprefix $(OBJIGFD)/, $(basename $(notdir $(IGFD_SRC)))))
 OBJS += $(addsuffix .o, $(addprefix $(OBJINT)/, $(basename $(notdir $(CLASSES_SRC)))))
 OBJS += $(OBJINT)/fictionalstars_ui.o $(OBJINT)/globals.o $(OBJINT)/loaders.o $(OBJINT)/housekeeping.o $(OBJINT)/inputs.o \
-	$(OBJINT)/dialogs.o $(OBJINT)/visuals.o $(OBJINT)/gputex.o $(OBJINT)/sphere_impostor.o $(OBJINT)/sunclock_gpu.o $(OBJINT)/clouds_gpu.o $(OBJINT)/scenery_gpu.o $(OBJINT)/plantmesh_gpu.o $(OBJINT)/horizon_ground_gpu.o $(OBJINT)/horizon_terrain_gpu.o $(OBJINT)/horizon_mesh_gpu.o
+	$(OBJINT)/dialogs.o $(OBJINT)/visuals.o $(OBJINT)/gputex.o $(OBJINT)/display_filter.o $(OBJINT)/sphere_impostor.o $(OBJINT)/sunclock_gpu.o $(OBJINT)/clouds_gpu.o $(OBJINT)/scenery_gpu.o $(OBJINT)/plantmesh_gpu.o $(OBJINT)/horizon_ground_gpu.o $(OBJINT)/horizon_terrain_gpu.o $(OBJINT)/horizon_mesh_gpu.o
 
 TESTS = $(addprefix $(BIN)/, $(basename $(notdir $(TESTS_SRC))))
 OBJS += $(OBJINT)/windowidle.o
@@ -323,6 +323,9 @@ $(OBJINT)/windowidle.o: src/windowidle.cpp
 
 $(OBJINT)/gputex.o: src/gputex.cpp
 	$(CPP) src/gputex.cpp $(CPPFLAGS) -c -o $(OBJINT)/gputex.o
+
+$(OBJINT)/display_filter.o: src/display_filter.cpp
+	$(CPP) src/display_filter.cpp $(CPPFLAGS) -c -o $(OBJINT)/display_filter.o
 
 $(OBJINT)/sphere_impostor.o: src/sphere_impostor.cpp
 	$(CPP) src/sphere_impostor.cpp $(CPPFLAGS) -c -o $(OBJINT)/sphere_impostor.o

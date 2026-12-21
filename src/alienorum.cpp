@@ -559,7 +559,7 @@ int main (int argc, char** argv)
             ImGui::Render();
             glClearColor(0.03f, 0.04f, 0.08f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            scene_framebuffer.present(*ImGui::GetDrawData(), nullptr, 0, false, []() {});
             SDL_GL_SwapWindow(window);
             SDL_Delay(16);
             continue;
@@ -758,7 +758,7 @@ int main (int argc, char** argv)
 
             if (!cels[1]) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2((int)io.DisplaySize.x, (int)io.DisplaySize.y), IM_COL32(78, 137, 225, 255));
 
-            if (whtbkgd) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0), ImVec2(dispcx*2,dispcy*2), rgba_apply_redlight(IM_COL32(255,255,255,255)));
+            if (whtbkgd) ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0), ImVec2(dispcx*2,dispcy*2), IM_COL32(255,255,255,255));
             set_viewer_location_and_plane();
             compute_object_draw_coordinates();
             const float menu_offset = view_scene_offset();
@@ -910,8 +910,8 @@ int main (int argc, char** argv)
                 float ay = io.DisplaySize.y - txt_sz.y - 10.0f;
                 if (ax > 0 && ay > 0)
                 {
-                    ImU32 shadow_col = rgba_apply_redlight(IM_COL32(0, 0, 0, 71));
-                    ImU32 txt_col = rgba_apply_redlight(IM_COL32(200, 200, 200, 81));
+                    ImU32 shadow_col = IM_COL32(0, 0, 0, 71);
+                    ImU32 txt_col = IM_COL32(200, 200, 200, 81);
                     ImGui::GetBackgroundDrawList()->AddText(ImVec2(ax + 1, ay + 1), shadow_col, attr_text);
                     ImGui::GetBackgroundDrawList()->AddText(ImVec2(ax, ay), txt_col, attr_text);
                 }
@@ -1418,12 +1418,12 @@ int main (int argc, char** argv)
         alienorum::save_layout_text(layout_path, std::string(text, size));
     }
     alienorum::layout_writer().finish();
+    scene_framebuffer.release();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
 
     glDeleteTextures(1, &loading_backdrop);
-    scene_framebuffer.release();
     SDL_GL_DeleteContext(gl_context);
     SDL_DestroyWindow(window);
     // A stalled audio worker retains SDL ownership until process exit.

@@ -16492,3 +16492,91 @@ TEST_F(RenderingRegressionTest, SystemPlanetReceivesShadowsFromRingsBeyondThreeR
         if (wide_ring[i] < short_ring[i]) ++darker;
     EXPECT_GT(darker, 10);
 }
+
+TEST_F(RenderingRegressionTest, RedLightFiltersHoveredSelectedAndFocusedControlsExactlyOnce)
+{
+    ImVec2 pointer(-100, -100);
+    auto* world = make_planet(make_star());
+    world->looked_for_maps = true;
+    world->surf_map = new SceneryTestMap();
+    world->drawnx = 171;
+    world->drawny = 54;
+    world->location.local_position = world->tmprel = Point(0, .12 * AU, AU);
+    set(view_mode, vm_system);
+    set(redlight_mode, false);
+    set(ImGui::GetStyle(), ImGui::GetStyle());
+    apply_default_style();
+    SceneFramebuffer target;
+    ASSERT_TRUE(target.prepare(render_width, render_height));
+    const auto pixels = [&]()
+    {
+        std::vector<unsigned char> rgba(render_width * render_height * 4);
+        glReadPixels(0, 0, render_width, render_height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        EXPECT_EQ(glGetError(), static_cast<unsigned>(GL_NO_ERROR));
+        return rgba;
+    };
+    // Keep the window active across frames for ImGui's mouse hit testing.
+    ImGui::EndFrame();
+    const auto frame = [&](bool clean, int offset)
+    {
+        ImGui::GetIO().AddMousePosEvent(pointer.x, pointer.y);
+        ImGui::NewFrame();
+        auto* scene = ImGui::GetBackgroundDrawList();
+        scene->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, IM_COL32(21, 120, 90, 255));
+        impostor_begin_frame();
+        EXPECT_GT(draw_sphere_gpu(world, 16), 0);
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(150, 100));
+        ImGui::Begin("Red light controls", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Selectable("Selected", true, 0, ImVec2(120, 20));
+        ImGui::Selectable("Hovered", false, 0, ImVec2(120, 20));
+        auto lo = ImGui::GetItemRectMin();
+        auto hi = ImGui::GetItemRectMax();
+        pointer = ImVec2((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
+        const bool hovered = ImGui::IsItemHovered();
+        if (!hovered && ImGui::GetIO().MousePos.x >= 0)
+            ADD_FAILURE() << ImGui::GetIO().MousePos.x << "," << ImGui::GetIO().MousePos.y
+                          << " target " << pointer.x << "," << pointer.y << " window " << ImGui::IsWindowHovered();
+        ImGui::GetWindowDrawList()->AddRect(ImVec2(8, 64), ImVec2(130, 85),
+            ImGui::GetColorU32(ImGuiCol_NavCursor), 0, 0, 2);
+        ImGui::End();
+        ImGui::Render();
+        glViewport(0, 0, render_width, render_height);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        std::vector<unsigned char> captured;
+        target.present(*ImGui::GetDrawData(), scene, offset, clean, [&]() { captured = pixels(); });
+        const auto displayed = pixels();
+        return std::make_tuple(hovered, captured, displayed);
+    };
+    const auto check = [](const auto& original, const auto& filtered)
+    {
+        ASSERT_EQ(original.size(), filtered.size());
+        for (size_t i = 0; i < original.size(); i += 4)
+        {
+            ASSERT_NEAR(filtered[i], std::min(255., original[i] + .5 * original[i+1] + .3 * original[i+2]), 1) << i;
+            ASSERT_NEAR(filtered[i+1], original[i+1] / 3., 1) << i;
+            ASSERT_NEAR(filtered[i+2], original[i+2] / 3., 1) << i;
+            ASSERT_EQ(filtered[i+3], original[i+3]);
+        }
+    };
+    frame(false, 0);
+    for (int offset : {0, 7})
+    for (bool clean : {false, true})
+    {
+        redlight_mode = false;
+        apply_default_style();
+        const auto normal = frame(clean, offset);
+        EXPECT_TRUE(std::get<0>(normal));
+        redlight_mode = true;
+        apply_default_style();
+        const auto red = frame(clean, offset);
+        EXPECT_TRUE(std::get<0>(red));
+        check(std::get<1>(normal), std::get<1>(red));
+        check(std::get<2>(normal), std::get<2>(red));
+        if (clean) EXPECT_NE(std::get<1>(red), std::get<2>(red));
+        else EXPECT_TRUE(std::get<1>(red) == std::get<2>(red));
+    }
+    ImGui::NewFrame();
+    target.release();
+}

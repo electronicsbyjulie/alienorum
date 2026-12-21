@@ -114,6 +114,7 @@ add_executable(alienorum
 	src/housekeeping.cpp
 	src/inputs.cpp
 	src/loaders.cpp
+	src/display_filter.cpp
 	src/sphere_impostor.cpp
 	src/sunclock_gpu.cpp
 	src/scenery_gpu.cpp
