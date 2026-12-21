@@ -6527,3 +6527,39 @@ TEST_F(PlanetClassificationEvidenceTest, ScenarioSwitchRestoresPhysicsAndDiscard
     }
     EXPECT_TRUE(switched_structure);
 }
+
+TEST_F(PlanetClassificationEvidenceTest, ScenarioScreenRetainsFullClimateAndWaterResults)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    world->type = rocky;
+    host->disk_inner_edge_sma = 4 * AU;
+    for (bool impacts : {false, true})
+    {
+        host->has_disk = impacts;
+        for (double distance : {.3, 1., 20.})
+        {
+            SCOPED_TRACE(distance);
+            world->orbit->semimajor_axis = distance * AU;
+            auto inventory = CosmicShore::default_inventory(*host, *world);
+            inventory.cloud_fraction = impacts ? .8 : .5;
+            const auto full = CosmicShore::estimate_atmosphere(*host, *world, inventory);
+            const auto screen = CosmicShore::estimate_atmosphere(*host, *world, inventory,
+                CosmicShore::Diagnostics::scenario_screen);
+            ASSERT_TRUE(full.valid && screen.valid);
+            EXPECT_EQ(full.pressure, screen.pressure);
+            EXPECT_EQ(full.co2_moles, screen.co2_moles);
+            EXPECT_EQ(full.water_moles, screen.water_moles);
+            EXPECT_EQ(full.nitrogen_moles, screen.nitrogen_moles);
+            EXPECT_EQ(full.diagnostics.at("climate_proxy_k"), screen.diagnostics.at("climate_proxy_k"));
+            EXPECT_EQ(full.diagnostics.at("impacts").at("active"), impacts);
+            EXPECT_TRUE(full.diagnostics.contains("irradiation_history"));
+            EXPECT_FALSE(screen.diagnostics.contains("irradiation_history"));
+            const auto surface = CosmicShore::estimate_surface_water(*world, full.diagnostics);
+            const auto candidate = CosmicShore::estimate_surface_water(*world, screen.diagnostics);
+            ASSERT_TRUE(surface.valid && candidate.valid);
+            EXPECT_EQ(surface.level, candidate.level);
+            EXPECT_EQ(surface.diagnostics, candidate.diagnostics);
+        }
+    }
+}

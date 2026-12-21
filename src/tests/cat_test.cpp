@@ -16,6 +16,7 @@
 #include "../classes/cons.h"
 #include "../classes/sscimport.h"
 #include "../classes/shore.h"
+#include "../classes/planetinference.h"
 #include "../classes/exoplanetstatus.h"
 #include "../classes/objectsearch.h"
 #include "../loaders.h"
@@ -8164,4 +8165,52 @@ TEST_F(StellarRotationTest, ImportingACompanionOrbitPreservesExistingMeasuredTem
     EXPECT_DOUBLE_EQ(secondary->temperature, 950);
     EXPECT_DOUBLE_EQ(primary->temperature, 2510);
     EXPECT_STREQ(secondary->spectral_type, "T6");
+}
+
+TEST_F(CatalogParsingTest, StartupRetainsCatalogInputsUntilFirstTextureRequest)
+{
+    Star::load_main_seq_dat();
+    auto* host = make_star("Survey");
+    host->has_disk = true;
+    host->disk_heliocen_inclination = 50 * fiftyseventh;
+    ExoRow row;
+    row.hostname = "Survey";
+    row.pl_name = "Survey b";
+    row.pl_msinie = 3;
+    row.pl_bmassprov = "Msini";
+    row.pl_orbper = 367;
+    row.pl_orbsmax = 1;
+    row.pl_orbeccen = .02;
+    TestCatalogReader reader;
+    std::map<int, std::vector<int>> planets;
+    unsigned count = 0;
+    {
+        const ScopedDeferredPlanetEnvironments defer;
+        ASSERT_TRUE(reader.add_exoplanet_from_row(row, host, planets, count));
+        reader.apply_exoplanet_names(planets);
+    }
+    auto* world = static_cast<Planet*>(cels[planets.at(host->seqno).front()]);
+    EXPECT_NEAR(world->mass / earth_mass, 3 / sin(50 * fiftyseventh), .001);
+    EXPECT_TRUE(world->environment_pending);
+    EXPECT_FALSE(world->classification_evidence.contains("joint_inference"));
+    EXPECT_FALSE(world->surface_water_model.is_object());
+    EXPECT_TRUE(!world->atm || !world->atm->pressure_model.contains("inventory"));
+    const auto saved = world->to_json();
+    EXPECT_TRUE(saved.value("environment_pending", false));
+    Planet restored;
+    ASSERT_TRUE(restored.from_json(saved));
+    EXPECT_TRUE(restored.environment_pending);
+    EXPECT_FALSE(restored.preserve_loaded_parameters);
+    world->ignore_map_files = true;
+    world->fictitious_map_height = 32;
+    world->ring_status_known = true;
+    load_textures(world);
+    wait_for_texture_tasks();
+    EXPECT_FALSE(world->environment_pending);
+    ASSERT_TRUE(world->get_day_map() && world->get_day_map()->is_complete());
+    ASSERT_TRUE(world->classification_evidence.contains("joint_inference"));
+    const auto fit = world->classification_evidence.at("joint_inference");
+    EXPECT_EQ(fit.at("representative").at("mass_g"), world->mass);
+    world->ensure_environment();
+    EXPECT_EQ(world->classification_evidence.at("joint_inference"), fit);
 }

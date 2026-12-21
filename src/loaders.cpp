@@ -2,6 +2,7 @@
 #include "catalog_lock_trace.h"
 #include "performance_options.h"
 #include "classes/cloudclimate.h"
+#include "classes/planetinference.h"
 #include "classes/texturegeneration.h"
 #include "background_file.h"
 #include "universe_load_progress.h"
@@ -338,6 +339,7 @@ TextureGenerationOptions alienorum::texture_generation_options(const CelestialOb
 void spawn_texture_load(CelestialObject *cel)
 {
     if (!cel || cel->looked_for_maps || abort_load.load()) return;
+    if (cel->typeclass() == class_planet) static_cast<Planet*>(cel)->ensure_environment();
     cel->looked_for_maps = true;            // Prevent spawning infinite threads and crashing the system.
     try
     {
@@ -393,6 +395,7 @@ static void complete_ring_textures(CelestialObject* cel)
 
 void load_textures(CelestialObject* cel)
 {
+    if (cel->typeclass() == class_planet) static_cast<Planet*>(cel)->ensure_environment();
     const ScopedTextureGenerationOptions generation(cel);
     bool calibrated_bump_loaded = false;
     if ((cel->typeclass() == class_planet || cel->typeclass() == class_moon)
@@ -1515,6 +1518,7 @@ void load_catalogs()
     if (!noexo)
     {
         cout << "Reading exoplanets..." << endl << flush;
+        const ScopedDeferredPlanetEnvironments defer_environments;
         int nexo = cr.load_exoplanets_from_tap();
         if (!nexo) nexo = cr.read_exoplanets_catalog(cels, MAX_CELOBJS);
         if (nexo) have_exo = true;

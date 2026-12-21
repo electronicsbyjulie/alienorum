@@ -400,6 +400,14 @@ static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation,
         {.09, 1, inventory.age_gyr, 1, 1, .5, 2, .2}
     };
     const int history_count = std::size(histories);
+    const auto prepare_solid = [&](Planet& candidate, const Branch& branch)
+    {
+        geometry(candidate, p);
+        candidate.BV_color = reference.BV_color;
+        candidate.mass = branch.mass;
+        candidate.volumetric_mean_radius = branch.radius;
+        candidate.type = rocky;
+    };
     // Marginalize structural uncertainties cheaply. Run a full coupled atmosphere/water
     // calculation only for the representative structure of each volatile branch.
     for (int w = 0; w < water_count; ++w)
@@ -408,10 +416,40 @@ static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation,
         // For dry and water-rich end members integrate their prior mass at
         // the central climate, without counting it as a more probable point.
         const bool central = w == 1;
+        // All climate histories for a given water fraction share one interior fit.
+        Branch structure;
+        structure.water = waters[w];
+        double sum = 0, best = -INFINITY;
+        std::vector<double> terms;
+        for (const auto& mass : masses)
+        {
+            for (double core : {.1, .33, .65})
+            {
+                // Zeng et al. 2016 (1512.08827), plus an explicit compressed-water
+                // specific-volume approximation. Broad model scatter covers extrapolation.
+                const double radius = (1.07 - .21 * core) * earth_radius * pow(mass.first / earth_mass, 1 / 3.7)
+                    * cbrt(1 + 1.7 * structure.water);
+                double weight = log(mass.second) + log(1 - gas_priors.at(mass.first))
+                    - .5 * pow((core - core_center) / .2, 2) - log(core_normalization);
+                if (observed_radius)
+                    weight += log_likelihood(radius / earth_radius, p.volumetric_mean_radius / earth_radius,
+                        p.radius_error_upper / earth_radius, p.radius_error_lower / earth_radius, .08 * radius / earth_radius);
+                terms.push_back(weight);
+                if (weight > best)
+                {
+                    best = weight;
+                    structure.mass = observed_mass || minimum_mass > 0 ? p.mass : mass.first;
+                    structure.radius = observed_radius ? p.volumetric_mean_radius
+                        : observed_mass || minimum_mass > 0 ? radius * pow(p.mass / mass.first, 1 / 3.7) : radius;
+                    structure.core = core;
+                }
+            }
+        }
+        for (double term : terms) sum += exp(term - best);
+        structure.log_weight = best + log(sum) + log(water_priors[w]);
         for (int g = 0; g < (central ? history_count : 1); ++g)
         {
-            Branch branch;
-            branch.water = waters[w];
+            Branch branch = structure;
             branch.inventory = inventory;
             branch.inventory.water_mass_fraction = branch.water;
             if (p.has_water_supplied && p.has_water == 0) branch.inventory.surface_water_share = 0;
@@ -424,47 +462,12 @@ static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation,
             branch.inventory.water_column_humidity *= history.humidity;
             branch.inventory.cloud_fraction = history.clouds;
             branch.inventory.surface_water_share = std::min(1., branch.inventory.surface_water_share * history.storage);
-            double sum = 0, best = -INFINITY;
-            std::vector<double> terms;
-            for (const auto& mass : masses)
-            {
-                for (double core : {.1, .33, .65})
-                {
-                    // Zeng et al. 2016 (1512.08827), plus an explicit compressed-water
-                    // specific-volume approximation. Broad model scatter covers extrapolation.
-                    const double radius = (1.07 - .21 * core) * earth_radius * pow(mass.first / earth_mass, 1 / 3.7)
-                        * cbrt(1 + 1.7 * branch.water);
-                    double weight = log(mass.second) + log(1 - gas_priors.at(mass.first))
-                        - .5 * pow((core - core_center) / .2, 2) - log(core_normalization);
-                    if (observed_radius)
-                        weight += log_likelihood(radius / earth_radius, p.volumetric_mean_radius / earth_radius,
-                            p.radius_error_upper / earth_radius, p.radius_error_lower / earth_radius, .08 * radius / earth_radius);
-                    terms.push_back(weight);
-                    if (weight > best)
-                    {
-                        best = weight;
-                        branch.mass = observed_mass || minimum_mass > 0 ? p.mass : mass.first;
-                        branch.radius = observed_radius ? p.volumetric_mean_radius
-                            : observed_mass || minimum_mass > 0 ? radius * pow(p.mass / mass.first, 1 / 3.7) : radius;
-                        branch.core = core;
-                    }
-                }
-            }
-            for (double term : terms) sum += exp(term - best);
-            branch.log_weight = best + log(sum)
-                + log(water_priors[w])
-                + (central ? log(history.weight) : 0);
+            branch.log_weight = structure.log_weight + (central ? log(history.weight) : 0);
             Planet candidate;
-            geometry(candidate, p);
-            candidate.BV_color = reference.BV_color;
-            candidate.mass = branch.mass;
-            candidate.volumetric_mean_radius = branch.radius;
-            candidate.type = rocky;
-            branch.atmosphere = CosmicShore::estimate_atmosphere(host, candidate, branch.inventory);
+            prepare_solid(candidate, branch);
+            branch.atmosphere = CosmicShore::estimate_atmosphere(host, candidate, branch.inventory,
+                CosmicShore::Diagnostics::scenario_screen);
             if (!branch.atmosphere.valid) continue;
-            branch.atmosphere.diagnostics["stellar_age"] = age;
-            branch.atmosphere.diagnostics["age_origin"] = host.fictional_origin.is_object() && host.fictional_origin.contains("age_gyr")
-                    ? "stellar_formation_scenario" : age.value("source", "stellar_age_estimate");
             branch.surface = CosmicShore::estimate_surface_water(candidate, branch.atmosphere.diagnostics);
             if (!branch.surface.valid) continue;
             branch.climate = branch.atmosphere.diagnostics.value("climate_proxy_k", 255 * pow(flux, .25));
@@ -612,8 +615,8 @@ static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation,
     const auto alternative = totals.find(choice);
     if (alternative != totals.end() && alternative->second > 0) winning = alternative;
     else if (!requested.empty()) return false;
-    const Branch* selected = nullptr;
-    for (const auto& branch : branches)
+    Branch* selected = nullptr;
+    for (auto& branch : branches)
         if (branch.category == winning->first && (!selected || branch.representative_weight > selected->representative_weight)) selected = &branch;
     json alternatives = json::array();
     for (const auto& total : totals)
@@ -631,6 +634,16 @@ static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation,
         reference.mass = selected->mass;
         reference.volumetric_mean_radius = selected->radius;
         reference.type = selected->type;
+    }
+    else
+    {
+        Planet candidate;
+        prepare_solid(candidate, *selected);
+        selected->atmosphere = CosmicShore::estimate_atmosphere(host, candidate, selected->inventory);
+        if (!selected->atmosphere.valid) return false;
+        selected->atmosphere.diagnostics["stellar_age"] = age;
+        selected->atmosphere.diagnostics["age_origin"] = host.fictional_origin.is_object() && host.fictional_origin.contains("age_gyr")
+            ? "stellar_formation_scenario" : age.value("source", "stellar_age_estimate");
     }
     json mixture = authored_composition(p) ? p.atm->comp->to_json()
         : selected->envelope > 0 ? json{{"H2", .85}, {"He", .145}, {"CH4", .005}} : composition(selected->atmosphere);

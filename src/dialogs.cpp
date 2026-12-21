@@ -1503,6 +1503,7 @@ namespace
             const double weight = option.value("conditional_probability", 0.);
             const auto* type = planet_type_label(static_cast<cel_obj_type>(option.value("class_code", -1)));
             if (!type || !(weight > 0 && weight <= 1)) continue;
+            if (weight >= .99) return {};
             const std::string category = option.value("category", "");
             std::string label = type;
             if (category == "dry_rock") label += " (dry)";
@@ -1705,6 +1706,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
 
         auto* object = i >= 0 ? cels[i] : nullptr;
         auto* planet = cls == class_planet || cls == class_moon ? static_cast<Planet*>(object) : nullptr;
+        if (planet) planet->ensure_environment();
         const auto* galaxy_object = cls == class_galaxy ? static_cast<const Galaxy*>(object) : nullptr;
         const bool fictional = fictional_body(object);
         const auto show = [&](ValueEvidence evidence, const char* format, auto... args)
@@ -2449,6 +2451,7 @@ void draw_objedit_window(ImGuiIO& io)
     }
 
     CelestialObject *cel = cels[editidx];
+    if (cel->typeclass() == class_planet) static_cast<Planet*>(cel)->ensure_environment();
     WaterCoverageEditor &water_editor = surface_editors[cel->seqno];
     Orbit *orb = cel->orbit;
     const auto structure_before = std::make_tuple(orb, orb ? orb->center : nullptr,

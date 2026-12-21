@@ -63,8 +63,9 @@ namespace alienorum
         static json input_state(Star& s, Planet& p, const AtmosphericInventory& inventory);
         static const json& envelope_scenario(Star& s, Planet& p, const AtmosphericInventory& inventory);
         static AtmosphericEstimate estimate_atmosphere(Star& s, Planet& p);
+        enum class Diagnostics { full, scenario_screen };
         static AtmosphericEstimate estimate_atmosphere(Star& s, Planet& p,
-            const AtmosphericInventory& inventory);
+            const AtmosphericInventory& inventory, Diagnostics detail = Diagnostics::full);
         static double radiative_temperature(Planet& p, double pressure_pa,
             const AtmosphereComposition* composition, bool nitrogen_frost = false,
             const AtmosphericInventory* inventory = nullptr);

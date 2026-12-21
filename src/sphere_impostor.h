@@ -92,6 +92,7 @@ namespace alienorum
         unsigned int ringx_map_texture;
         bool radial_color = false;
         bool radial_opacity = false;
+        double visible_outer_r = 0;  // Zero uses the full physical profile.
         ImU32 fallback_color;
         double incident_tint[3] = {1, 1, 1};
 

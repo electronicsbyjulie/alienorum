@@ -144,6 +144,8 @@ namespace alienorum
         json surface_geology = nullptr;
         bool raincheck = false;
 
+        bool environment_pending = false;
+        void ensure_environment();
         void setup_atm_ring_props(bool infer_rotation = false);
         void apply_cosmic_shoreline(bool refresh_inferred_rotation);
         void apply_cosmic_shoreline();

@@ -1218,6 +1218,15 @@ static bool disc_uses_refraction()
         && uses_rocky_map(cels[whereami]->type) && static_cast<Planet*>(cels[whereami])->get_surface_pressure();
 }
 
+static double visible_ring_radius(const Planet& planet, double equatorial_radius)
+{
+    if (view_mode != vm_system) return planet.ring_radius;
+    const double limit = 3 * equatorial_radius;
+    // Before opacity textures arrive, the fallback would fill an entirely hidden ring.
+    if (planet.ring_inner_radius >= limit) return 0;
+    return std::min(planet.ring_radius, limit);
+}
+
 int draw_sphere_gpu(CelestialObject* cel, double arad)
 {
     if (exclude_observing_object(cel)) return 0;
@@ -1496,6 +1505,8 @@ void draw_ring_gpu(CelestialObject* cel, double arad)
     RingImpostorInput in;
     in.cx = display_space.x; in.cy = display_space.y; in.cz = display_space.z;
     in.inner_r = R; in.outer_r = pl->ring_radius;
+    in.visible_outer_r = visible_ring_radius(*pl, R);
+    if (in.visible_outer_r <= R) return;
     in.normal[0] = normal.x; in.normal[1] = normal.y; in.normal[2] = normal.z;
     in.oblateness = cel->oblateness;
     in.ring_map_texture = gputex_for(cel->ring_map);
@@ -1635,6 +1646,7 @@ void reap_released_objects()
 int draw_sphere(CelestialObject* cel, double arad)
 {
     if (exclude_observing_object(cel)) return 0;
+    if (cel->typeclass() == class_planet) static_cast<Planet*>(cel)->ensure_environment();
     if (view_mode == vm_system) cel->tmprel = Point(AU, 0, 0);
     double d = cel->tmprel.magnitude(), horizon_angle, elevation = 0;
     cel_obj_class cls = cel->typeclass();
@@ -2212,7 +2224,7 @@ int draw_sphere(CelestialObject* cel, double arad)
     }
 
     // Rings
-    if ((cls == class_planet || cls == class_moon) && ((Planet*)cel)->ring_radius)
+    if ((cls == class_planet || cls == class_moon) && visible_ring_radius(*static_cast<Planet*>(cel), equatorial_radius) > 0)
     {
 #if ALIENORUM_GPU_SPHERES
         // Analytic ray/plane impostor, matching the disc's own GPU treatment -- see
@@ -2232,6 +2244,7 @@ int draw_sphere(CelestialObject* cel, double arad)
         l = 0;
         Point dust;
         Planet *pl = (Planet*)cel;
+        const double visible_outer = visible_ring_radius(*pl, equatorial_radius);
         double ringsize = pl->ring_radius - equatorial_radius, ringd;
         if (ringsize <= 0)
         {
@@ -2253,15 +2266,15 @@ int draw_sphere(CelestialObject* cel, double arad)
         // 2px along the outer circumference. arad is a slope (~tan(angular_radius)*zoom), not
         // a pixel count -- dispcx converts it to one, same as the disc placement math further
         // up (e.g. "dx1 = dispcx + zdes.x * dispcx").
-        double ring_outer_px = arad * dispcx * pl->ring_radius / equatorial_radius;
+        double ring_outer_px = arad * dispcx * visible_outer / equatorial_radius;
         int n_cap = (int)fmax(24, fmin(3000, _pi * ring_outer_px));
         n = fmin((double)n_cap, round(_pi*2/step) * 13);
         m = fmax(4, fmin(result, round(_pi*2/step)/2));
-        double step1 = (double)ringsize / m, step2 = _pi*2/n;
+        double step1 = (visible_outer - equatorial_radius) / m, step2 = _pi*2/n;
 
         Map *rmap = cel->ring_map, *rxmap = cel->ringx_map;
         rgb = {225, 208, 192};
-        for (ringd = equatorial_radius; ringd <= pl->ring_radius; ringd += step1)
+        for (ringd = equatorial_radius; ringd <= visible_outer; ringd += step1)
         {
             // Map longitude starts at -pi; the radial profile must never wrap.
             const auto radial_longitude = [&](const Map* map)
@@ -5008,6 +5021,7 @@ void draw_system_view()
             Planet *p = (Planet*)lsyscache[j];
             if (!p->counts_for_host_statistics()) continue;
             if (!p->orbit || p->orbit->center != s) continue;
+            p->ensure_environment();
             p->drawny = s->drawny;
             double pdrad = std::min(row_radius, display_radius(p, earth_radius, dispcx/10, 10.0));
             double pdradr = (p->ring_radius) ? (pdrad*2) : pdrad;
@@ -6610,9 +6624,8 @@ void draw_horizon()
         const bool camera_moving = horizon_camera_moving(cel);
         cel_obj_class cls = cel->typeclass();
         Planet *p = (cls == class_planet || cls == class_moon) ? (Planet*)cel : nullptr;
-        bool gaseous = uses_gaseous_map(cel->type);
-
         spawn_texture_load(cel);
+        bool gaseous = uses_gaseous_map(cel->type);
 
         const PressureHaze haze = surface_pressure_haze(p);
         draw_pressure_haze_sky(p, haze);

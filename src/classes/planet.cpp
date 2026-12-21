@@ -537,8 +537,21 @@ static void record_climate_consistency(Planet& planet)
     }
 }
 
+void Planet::ensure_environment()
+{
+    if (!environment_pending || planet_environments_deferred) return;
+    // Finish on the display thread before publishing the planet to texture workers.
+    setup_atm_ring_props(true);
+}
+
 void alienorum::Planet::setup_atm_ring_props(bool infer_rotation)
 {
+    if (planet_environments_deferred && typeclass() == class_planet)
+    {
+        environment_pending = true;
+        return;
+    }
+    environment_pending = false;
     classify();
     if (infer_rotation) estimate_rotation();
     apply_cosmic_shoreline(infer_rotation);
@@ -3117,6 +3130,7 @@ json Planet::to_json()
     if (std::isfinite(mass_error_lower)) towrite["mass_error_lower"] = mass_error_lower;
     if (std::isfinite(radius_error_upper)) towrite["radius_error_upper"] = radius_error_upper;
     if (std::isfinite(radius_error_lower)) towrite["radius_error_lower"] = radius_error_lower;
+    if (environment_pending) towrite["environment_pending"] = true;
     if (classification_evidence.is_object()) towrite["classification_evidence"] = classification_evidence;
     if (has_spectral_giant_color()) towrite["giant_color_model"] = giant_color_model;
 
@@ -3244,7 +3258,8 @@ bool Planet::from_json(const json& j)
     temperature_supplied = j.value("temperature_supplied", temperature > 0);
     inferred_mean_temperature = temperature > 0 && !temperature_supplied ? temperature : NAN;
     lock_system_plane = j.value("lock_system_plane", false);
-    preserve_loaded_parameters = true;
+    environment_pending = j.value("environment_pending", false);
+    preserve_loaded_parameters = !environment_pending;
     // Optional zero-valued fields are omitted by older saves; a reload must clear stale values.
     albedo = msini = J2 = ring_radius = ring_inner_radius = ring_mean_opacity = 0;
     asteroid_no = 0;

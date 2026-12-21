@@ -3773,7 +3773,7 @@ static void refresh_planet_mass_model(Planet& planet)
     if (planet.radius_evidence == PlanetMeasurement::estimated && !planet.radius_estimate_supplied)
         planet.estimate_radius();
     planet.classify();
-    planet.apply_cosmic_shoreline();
+    if (!planet.environment_pending) planet.apply_cosmic_shoreline();
 }
 
 void CatalogReader::reconcile_exoplanet_inclinations(
@@ -4303,7 +4303,13 @@ void CatalogReader::apply_exoplanet_names(const std::map<int, std::vector<int>>&
                     p->type = rocky;
                     if (!p->volumetric_mean_radius) p->estimate_radius();
                     double pressure = 100.0 * oneatm * p->estimate_surface_gravity();
-                    if (!isinf(pressure)) p->ensure_atmosphere()->surface_pressure = pressure;
+                    if (std::isfinite(pressure))
+                    {
+                        auto* air = p->ensure_atmosphere();
+                        air->surface_pressure = pressure;
+                        // This catalog scenario sets its own pressure before first display.
+                        if (p->environment_pending) air->pressure_model["lock_pressure"] = true;
+                    }
                 }
                 else if (!strcmp(ihavetomove, "lavaworld")) p->type = lavaworld;
                 else if (!strcmp(ihavetomove, "ice_giant")) p->type = ice_giant;

@@ -16357,3 +16357,138 @@ TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGe
     EXPECT_EQ(world->classification_evidence.at("joint_inference").at("alternatives"), before.at("alternatives"));
     io.AddMousePosEvent(-100, -100);
 }
+
+TEST_F(RenderingRegressionTest, SystemPanelHidesPlanetDropdownAtNinetyNinePercent)
+{
+    auto* world = make_planet(make_star());
+    world->type = rocky;
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, -1);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, world->seqno);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    for (double weight : {.9899, .99, .995, 1.0})
+    {
+        SCOPED_TRACE(weight);
+        world->ensure_atmosphere()->pressure_model["scenario_summary"] =
+            {{"category", "dry_rock"}, {"category_weight", weight}};
+        world->classification_evidence["joint_inference"]["alternatives"] =
+        {
+            {{"category", "hydrogen_envelope"}, {"class_code", ice_giant}, {"conditional_probability", 1 - weight}},
+            {{"category", "dry_rock"}, {"class_code", rocky}, {"conditional_probability", weight}}
+        };
+        const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+        EXPECT_EQ(panel.find("Type:     Rocky") != std::string::npos, weight >= .99) << panel;
+        const auto percent = weight == 1 ? "100" : weight > .99 ? ">99" : "99";
+        EXPECT_NE(panel.find(std::string("Confidnc. ") + percent + "%"), std::string::npos) << panel;
+    }
+}
+
+TEST_F(RenderingRegressionTest, SystemRingClippingLeavesThePhysicalProfileInPlace)
+{
+    auto* world = make_planet(make_star());
+    constexpr double radius = 1e7;
+    world->volumetric_mean_radius = radius;
+    world->amt_lit = 1;
+    world->location.local_position = world->tmprel = Point(0, 0, 1000 * radius);
+    world->drawnx = dispcx;
+    world->drawny = dispcy;
+    set(here, CelestialLocation());
+    set(view_mode, vm_system);
+    set(system_view_yaw, 0.);
+    set(system_view_pitch, .6);
+    const auto rings = [&](double extent)
+    {
+        world->ring_radius = extent * radius;
+        impostor_begin_frame();
+        draw_ring_gpu(world, dispcx / 10);
+        auto pixels = render();
+        ImGui::NewFrame();
+        EXPECT_EQ(world->ring_radius, extent * radius);
+        return pixels;
+    };
+    const auto clipped = rings(8);
+    EXPECT_TRUE(clipped == rings(3));
+    EXPECT_FALSE(clipped == rings(2));
+
+    // A ring whose first opaque band is outside the cutoff must stay invisible.
+    world->ring_radius = 8 * radius;
+    world->ring_inner_radius = 5 * radius;
+    world->ring_map = new Map(world);
+    world->ringx_map = new Map(world);
+    world->ring_map->generate_ring_map(world, 2048, 5. / 8, .8, world->ringx_map);
+    const auto outside = rings(8);
+    int visible = 0;
+    for (size_t i = 0; i < outside.size(); i += 4)
+        if (outside[i] > 8) ++visible;
+    EXPECT_EQ(visible, 0);
+}
+
+TEST_F(RenderingRegressionTest, SystemPanelResolvesOnlyTheInspectedCatalogPlanet)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    auto* other = make_planet(host, "Other");
+    {
+        const ScopedDeferredPlanetEnvironments defer;
+        for (auto* planet : {world, other})
+        {
+            planet->user_added = true;
+            planet->mass_evidence = planet->radius_evidence = PlanetMeasurement::observed;
+            planet->setup_atm_ring_props(true);
+            EXPECT_TRUE(planet->environment_pending);
+            EXPECT_FALSE(planet->classification_evidence.contains("joint_inference"));
+        }
+    }
+    surface_magnitudes.assign(ncelobjs, 0.);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, -1);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, world->seqno);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    EXPECT_NE(panel.find("Confidnc."), std::string::npos) << panel;
+    EXPECT_FALSE(world->environment_pending);
+    EXPECT_TRUE(world->classification_evidence.contains("joint_inference"));
+    EXPECT_TRUE(other->environment_pending);
+    EXPECT_FALSE(other->classification_evidence.contains("joint_inference"));
+}
+
+TEST_F(RenderingRegressionTest, SystemPlanetReceivesShadowsFromRingsBeyondThreeRadii)
+{
+    auto* light = make_star();
+    auto* world = make_planet(light);
+    world->looked_for_maps = true;
+    world->surf_map = new SceneryTestMap();
+    world->drawnx = dispcx;
+    world->drawny = dispcy;
+    world->location.equatorial_plane = Rotation();
+    light->location.local_position = Point(0, 0, 0);
+    world->location.local_position = world->tmprel = Point(0, .12 * AU, AU);
+    set(view_mode, vm_system);
+    set(system_view_yaw, 0.);
+    set(system_view_pitch, 0.);
+    const auto disc = [&](double extent)
+    {
+        world->ring_radius = extent * world->get_equatorial_radius();
+        impostor_begin_frame();
+        // Draw only the planet so the visible ring cannot affect the comparison.
+        EXPECT_GT(draw_sphere_gpu(world, 40), 0);
+        auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+    const auto short_ring = disc(3);
+    const auto wide_ring = disc(8);
+    int darker = 0;
+    for (size_t i = 0; i < short_ring.size(); i += 4)
+        if (wide_ring[i] < short_ring[i]) ++darker;
+    EXPECT_GT(darker, 10);
+}

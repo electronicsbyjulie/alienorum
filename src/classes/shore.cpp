@@ -595,56 +595,79 @@ const json& CosmicShore::envelope_scenario(Star& s, Planet& p, const Atmospheric
     return cached;
 }
 
+namespace
+{
+    // Only the gas mixture, pressure and cloud response vary during a climate solve.
+    struct OrbitalHeating
+    {
+        double stellar_equilibrium, tidal_flux, effective, albedo, flux;
+        bool stellar;
+
+        explicit OrbitalHeating(Planet& p)
+            : stellar_equilibrium(p.equilibrium_temperature()), tidal_flux(p.tidal_heat_flux()),
+              effective(std::pow(std::pow(stellar_equilibrium, 4) + tidal_flux / STEFAN_BOLTZMANN, .25)),
+              albedo(p.estimate_bond_albedo()), flux(p.est_bolometric_flux()),
+              stellar(p.get_light_center() && p.get_light_center()->typeclass() == class_star) {}
+    };
+
+    double surface_temperature(const OrbitalHeating& heating, Planet& p, double pressure_pa,
+        const AtmosphereComposition* composition, bool nitrogen_frost, const AtmosphericInventory* inventory)
+    {
+        double stellar_equilibrium = heating.stellar_equilibrium;
+        // Sensitivity around the adopted albedo. Use the same pressure dependence
+        // as Planet::cloud_deck_fraction, evaluated at the candidate pressure.
+        // A 0.3 cloud/ground contrast is an assumption. Preserve explicit Bond albedos.
+        if (inventory && inventory->cloud_fraction != .5 && !std::isfinite(p.bond_albedo) && pressure_pa > 100)
+        {
+            const double deck = std::min(1., (std::log10(pressure_pa) - 2) / 3);
+            const double reflected = heating.albedo + .3 * deck * (inventory->cloud_fraction - .5);
+            const double absorbed = heating.flux * (1 - std::clamp(reflected, 0., 1.)) / 4;
+            stellar_equilibrium = std::pow(absorbed / STEFAN_BOLTZMANN_NORM, .25);
+        }
+        const double tidal_flux = heating.tidal_flux;
+        double equilibrium = stellar_equilibrium == heating.stellar_equilibrium ? heating.effective
+            : std::pow(std::pow(stellar_equilibrium, 4) + tidal_flux / STEFAN_BOLTZMANN, .25);
+        double tau = composition ? atmospheric_tau(pressure_pa * 0.000009869,
+            composition->CO2_portion, composition->CH4_portion, composition->H2O_portion, composition->N2O_portion,
+            composition->O3_portion, composition->SO2_portion, composition->H2S_portion, composition->CO_portion,
+            composition->HCN_portion, composition->H2_portion, composition->NH3_portion, composition->C2H6_portion) : 0;
+        if (inventory && cold_volatile_regime(stellar_equilibrium) && heating.stellar)
+        {
+            if (inventory->cold_temperature_k > 0) return inventory->cold_temperature_k;
+            // Temperature is referenced to the stellar semimajor axis; seasonal
+            // forcing applies the eccentric distance variation afterwards.
+            if (nitrogen_frost)
+            {
+                const double stellar = nitrogen_frost_temperature(heating.flux, *inventory);
+                equilibrium = std::pow(std::pow(stellar, 4) + tidal_flux / STEFAN_BOLTZMANN, .25);
+            }
+            if (composition)
+            {
+                // Preserve the cold-body nitrogen CIA scenario in both radiation paths.
+                AtmosphereComposition mixture = *composition;
+                const double nitrogen_share = composition->N2_portion * .028014 / mixture.mean_molar_mass();
+                const double nitrogen = std::max(0.0, pressure_pa * nitrogen_share);
+                const double gravity = G * p.mass / std::pow(p.volumetric_mean_radius, 2);
+                const double raw_tau = std::pow(nitrogen / 1.5e5, 2) * 1.35 / gravity;
+                tau += (10 / (1 + 10 / raw_tau)) / 2.4;
+            }
+        }
+        const double surface = equilibrium * std::pow(1 + 1.8 * tau, .25);
+        const double warming = surface - equilibrium;
+        // Empirical high-pressure extrapolation guard, shared with rendering.
+        // This is not a runaway-greenhouse criterion.
+        return warming <= 500 ? surface : equilibrium + 500 + 100 * std::tanh((warming - 500) / 100);
+    }
+}
+
 double CosmicShore::radiative_temperature(Planet& p, double pressure_pa,
     const AtmosphereComposition* composition, bool nitrogen_frost, const AtmosphericInventory* inventory)
 {
-    double stellar_equilibrium = p.equilibrium_temperature();
-    // Sensitivity around the adopted albedo. Use the same pressure dependence
-    // as Planet::cloud_deck_fraction, evaluated at the candidate pressure.
-    // A 0.3 cloud/ground contrast is an assumption. Preserve explicit Bond albedos.
-    if (inventory && inventory->cloud_fraction != .5 && !std::isfinite(p.bond_albedo) && pressure_pa > 100)
-    {
-        const double deck = std::min(1., (std::log10(pressure_pa) - 2) / 3);
-        const double reflected = p.estimate_bond_albedo() + .3 * deck * (inventory->cloud_fraction - .5);
-        const double absorbed = p.est_bolometric_flux() * (1 - std::clamp(reflected, 0., 1.)) / 4;
-        stellar_equilibrium = std::pow(absorbed / STEFAN_BOLTZMANN_NORM, .25);
-    }
-    const double tidal_flux = p.tidal_heat_flux();
-    double equilibrium = std::pow(std::pow(stellar_equilibrium, 4) + tidal_flux / STEFAN_BOLTZMANN, .25);
-    double tau = composition ? atmospheric_tau(pressure_pa * 0.000009869,
-        composition->CO2_portion, composition->CH4_portion, composition->H2O_portion, composition->N2O_portion,
-        composition->O3_portion, composition->SO2_portion, composition->H2S_portion, composition->CO_portion,
-        composition->HCN_portion, composition->H2_portion, composition->NH3_portion, composition->C2H6_portion) : 0;
-    if (inventory && cold_volatile_regime(stellar_equilibrium) && p.get_light_center()
-        && p.get_light_center()->typeclass() == class_star)
-    {
-        if (inventory->cold_temperature_k > 0) return inventory->cold_temperature_k;
-        // Temperature is referenced to the stellar semimajor axis; seasonal
-        // forcing applies the eccentric distance variation afterwards.
-        if (nitrogen_frost)
-        {
-            const double stellar = nitrogen_frost_temperature(p.est_bolometric_flux(), *inventory);
-            equilibrium = std::pow(std::pow(stellar, 4) + tidal_flux / STEFAN_BOLTZMANN, .25);
-        }
-        if (composition)
-        {
-            // Preserve the cold-body nitrogen CIA scenario in both radiation paths.
-            AtmosphereComposition mixture = *composition;
-            const double nitrogen_share = composition->N2_portion * .028014 / mixture.mean_molar_mass();
-            const double nitrogen = std::max(0.0, pressure_pa * nitrogen_share);
-            const double gravity = G * p.mass / std::pow(p.volumetric_mean_radius, 2);
-            const double raw_tau = std::pow(nitrogen / 1.5e5, 2) * 1.35 / gravity;
-            tau += (10 / (1 + 10 / raw_tau)) / 2.4;
-        }
-    }
-    const double surface = equilibrium * std::pow(1 + 1.8 * tau, .25);
-    const double warming = surface - equilibrium;
-    // Empirical high-pressure extrapolation guard, shared with rendering.
-    // This is not a runaway-greenhouse criterion.
-    return warming <= 500 ? surface : equilibrium + 500 + 100 * std::tanh((warming - 500) / 100);
+    return surface_temperature(OrbitalHeating(p), p, pressure_pa, composition, nitrogen_frost, inventory);
 }
 
-AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const AtmosphericInventory& inventory)
+AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p,
+    const AtmosphericInventory& inventory, Diagnostics detail)
 {
     AtmosphericEstimate result;
     result.diagnostics =
@@ -655,8 +678,12 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     };
     AtmosphericInventory checked;
     if (!checked.from_json(result.diagnostics["inventory"])) return result;
-    result.diagnostics["input_state"] = input_state(s, p, inventory);
-    result.diagnostics["primordial_envelope"] = envelope_scenario(s, p, inventory);
+    const bool full = detail == Diagnostics::full;
+    if (full)
+    {
+        result.diagnostics["input_state"] = input_state(s, p, inventory);
+        result.diagnostics["primordial_envelope"] = envelope_scenario(s, p, inventory);
+    }
     if (uses_gaseous_map(p.type))
     {
         result.valid = true;
@@ -670,7 +697,8 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     if (!std::isfinite(velocity) || velocity <= 0) return result;
     const double flux = stellar_flux(s, p);
     if (!std::isfinite(flux) || flux <= 0) return result;
-    const double equilibrium = p.equilibrium_temperature();
+    const OrbitalHeating heating(p);
+    const double equilibrium = heating.stellar_equilibrium;
     const bool cold = cold_volatile_regime(equilibrium);
     const double planet_mass = p.mass / earth_mass;
     const double radius = p.volumetric_mean_radius / earth_radius;
@@ -736,7 +764,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
         double residual = INFINITY;
         double radiative_residual = INFINITY;
         bool converged = false;
-        json equilibria = json::array();
+        json equilibria;
     };
     const bool authored_composition = p.atm && p.atm->comp && (!p.atm->pressure_model.is_object()
         || p.atm->pressure_model.value("generated_composition", json(nullptr)) != p.atm->comp->to_json());
@@ -780,7 +808,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
                 mixture.N2_portion = nitrogen / .028 / total;
                 mixture.H2O_portion = water / .018 / total;
             }
-            const double radiative = radiative_temperature(p, co2 + nitrogen + water,
+            const double radiative = surface_temperature(heating, p, co2 + nitrogen + water,
                 authored_composition ? p.atm->comp : &mixture, phase.nitrogen_frost, &inventory);
             const double target = supplied_temperature ? p.temperature : radiative;
             phase.radiative_residual = temperature - radiative;
@@ -803,7 +831,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
             seed *= std::pow(1 + .75 * (10 / (1 + 10 / raw_tau)), .25);
             if (nitrogen > nitrogen_vapor_pressure(seed)) seed = nitrogen_frost_temperature(flux, inventory);
         }
-        const double ceiling = std::max(p.effective_radiating_temperature(), seed) + 650;
+        const double ceiling = std::max(heating.effective, seed) + 650;
         Phase best = at_temperature(2.7);
         Phase previous = best;
         std::vector<Phase> roots;
@@ -839,12 +867,11 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
         best.equilibria = std::move(alternatives);
         return best;
     };
-    Phase phase = partition(pools);
     const double belt = debris_bombardment_factor(s);
     const double incoming = std::min(.01, 1e-5 * (belt - 1) * inventory.impact_flux_scale * (inventory.age_gyr / reference_age));
     std::array<double, 3> arrived{}, impact_lost{}, delivery_lost{}, delivery_retained{};
     auto& impacts = result.diagnostics["impacts"];
-    impacts = {{"model", "excess_late_bombardment_v1"}, {"belt_factor", belt},
+    if (full) impacts = {{"model", "excess_late_bombardment_v1"}, {"belt_factor", belt},
         {"excess_factor", belt - 1}, {"active", incoming > 0},
         {"impactor_mass_fraction", incoming}, {"reference_mass_fraction_per_4_5_gyr", 1e-5},
         {"mass_fraction_capped", incoming == .01},
@@ -933,8 +960,8 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
         impacts["erosion_capacity_mass_fraction"] = capacity;
         impacts["atmospheric_turnover_dose"] = gas_dose;
         impacts["condensate_turnover_dose"] = surface_dose;
-        phase = partition(pools);
     }
+    const Phase phase = partition(pools);
     const double co2 = phase.gas[0], nitrogen = phase.gas[1], water = phase.gas[2];
     const double carbon_air = phase.carbon_air, climate_k = phase.climate;
     const double nitrogen_saturation = phase.nitrogen_saturation;
@@ -949,12 +976,36 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
     result.nitrogen_moles = nitrogen / 0.028;
     result.water_moles = water / 0.018;
     auto& diagnostic = result.diagnostics;
+    // Conservation diagnostics keep the non-atmospheric reservoirs visible.
+    const double mantle_share = std::exp(-inventory.age_gyr / release_time);
+    result.diagnostics["reservoir_mass_fractions"] = json::object();
+    const auto ledger = [&](int index, const char* species, double initial, double retained, double air_weight)
+    {
+        const double atmospheric = air_weight / column;
+        result.diagnostics["reservoir_mass_fractions"][species] =
+        {
+            {"initial", initial}, {"delivered", arrived[index]},
+            {"mantle", initial * mantle_share}, {"atmosphere", atmospheric},
+            {"surface_storage", std::max(0.0, pools[index] + (index == 2 ? deep_water : 0) - atmospheric)},
+            {"escaped", std::max(0.0, initial * (1 - mantle_share - retained))
+                + impact_lost[index] + delivery_lost[index]}
+        };
+    };
+    ledger(2, "H2O", inventory.water_mass_fraction, water_retention, water);
     diagnostic["status"] = "estimated";
     diagnostic["pressure_pa"] = result.pressure;
+    diagnostic["climate_proxy_k"] = climate_k;
+    const double condensed_water = std::max(0.0, accessible_water - water / column);
+    // Ranking only consumes climate and the water budget. Keep the same physical
+    // calculation for every candidate and build the complete report on selection.
+    if (!full)
+    {
+        diagnostic["water_partition"]["surface_condensed_mass_fraction"] = condensed_water;
+        return result;
+    }
     diagnostic["uncapped_pressure_pa"] = pressure;
     diagnostic["pressure_basis"] = "retained_column";
     diagnostic["flux_earth"] = flux;
-    diagnostic["climate_proxy_k"] = climate_k;
     diagnostic["water_column_humidity"] = inventory.water_column_humidity;
     diagnostic["phase_available_column_pa"] = available_columns;
     diagnostic["climate_model"] = "coupled_gray_radiation_and_volatile_partition_v1";
@@ -966,7 +1017,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
         {"temperature_reference", "stellar_semimajor_axis"},
         {"constraint", supplied_temperature ? "supplied_mean_temperature"
             : cold && inventory.cold_temperature_k > 0 ? "supplied_cold_temperature" : "radiative_equilibrium"},
-        {"equilibria", phase.equilibria},
+        {"equilibria", phase.equilibria.is_null() ? json::array() : phase.equilibria},
         {"selection", "Stable_sign_crossing_nearest_legacy_initial_state;minimum_residual_if_no_stable_root"},
         {"limitations", "Empirical_gray_opacity;prescribed_weathering_law_and_column_humidity;no_runaway_or_ice_albedo_feedback"}
     };
@@ -1009,28 +1060,12 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p, const A
             {"assumptions", "Titan_scale_nitrogen_inventory_and_effective_escape;N2_frost_energy_balance;no_explicit_methane_cycle_or_magnetospheric_sputtering"}
         };
     }
-    // Conservation diagnostics keep the non-atmospheric reservoirs visible.
-    const double mantle_share = std::exp(-inventory.age_gyr / release_time);
-    result.diagnostics["reservoir_mass_fractions"] = json::object();
-    const auto ledger = [&](int index, const char* species, double initial, double retained, double air_weight)
-    {
-        const double atmospheric = air_weight / column;
-        result.diagnostics["reservoir_mass_fractions"][species] =
-        {
-            {"initial", initial}, {"delivered", arrived[index]},
-            {"mantle", initial * mantle_share}, {"atmosphere", atmospheric},
-            {"surface_storage", std::max(0.0, pools[index] + (index == 2 ? deep_water : 0) - atmospheric)},
-            {"escaped", std::max(0.0, initial * (1 - mantle_share - retained))
-                + impact_lost[index] + delivery_lost[index]}
-        };
-    };
     ledger(0, "CO2", inventory.co2_mass_fraction, heavy_retention, co2);
     ledger(1, "N2", inventory.nitrogen_mass_fraction, heavy_retention, nitrogen);
-    ledger(2, "H2O", inventory.water_mass_fraction, water_retention, water);
     diagnostic["water_partition"] =
     {
         {"interior_recycled_mass_fraction", deep_water},
-        {"surface_condensed_mass_fraction", std::max(0.0, accessible_water - water / column)},
+        {"surface_condensed_mass_fraction", condensed_water},
         {"all_surface_condensed_upper_bound", diagnostic["reservoir_mass_fractions"]["H2O"]["surface_storage"]},
         {"all_surface_alternative", "Set_surface_water_share_to_1_and_recalculate_including_vapor_partition"},
         {"interpretation", "Subdivisions_of_retained_non_atmospheric_H2O;not_extra_reservoirs"}

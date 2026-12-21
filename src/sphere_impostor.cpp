@@ -1459,6 +1459,7 @@ void main()
         float inv_flatten;               // 1/(1-oblateness); 1 for a round occluder
         float has_ring_tex, has_ringx_tex;
         int radial_textures;
+        float visible_outer;
         GLuint ring_tex, ringx_tex;
         float r, g, b, a;                // fallback color
         float tint[3];
@@ -1478,7 +1479,9 @@ void main()
     static GLint s_raRhoInnerLoc = -1, s_raRhoOuterLoc = -1, s_raInvFlattenLoc = -1;
     static GLint s_raHasRingTexLoc = -1, s_raHasRingXTexLoc = -1, s_raColorLoc = -1;
     static GLint s_raLightDirLoc = -1, s_raAmtLitLoc = -1, s_raSelfLuminousLoc = -1, s_raRedlightLoc = -1;
-    static GLint s_uRingMapLoc = -1, s_uRingXMapLoc = -1, s_uRingTintLoc = -1, s_uRingRadialLoc = -1;
+    static GLint s_uRingMapLoc = -1, s_uRingXMapLoc = -1, s_uRingTintLoc = -1, s_uRingRadialLoc = -1, s_uVisibleOuterLoc = -1;
+    using RingUniform1 = void (APIENTRYP)(GLint, GLfloat);
+    static RingUniform1 ring_uniform1 = nullptr;
     using RingUniform3 = void (APIENTRYP)(GLint, GLfloat, GLfloat, GLfloat);
     static RingUniform3 ring_uniform3 = nullptr;
 
@@ -1548,6 +1551,7 @@ void main()
         "uniform sampler2D uRingMap;\n"
         "uniform sampler2D uRingXMap;\n"
         "uniform vec3 uIncidentTint;\n"
+        "uniform float uVisibleOuter;\n"
         "uniform int uRadialTextures;\n"
         // Matches gossamer_rings in misc.h (a compile-time #define there, so there's no
         // runtime value to pass down as a uniform).
@@ -1565,8 +1569,8 @@ void main()
         "    vec3 p = dirN * s;\n"
         "    vec3 rel = p - vCenter;\n"
         "    float ringDist = length(rel);\n"
-        "    float dR = clamp(fwidth(ringDist), 1e-6, max(1e-6, 0.5 * (vRhoOuter - vRhoInner)));\n"
-        "    float ringCoverage = clamp(min((ringDist - vRhoInner) / dR, (vRhoOuter - ringDist) / dR) + 0.5, 0.0, 1.0);\n"
+        "    float dR = clamp(fwidth(ringDist), 1e-6, max(1e-6, 0.5 * (uVisibleOuter - vRhoInner)));\n"
+        "    float ringCoverage = clamp(min((ringDist - vRhoInner) / dR, (uVisibleOuter - ringDist) / dR) + 0.5, 0.0, 1.0);\n"
         "    if (ringCoverage <= 0.0) discard;\n"
         "\n"
         "    vec3 dirS = dirN + vNormal * (dot(dirN, vNormal) * (vInvFlatten - 1.0));\n"
@@ -1690,6 +1694,7 @@ void main()
         "uniform sampler2D uRingMap;\n"
         "uniform sampler2D uRingXMap;\n"
         "uniform vec3 uIncidentTint;\n"
+        "uniform float uVisibleOuter;\n"
         "uniform int uRadialTextures;\n"
         "const float GOSSAMER = 0.08;\n"
         "void main()\n"
@@ -1708,8 +1713,8 @@ void main()
         "    dvec3 p = dirN * s;\n"
         "    dvec3 rel = p - cen;\n"
         "    double ringDist = length(rel);\n"
-        "    float dR = clamp(fwidth(float(ringDist)), 1e-6, max(1e-6, 0.5 * float(rhoOuter - rhoInner)));\n"
-        "    float ringCoverage = clamp(min(float(ringDist - rhoInner) / dR, float(rhoOuter - ringDist) / dR) + 0.5, 0.0, 1.0);\n"
+        "    float dR = clamp(fwidth(float(ringDist)), 1e-6, max(1e-6, 0.5 * float(double(uVisibleOuter) - rhoInner)));\n"
+        "    float ringCoverage = clamp(min(float(ringDist - rhoInner) / dR, float(double(uVisibleOuter) - ringDist) / dR) + 0.5, 0.0, 1.0);\n"
         "    if (ringCoverage <= 0.0) discard;\n"
         "\n"
         "    // See the float shader's identical comment: skipped near vRhoInner==1 (camera\n"
@@ -1819,8 +1824,9 @@ void main()
     {
         static bool s_ring_gl_failed = false;
         if (s_ring_program || s_ring_gl_failed) return;
+        ring_uniform1 = reinterpret_cast<RingUniform1>(SDL_GL_GetProcAddress("glUniform1f"));
         ring_uniform3 = reinterpret_cast<RingUniform3>(SDL_GL_GetProcAddress("glUniform3f"));
-        if (!ring_uniform3)
+        if (!ring_uniform1 || !ring_uniform3)
         {
             s_ring_gl_failed = true;
             return;
@@ -1862,6 +1868,7 @@ void main()
         s_uRingMapLoc       = glGetUniformLocation(s_ring_program, "uRingMap");
         s_uRingXMapLoc      = glGetUniformLocation(s_ring_program, "uRingXMap");
         s_uRingTintLoc      = glGetUniformLocation(s_ring_program, "uIncidentTint");
+        s_uVisibleOuterLoc = glGetUniformLocation(s_ring_program, "uVisibleOuter");
         s_uRingRadialLoc = glGetUniformLocation(s_ring_program, "uRadialTextures");
 
         glUseProgram(s_ring_program);
@@ -1954,6 +1961,7 @@ void main()
         glUseProgram(s_ring_program);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         ring_uniform3(s_uRingTintLoc, p->tint[0], p->tint[1], p->tint[2]);
+        ring_uniform1(s_uVisibleOuterLoc, p->visible_outer);
         glUniform1i(s_uRingRadialLoc, p->radial_textures);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, p->ring_tex);
@@ -1976,8 +1984,10 @@ void main()
 
     bool queue_ring_impostor(const RingImpostorInput &in, double lzoom, double dispcx, double dispcy, double scalex)
     {
-        double cx = in.cx, cy = in.cy, cz = in.cz, r = in.outer_r;
-        if (r <= 0 || lzoom <= 0 || in.inner_r <= 0 || in.inner_r >= in.outer_r) return false;
+        double cx = in.cx, cy = in.cy, cz = in.cz;
+        // Clip the geometry without rescaling texture coordinates or moving gaps.
+        const double r = in.visible_outer_r > 0 ? std::min(in.visible_outer_r, in.outer_r) : in.outer_r;
+        if (r <= 0 || lzoom <= 0 || in.inner_r <= 0 || in.inner_r >= r) return false;
         // NOT "camera inside outer_r" -- that was copied from the sphere impostor's genuine
         // camera-inside-the-solid-sphere bail-out, but a ring is a flat zero-thickness annulus,
         // not a solid volume the camera can be "inside" in any meaningful sense. ring_radius is
@@ -2041,6 +2051,7 @@ void main()
         p->nx = (float)in.normal[0]; p->ny = (float)in.normal[1]; p->nz = (float)in.normal[2];
         p->rho_inner = (float)(in.inner_r / d);
         p->rho_outer = (float)(in.outer_r / d);
+        p->visible_outer = (float)(r / d);
         // Clamped away from 1.0-oblateness==0 (a degenerate flat disc, never a real planet)
         // rather than letting the occlusion test divide by zero.
         p->inv_flatten = (float)(1.0 / std::max(1e-6, 1.0 - in.oblateness));
