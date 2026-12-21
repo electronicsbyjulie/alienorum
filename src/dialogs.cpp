@@ -17,6 +17,7 @@
 #endif
 
 #include "dialogs.h"
+#include "classes/planetinference.h"
 #include "classes/alienorumid.h"
 #include "classes/displayunits.h"
 #include "universe_save_progress.h"
@@ -1482,6 +1483,39 @@ namespace
         }
     }
 
+    struct PlanetChoice
+    {
+        std::string category, label;
+        double weight;
+    };
+
+    std::vector<PlanetChoice> planet_choices(const Planet& planet)
+    {
+        std::vector<PlanetChoice> choices;
+        std::unique_lock<std::recursive_mutex> guard(planet_inference_mutex(planet), std::try_to_lock);
+        if (!guard.owns_lock() || planet.lock_type || planet.preserve_loaded_parameters || !planet.atm
+            || planet.atm->pressure_supplied || !planet.classification_evidence.contains("joint_inference")) return choices;
+        const auto& fit = planet.classification_evidence.at("joint_inference");
+        if (!fit.contains("alternatives") || !planet.atm->pressure_model.contains("scenario_summary")) return choices;
+        for (const auto& option : fit.at("alternatives"))
+        {
+            if (!option.is_object()) continue;
+            const double weight = option.value("conditional_probability", 0.);
+            const auto* type = planet_type_label(static_cast<cel_obj_type>(option.value("class_code", -1)));
+            if (!type || !(weight > 0 && weight <= 1)) continue;
+            const std::string category = option.value("category", "");
+            std::string label = type;
+            if (category == "dry_rock") label += " (dry)";
+            if (category == "mixed_land_and_water") label += " (land and sea)";
+            if (category == "steam_world") label += " (steam)";
+            if (category == "ice_world" && label != "Icy") label += " (ice)";
+            if (category == "ocean_world" && label != "Water world") label += " (ocean)";
+            choices.push_back({category, label, weight});
+        }
+        std::stable_sort(choices.begin(), choices.end(), [](const auto& a, const auto& b) { return a.weight > b.weight; });
+        return choices;
+    }
+
     ValueEvidence planet_type_evidence(const Planet& planet)
     {
         if (!planet.user_added && planet.cenobj && planet.cenobj->typeclass() == class_star
@@ -1810,7 +1844,42 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
             }
             if (planet && cls == class_planet)
             {
-                if (const char* label = planet_type_label(planet->type))
+                const auto choices = planet_choices(*planet);
+                if (choices.size() > 1)
+                {
+                    const auto current = planet->atm->pressure_model.at("scenario_summary").value("category", "");
+                    const char* preview = planet_type_label(planet->type);
+                    float width = 0;
+                    for (const auto& option : choices)
+                    {
+                        width = std::max(width, ImGui::CalcTextSize(option.label.c_str()).x);
+                        if (option.category == current) preview = option.label.c_str();
+                    }
+                    ImGui::AlignTextToFramePadding();
+                    show(planet_type_evidence(*planet), "Type:");
+                    ImGui::SameLine(0, ImGui::CalcTextSize("     ").x);
+                    ImGui::PushID(planet);
+                    ImGui::SetNextItemWidth(width + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
+                    ImGui::BeginDisabled(generating_fic_texture || texture_loads_pending.load() != 0);
+                    if (ImGui::BeginCombo("##PlanetType", preview))
+                    {
+                        for (const auto& option : choices)
+                        {
+                            const bool active = option.category == current;
+                            if (ImGui::Selectable(option.label.c_str(), active) && !active)
+                            {
+                                if (save_tex_thread.joinable()) save_tex_thread.join();
+                                select_planet_scenario(*planet, option.category);
+                            }
+                            if (active) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                    values.extend_last_row();
+                }
+                else if (const char* label = planet_type_label(planet->type))
                     show(planet_type_evidence(*planet), "Type:     %s", label);
             }
             if (planet && planet->atm && !planet->atm->pressure_supplied && !planet->lock_type)

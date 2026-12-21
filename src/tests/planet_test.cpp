@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include "../classes/planet.h"
+#include "../classes/planetinference.h"
 #include "../classes/plantform.h"
 #include "../classes/surfacerefraction.h"
 #include "../classes/pressurehaze.h"
@@ -6477,4 +6478,52 @@ TEST_F(PlanetClassificationEvidenceTest, JointWaterInferenceRespondsToSalinityAn
     EXPECT_DOUBLE_EQ(liquid(), fresh);
     world->orbit->eccentricity = .6;
     EXPECT_GT(liquid(), fresh);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, ScenarioSwitchRestoresPhysicsAndDiscardsPreviousTerrain)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    world->mass_evidence = PlanetMeasurement::observed;
+    world->radius_evidence = PlanetMeasurement::estimated;
+    world->temperature_supplied = true;
+    world->temperature = 288;
+    world->apply_cosmic_shoreline();
+    const auto initial = snapshot_joint_planet_inference(*world);
+    const auto original = initial.at("selected_category").get<std::string>();
+    ASSERT_GT(initial.at("alternatives").size(), 1u);
+    EXPECT_FALSE(select_planet_scenario(*world, "invalid"));
+    world->lock_type = true;
+    EXPECT_FALSE(select_planet_scenario(*world, "hydrogen_envelope"));
+    world->lock_type = false;
+    bool switched_structure = false;
+    for (const auto& option : initial.at("alternatives"))
+    {
+        const auto category = option.at("category").get<std::string>();
+        if (category == original || option.at("conditional_probability") == 0) continue;
+        world->looked_for_maps = true;
+        world->ignore_map_files = false;
+        ASSERT_TRUE(select_planet_scenario(*world, category)) << category;
+        EXPECT_FALSE(world->looked_for_maps);
+        EXPECT_TRUE(world->ignore_map_files);
+        world->apply_cosmic_shoreline();
+        const auto fit = snapshot_joint_planet_inference(*world);
+        EXPECT_EQ(fit.at("selected_category"), category);
+        EXPECT_EQ(fit.at("alternatives"), initial.at("alternatives"));
+        EXPECT_EQ(world->atm->pressure_model.at("scenario_summary").at("category_weight"), option.at("conditional_probability"));
+        EXPECT_EQ(static_cast<int>(world->type), option.at("class_code"));
+        EXPECT_DOUBLE_EQ(world->mass, earth_mass);
+        EXPECT_DOUBLE_EQ(world->temperature, 288);
+        EXPECT_DOUBLE_EQ(world->volumetric_mean_radius, option.at("radius_m").get<double>());
+        EXPECT_DOUBLE_EQ(world->atm->surface_pressure, option.at("pressure_pa").get<double>());
+        if (world->type == ice_giant)
+        {
+            switched_structure = true;
+            EXPECT_EQ(world->has_water, 0);
+            EXPECT_GT(world->atm->comp->H2_portion, .8);
+        }
+        ASSERT_TRUE(select_planet_scenario(*world, original));
+        EXPECT_EQ(snapshot_joint_planet_inference(*world).at("representative"), initial.at("representative"));
+    }
+    EXPECT_TRUE(switched_structure);
 }

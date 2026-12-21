@@ -240,7 +240,7 @@ namespace
     }
 }
 
-bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_initial_calculation)
+static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation, const std::string& requested)
 {
     std::lock_guard<std::recursive_mutex> guard(planet_inference_mutex(p));
     if (!allow_initial_calculation && (!p.classification_evidence.is_object()
@@ -276,6 +276,13 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     // or altering the formation prior on the next evaluation.
     Planet reference;
     geometry(reference, p);
+    // A color assigned by a previous scenario is an output, not fresh evidence.
+    if (!p.is_bv_observed && !p.lock_bv_color && previous.is_object()
+        && (p.generated_texture_bv == p.BV_color
+            || (previous.contains("generated_BV") && previous["generated_BV"] == inference_number(p.BV_color)))
+        && previous.contains("input_state") && previous["input_state"].contains("BV")
+        && previous["input_state"]["BV"].is_number())
+        reference.BV_color = previous["input_state"]["BV"].get<double>();
     reference.mass = observed_mass || constrained_inclination ? p.mass
         : minimum_mass > 0 ? minimum_mass : mass_prior > 0 ? mass_prior : earth_mass;
     reference.volumetric_mean_radius = earth_radius * pow(reference.mass / earth_mass, .27);
@@ -306,14 +313,14 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"host_metallicity", {inference_number(host.metallicity), host.metallicity_ratio, host.metallicity_source,
             inference_number(host.metallicity_error_lower), inference_number(host.metallicity_error_upper)}},
         {"albedo", inference_number(p.albedo)}, {"temperature_K", p.has_supplied_mean_temperature() ? inference_number(p.temperature) : json(nullptr)},
-        {"BV", inference_number(p.BV_color)}, {"salinity", inference_number(p.ocean_salinity_g_kg)},
+        {"BV", inference_number(reference.BV_color)}, {"salinity", inference_number(p.ocean_salinity_g_kg)},
         {"salt_scale", estimate_ocean_chemistry(host.stellar_abundances, host.metallicity).at("salt_inventory_scale")},
         {"pressure_pa", p.atm && p.atm->pressure_supplied ? inference_number(p.atm->surface_pressure) : json(nullptr)},
         {"composition", authored_composition(p) ? p.atm->comp->to_json() : json(nullptr)},
         {"water_level", p.has_water_supplied ? inference_number(p.has_water) : json(nullptr)}
     };
     if (std::isfinite(p.bond_albedo)) input["bond_albedo"] = p.bond_albedo;
-    if (previous.is_object() && previous.value("input_state", json(nullptr)) == input
+    if (requested.empty() && previous.is_object() && previous.value("input_state", json(nullptr)) == input
         && p.atm && p.atm->pressure_model.contains("scenario_summary"))
     {
         apply_result(p, previous, true);
@@ -449,6 +456,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
                 + (central ? log(history.weight) : 0);
             Planet candidate;
             geometry(candidate, p);
+            candidate.BV_color = reference.BV_color;
             candidate.mass = branch.mass;
             candidate.volumetric_mean_radius = branch.radius;
             candidate.type = rocky;
@@ -556,6 +564,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
             branch.atmosphere.diagnostics = {{"model", "cloud_reference_v1"}, {"status", "conventional_1_bar_level"}};
             Planet envelope_reference;
             geometry(envelope_reference, p);
+            envelope_reference.BV_color = reference.BV_color;
             envelope_reference.mass = branch.mass;
             envelope_reference.volumetric_mean_radius = branch.radius;
             envelope_reference.type = branch.type;
@@ -596,8 +605,13 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
     }
     // Rank complete outcomes across both structures. A majority for a
     // parent group can otherwise conceal a more probable individual outcome.
-    const auto winning = std::max_element(totals.begin(), totals.end(),
+    auto winning = std::max_element(totals.begin(), totals.end(),
         [](const auto& a, const auto& b) { return a.second < b.second; });
+    const auto choice = !requested.empty() ? requested
+        : previous.is_object() ? previous.value("manual_category", "") : std::string();
+    const auto alternative = totals.find(choice);
+    if (alternative != totals.end() && alternative->second > 0) winning = alternative;
+    else if (!requested.empty()) return false;
     const Branch* selected = nullptr;
     for (const auto& branch : branches)
         if (branch.category == winning->first && (!selected || branch.representative_weight > selected->representative_weight)) selected = &branch;
@@ -608,7 +622,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         for (const auto& branch : branches)
             if (branch.category == total.first && (!representative || branch.representative_weight > representative->representative_weight)) representative = &branch;
         alternatives.push_back({{"category", total.first}, {"conditional_probability", total.second / normalization},
-            {"mass_g", representative->mass}, {"radius_m", representative->radius},
+            {"class_code", static_cast<int>(representative->type)}, {"mass_g", representative->mass}, {"radius_m", representative->radius},
             {"bulk_water_mass_fraction", representative->water}, {"hydrogen_envelope_mass_fraction", representative->envelope},
             {"pressure_pa", representative->atmosphere.pressure}, {"climate_K", representative->climate}});
     }
@@ -650,7 +664,7 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"land_and_water", continents / normalization}, {"gas_envelope", envelope_weight / normalization},
         {"prior_dominated", !observed_mass || !observed_radius}
     };
-    const json result =
+    json result =
     {
         {"summary", summary}, {"model", "joint_planet_scenarios_v1"}, {"input_state", input}, {"mass_prior_g", mass_prior},
         {"selection_applied", true},
@@ -672,6 +686,34 @@ bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_i
         {"limitations", "Broad_formation_and_gas_priors;compressed_water_volume_proxy;secondary_climate_variation_at_formation_inventory_only;no_detailed_interior_or_spectral_retrieval"},
         {"sources", {"https://arxiv.org/abs/1512.08827", "https://arxiv.org/abs/1311.0329", "https://arxiv.org/abs/1609.03908"}}
     };
+    if (winning->first == choice)
+    {
+        result["manual_category"] = choice;
+        result["selection"] = "user_selected_outcome_then_joint_representative";
+    }
     apply_result(p, result);
+    p.classification_evidence["joint_inference"]["generated_BV"] = inference_number(p.BV_color);
+    return true;
+}
+
+bool alienorum::apply_joint_planet_inference(Star& host, Planet& p, bool allow_initial_calculation)
+{
+    return fit_scenarios(host, p, allow_initial_calculation, {});
+}
+
+bool alienorum::select_planet_scenario(Planet& p, const std::string& category)
+{
+    std::lock_guard<std::recursive_mutex> guard(planet_inference_mutex(p));
+    if (category.empty() || !p.orbit || !p.orbit->center || p.orbit->center->typeclass() != class_star
+        || !p.atm || p.atm->pressure_supplied || !p.atm->pressure_model.contains("scenario_summary")
+        || !p.classification_evidence.contains("joint_inference")) return false;
+    const auto& model = p.atm->pressure_model;
+    if (!model.contains("default_inventory") || model.at("default_inventory") != model.value("inventory", json(nullptr))
+        || model.at("scenario_summary").value("category", "") == category) return false;
+    if (!fit_scenarios(*static_cast<Star*>(p.orbit->center), p, true, category)) return false;
+    p.apply_cosmic_shoreline();
+    if (p.has_estimated_rotation()) p.oblateness = p.rotational_oblateness();
+    p.generated_texture_bv = NAN;
+    p.mark_all_maps_for_regen(true);
     return true;
 }

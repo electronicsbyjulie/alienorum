@@ -5136,7 +5136,8 @@ void Map::generate_gas_giant_map(CelestialObject *cel)
         inv_lon_scale = 1.0 / lon_scale;
         std::cout << "Allocated " << allocated << " pixels for fictitious gas giant map." << std::endl;
 
-        if (!p->preserve_loaded_parameters)
+        // Drawing the clouds must preserve the selected model's gas mixture.
+        if (!p->preserve_loaded_parameters && !(p->atm && p->atm->pressure_model.contains("scenario_summary")))
             p->ensure_atmosphere()->ensure_composition()->generate_fictitious_for_planet(p->type);
         tidal_locked_to_star = p->orbit && p->orbit->center && p->orbit->center->type == star 
             && (fabs((p->sidereal_rotational_period / p->orbit->period) - 1) < 0.01);

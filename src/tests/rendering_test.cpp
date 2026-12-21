@@ -1,3 +1,4 @@
+#include "../classes/planetinference.h"
 #include "../performance_options.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "../loaders.h"
@@ -16270,4 +16271,89 @@ TEST_F(RenderingRegressionTest, SystemPanelShowsAdoptedPlanetTypeImmediatelyAbov
     const auto supplied = readout();
     EXPECT_NE(supplied.find("Type:     Lava world"), std::string::npos);
     EXPECT_EQ(supplied.find("Confidnc."), std::string::npos);
+}
+
+TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGeneratedMap)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    world->mass_evidence = PlanetMeasurement::observed;
+    world->radius_evidence = PlanetMeasurement::estimated;
+    world->fictitious_map_height = 32;
+    world->rnd_seed = 123;
+    world->ignore_map_files = true;
+    world->ring_status_known = true;
+    world->apply_cosmic_shoreline();
+    load_textures(world);
+    ASSERT_TRUE(world->get_day_map() && world->get_day_map()->is_complete());
+    const auto before = world->classification_evidence.at("joint_inference");
+    const auto initial_type = world->type;
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, -1);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, world->seqno);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto frame = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
+    frame();
+    frame();
+    auto& io = ImGui::GetIO();
+    auto& context = *ImGui::GetCurrentContext();
+    auto* window = ImGui::FindWindowByName("Object (N)");
+    ASSERT_TRUE(window);
+    const auto combo = ImHashStr("##PlanetType", 0, window->GetID(world));
+    for (float y = window->DC.CursorStartPos.y; y < window->DC.CursorMaxPos.y; y += 5)
+    {
+        io.AddMousePosEvent(window->DC.CursorStartPos.x + ImGui::CalcTextSize("Type:     ").x + 12, y);
+        frame();
+        if (context.HoveredId == combo) break;
+    }
+    ASSERT_EQ(context.HoveredId, combo);
+    const auto click = [&]()
+    {
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        return frame();
+    };
+    const auto menu = click();
+    ASSERT_NE(menu.find("Ice giant"), std::string::npos) << menu;
+    ASSERT_FALSE(context.OpenPopupStack.empty());
+    const auto* popup = context.OpenPopupStack.back().Window;
+    ASSERT_TRUE(popup);
+    std::vector<double> weights;
+    double target = 0;
+    for (const auto& option : before.at("alternatives"))
+    {
+        const double weight = option.at("conditional_probability");
+        weights.push_back(weight);
+        if (option.at("class_code") == ice_giant) target = weight;
+    }
+    ASSERT_GT(target, 0);
+    ASSERT_NE(initial_type, ice_giant);
+    const auto index = std::count_if(weights.begin(), weights.end(), [target](double w) { return w > target; });
+    io.AddMousePosEvent(popup->DC.CursorStartPos.x + 10,
+        popup->DC.CursorStartPos.y + index * ImGui::GetTextLineHeightWithSpacing() + 4);
+    frame();
+    const auto after = click();
+    ASSERT_EQ(world->type, ice_giant) << after;
+    EXPECT_EQ(world->surf_map, nullptr);
+    EXPECT_EQ(world->cloud_map, nullptr);
+    const auto mixture = world->atm->comp->to_json();
+    load_textures(world);
+    EXPECT_EQ(world->atm->comp->to_json(), mixture);
+    ASSERT_TRUE(world->cloud_map && world->cloud_map->is_complete());
+    EXPECT_EQ(world->type, ice_giant);
+    const auto percent = target < .01 ? "<1" : std::to_string(std::lround(100 * target));
+    EXPECT_NE(frame().find("Confidnc. " + percent + "%"), std::string::npos);
+    ASSERT_TRUE(select_planet_scenario(*world, before.at("selected_category").get<std::string>()));
+    load_textures(world);
+    ASSERT_TRUE(world->surf_map && world->surf_map->is_complete());
+    EXPECT_EQ(world->type, initial_type);
+    EXPECT_EQ(world->classification_evidence.at("joint_inference").at("alternatives"), before.at("alternatives"));
+    io.AddMousePosEvent(-100, -100);
 }

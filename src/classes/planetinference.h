@@ -2,6 +2,7 @@
 #define ALIENORUM_PLANETINFERENCE_H
 
 #include <mutex>
+#include <string>
 #include "nlohmann/json.hpp"
 
 namespace alienorum
@@ -31,6 +32,7 @@ namespace alienorum
     // stored in classification_evidence. Supplied environmental values remain authoritative.
     // Bulk catalog classification reuses existing results without starting an initial fit.
     // Texture workers and explicit requests allow the first calculation.
+    bool select_planet_scenario(Planet& planet, const std::string& category);
     bool apply_joint_planet_inference(Star& host, Planet& planet, bool allow_initial_calculation = true);
 }
 
