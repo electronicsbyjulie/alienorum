@@ -16139,9 +16139,9 @@ TEST_F(RenderingRegressionTest, SystemPanelShowsWeightedPlanetScenarios)
     set(is_mouse_over_window, false);
     const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
     const double selected_weight = world->classification_evidence.at("joint_inference").at("selected_probability");
-    const auto expected = "Confidence  " + std::to_string(std::lround(100 * selected_weight)) + "%";
+    const auto expected = "Confidnc. " + std::to_string(std::lround(100 * selected_weight)) + "%";
     ASSERT_NE(panel.find(expected), std::string::npos) << panel;
-    EXPECT_EQ(panel.find("Confidence"), panel.rfind("Confidence")) << panel;
+    EXPECT_EQ(panel.find("Confidnc."), panel.rfind("Confidnc.")) << panel;
     for (const auto* label : {"Model scenarios", "Solid surface", "Liquid water", "At least 0.5 atm",
         "At least 1 atm", "Land and water", "Gas envelope", "Atmosphere "})
         EXPECT_EQ(panel.find(label), std::string::npos) << panel;
@@ -16203,7 +16203,7 @@ TEST_F(RenderingRegressionTest, SystemPanelSeparatesTheDisplayedWorldFromOverlap
     const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
     const auto& fit = world->classification_evidence.at("joint_inference");
     const double selected_weight = fit.at("selected_probability");
-    const auto expected = "Confidence  " + std::to_string(std::lround(100 * selected_weight)) + "%";
+    const auto expected = "Confidnc. " + std::to_string(std::lround(100 * selected_weight)) + "%";
     EXPECT_NE(panel.find(expected), std::string::npos) << panel;
     for (const auto* label : {"Shown:", "Outcome weight", "Exposed land", "Liquid water", "Surface ice",
         "At least 10 bar", "Water or ice", "Ocean with ice", "Frozen water"})
@@ -16225,11 +16225,49 @@ TEST_F(RenderingRegressionTest, SystemPanelConfidenceUsesCategoryWeightAndOmitsM
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
     const auto readout = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
-    EXPECT_EQ(readout().find("Confidence"), std::string::npos);
+    EXPECT_EQ(readout().find("Confidnc."), std::string::npos);
     summary["category_weight"] = .522;
-    EXPECT_NE(readout().find("Confidence  52%"), std::string::npos);
+    EXPECT_NE(readout().find("Confidnc. 52%"), std::string::npos);
     summary["category_weight"] = .996;
-    EXPECT_NE(readout().find("Confidence  >99%"), std::string::npos);
+    EXPECT_NE(readout().find("Confidnc. >99%"), std::string::npos);
     summary["category_weight"] = 0;
-    EXPECT_NE(readout().find("Confidence  0%"), std::string::npos);
+    EXPECT_NE(readout().find("Confidnc. 0%"), std::string::npos);
+}
+
+TEST_F(RenderingRegressionTest, SystemPanelShowsAdoptedPlanetTypeImmediatelyAboveConfidence)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto readout = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
+    world->type = icy;
+    EXPECT_NE(readout().find("Type:     Icy"), std::string::npos);
+    world->ensure_atmosphere()->pressure_model["scenario_summary"] = {{"category_weight", .522}, {"category", "ocean_world"}};
+    const std::pair<cel_obj_type, const char*> examples[] =
+    {
+        {rocky, "Rocky"}, {icy, "Icy"}, {gas_giant, "Gas giant"}, {ice_giant, "Ice giant"},
+        {hot_jupiter, "Hot Jupiter"}, {clearskies, "Clear gas giant"}, {waterworld, "Water world"},
+        {hycean, "Hycean"}, {lavaworld, "Lava world"}
+    };
+    for (const auto& example : examples)
+    {
+        world->type = example.first;
+        const auto panel = readout();
+        const auto row = std::string("Type:     ") + example.second;
+        const auto pos = panel.find(row);
+        ASSERT_NE(pos, std::string::npos) << panel;
+        EXPECT_EQ(panel.find_first_not_of(" \r\n\t", pos + row.size()), panel.find("Confidnc. 52%")) << panel;
+    }
+    world->lock_type = true;
+    const auto supplied = readout();
+    EXPECT_NE(supplied.find("Type:     Lava world"), std::string::npos);
+    EXPECT_EQ(supplied.find("Confidnc."), std::string::npos);
 }

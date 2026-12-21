@@ -1465,6 +1465,32 @@ namespace
         return {estimated ? ValueOrigin::estimated : ValueOrigin::observed, std::move(source)};
     }
 
+    const char* planet_type_label(cel_obj_type type)
+    {
+        switch (type)
+        {
+            case rocky: return "Rocky";
+            case icy: return "Icy";
+            case gas_giant: return "Gas giant";
+            case ice_giant: return "Ice giant";
+            case hot_jupiter: return "Hot Jupiter";
+            case clearskies: return "Clear gas giant";
+            case waterworld: return "Water world";
+            case hycean: return "Hycean";
+            case lavaworld: return "Lava world";
+            default: return nullptr;
+        }
+    }
+
+    ValueEvidence planet_type_evidence(const Planet& planet)
+    {
+        if (!planet.user_added && planet.cenobj && planet.cenobj->typeclass() == class_star
+            && is_catalog_sun(*static_cast<const Star*>(planet.cenobj)) && !planet.asteroid_no)
+            return {ValueOrigin::observed, "Solar System planet classification."};
+        if (planet.lock_type) return {ValueOrigin::unknown, "Planet type supplied with this world."};
+        return {ValueOrigin::estimated, "Planet type estimated from the available observations and model."};
+    }
+
     ValueEvidence surface_pressure_evidence(const Planet& planet)
     {
         if (!planet.atm) return {};
@@ -1782,6 +1808,11 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 const auto unit = pressure_display_unit(pressure);
                 show(surface_pressure_evidence(*planet), "Atmosph.  %.6g %s", unit.from_base(pressure), unit.symbol);
             }
+            if (planet && cls == class_planet)
+            {
+                if (const char* label = planet_type_label(planet->type))
+                    show(planet_type_evidence(*planet), "Type:     %s", label);
+            }
             if (planet && planet->atm && !planet->atm->pressure_supplied && !planet->lock_type)
             {
                 const auto& model = planet->atm->pressure_model;
@@ -1798,7 +1829,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                                 : confidence > .99 && confidence < 1 ? ">99"
                                 : std::to_string(std::lround(100 * confidence));
                             show({ValueOrigin::estimated, "How strongly the model favors this kind of world. Individual details may vary."},
-                                "Confidence  %s%%", percent.c_str());
+                                "Confidnc. %s%%", percent.c_str());
                         }
                     }
                 }
