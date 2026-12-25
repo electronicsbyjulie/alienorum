@@ -7,6 +7,7 @@
 #include "surfacephase.h"
 #include <queue>
 #include <limits>
+#include <vector>
 
 using namespace alienorum;
 
@@ -74,7 +75,8 @@ namespace
             unsigned int revision = 0;
             std::pair<RGB3, SurfaceMaterial> value;
         };
-        static thread_local std::array<Entry, 16384> entries;
+        // SDL uses small thread stacks. Allocate the cache only on threads that sample terrain.
+        static thread_local std::vector<Entry> entries(16384);
         using Key = std::tuple<Map*, unsigned int, uint32_t, double, double>;
         static thread_local Key previous;
         const Key key = {map, map->gen, field.world_id(), radius, strength};

@@ -1521,7 +1521,7 @@ namespace
     {
         if (!planet.user_added && planet.cenobj && planet.cenobj->typeclass() == class_star
             && is_catalog_sun(*static_cast<const Star*>(planet.cenobj)) && !planet.asteroid_no)
-            return {ValueOrigin::observed, "Solar System planet classification."};
+            return {ValueOrigin::observed, "Planet classification from the solar system catalog."};
         if (planet.lock_type) return {ValueOrigin::unknown, "Planet type supplied with this world."};
         return {ValueOrigin::estimated, "Planet type estimated from the available observations and model."};
     }
