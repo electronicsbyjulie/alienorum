@@ -180,7 +180,7 @@ namespace
             const FictionalRegion region = dialog.region;
             dialog.worker = std::async(std::launch::async, [galaxy, region]()
             {
-                return generate_fictional_stars(galaxy, region, &dialog.cancel, &dialog.progress);
+                return generate_fictional_stars(galaxy, region, &dialog.cancel, &dialog.progress, true);
             });
             dialog.running = true;
         }
@@ -606,7 +606,7 @@ void draw_fictional_region()
     ImGui::TextWrapped("%s", dialog.galaxy.image.available() ? (dialog.galaxy.milky_way
         ? "Click the Milky Way band to choose a direction, then adjust distance."
         : "Click the image to choose a location. Green boundaries suggest a habitable region.")
-        : "No image has been saved locally for this galaxy. Using a fictional model based on galaxy shape.");
+        : "No image is available locally for this galaxy. Using a fictional model based on galaxy shape.");
     ImGui::BeginDisabled(dialog.running);
     draw_location_preview(image_height);
     ImGui::EndDisabled();

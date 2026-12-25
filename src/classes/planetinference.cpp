@@ -341,7 +341,8 @@ static bool fit_scenarios(Star& host, Planet& p, bool allow_initial_calculation,
             masses.push_back({minimum_mass / sqrt(1 - cosine * cosine), 1.0 / 3});
     }
     else if (mass_prior > 0 && !observed_radius)
-        masses = {{mass_prior / 2, .25}, {mass_prior, .5}, {mass_prior * 2, .25}};
+        masses = {{mass_prior / estimated_planet_mass_factor, .25}, {mass_prior, .5},
+            {mass_prior * estimated_planet_mass_factor, .25}};
     else
     {
         // A log-uniform fallback, not a measured occurrence distribution. Quarter-dex

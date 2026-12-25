@@ -5505,6 +5505,14 @@ TEST_F(RenderingRegressionTest, MeissaFictionalMoonRendersWavesInACoolBasin)
     set(randomize_txgen, true);
     set(objedtwnd, false);
     set(show_taucalc, false);
+    EXPECT_LT(moon->get_surface_pressure(), 611.657);
+    EXPECT_FLOAT_EQ(moon->has_water, 0);
+    // Author a separate scenario so the wave check can exercise a cool basin.
+    ASSERT_TRUE(moon->set_surface_pressure_reference(oneatm));
+    moon->temperature = 380;
+    moon->temperature_supplied = true;
+    moon->has_water = .85;
+    moon->has_water_supplied = true;
     load_textures(moon);
     ASSERT_TRUE(moon->surf_map && moon->surf_map->is_complete());
     ASSERT_GT(moon->estimate_surface_temperature(), surface_boiling_k(moon->get_surface_pressure()));

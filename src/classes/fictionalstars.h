@@ -85,7 +85,8 @@ namespace alienorum
     std::string fictional_population_id();
     const char* fictional_center_type(int index);
     FictionalBatch generate_fictional_stars(const FictionalGalaxy& galaxy, const FictionalRegion& region,
-        const std::atomic<bool>* cancel = nullptr, std::atomic<int>* progress = nullptr);
+        const std::atomic<bool>* cancel = nullptr, std::atomic<int>* progress = nullptr,
+        bool defer_planet_environments = false);
 }
 
 #endif

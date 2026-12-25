@@ -10,6 +10,7 @@ namespace alienorum
     class Star;
     class Planet;
     extern thread_local bool planet_environments_deferred;
+    inline constexpr double estimated_planet_mass_factor = 2;
     std::recursive_mutex& planet_inference_mutex(const Planet& planet);
     nlohmann::json snapshot_joint_planet_inference(const Planet& planet);
 

@@ -541,6 +541,13 @@ void Planet::ensure_environment()
 {
     if (!environment_pending || planet_environments_deferred) return;
     // Finish on the display thread before publishing the planet to texture workers.
+    if (fictional_world)
+    {
+        environment_pending = false;
+        apply_cosmic_shoreline(true);
+        if (get_surface_pressure() > 0) get_atmospheric_tau();
+        return;
+    }
     setup_atm_ring_props(true);
 }
 

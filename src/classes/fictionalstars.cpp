@@ -3,6 +3,7 @@
 #include "galaxyimage.h"
 #include "wdcolor.h"
 #include "moon.h"
+#include "planetinference.h"
 #include "serial.h"
 #include "galaxygeometry.h"
 #include "exocons.h"
@@ -572,7 +573,7 @@ void alienorum::restore_fictional_motion(Star& star)
 }
 
 FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy, const FictionalRegion& region,
-    const std::atomic<bool>* cancel, std::atomic<int>* progress)
+    const std::atomic<bool>* cancel, std::atomic<int>* progress, bool defer_planet_environments)
 {
     FictionalBatch result;
     const auto start = std::chrono::steady_clock::now();
@@ -1023,6 +1024,8 @@ FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy
     }
     if (region.planetary_systems)
     {
+        // Moon placement uses the final radii and rings of its parent planet.
+        const bool defer = defer_planet_environments && !region.add_moons;
         std::mt19937_64 random(region.seed ^ 0x743ad81fe0962bc5ULL);
         std::mt19937_64 moon_random(region.seed ^ 0x4de925a0b7348c16ULL);
         std::vector<Star*> hosts;
@@ -1067,6 +1070,7 @@ FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy
             const int count = 3+random()%8;
             std::vector<std::unique_ptr<Planet>> planets;
             double axis = inner*(1+draw());
+            double previous_generated_mass = 0;
             for (int i = 0; i < count; ++i)
             {
                 auto planet = std::make_unique<Planet>();
@@ -1092,7 +1096,11 @@ FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy
                 if (!planets.empty())
                 {
                     const Planet& previous = *planets.back();
-                    const double h = 8*std::cbrt((planet->mass+previous.mass)/(3*host->mass));
+                    // Keep preview orbits stable when moon placement forces early inference.
+                    const double spacing_mass = defer_planet_environments
+                        ? estimated_planet_mass_factor * (planet->mass + previous_generated_mass)
+                        : planet->mass + previous.mass;
+                    const double h = 8*std::cbrt(spacing_mass/(3*host->mass));
                     axis = previous.orbit->semimajor_axis*(1+previous.orbit->eccentricity+h)
                         /(1-planet->orbit->eccentricity-h)*(1.05+draw()*0.25);
                 }
@@ -1114,7 +1122,9 @@ FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy
                 // Preserve mass/orbit draws and the independent moon stream.
                 std::mt19937_64 orientation_random(region.seed ^ uint64_t(planet->rnd_seed) ^ 0x8f2a693c51bd407eULL);
                 generate_fictional_planet_orientation(*planet, orientation_random);
-                planet->apply_cosmic_shoreline(true);
+                previous_generated_mass = planet->mass;
+                if (defer) planet->environment_pending = true;
+                else planet->apply_cosmic_shoreline(true);
                 planet->update_location(simnow);
                 planets.push_back(std::move(planet));
             }

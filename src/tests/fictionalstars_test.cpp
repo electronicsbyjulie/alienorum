@@ -1386,6 +1386,35 @@ TEST_F(FictionalStarsTest, PlanetaryHostSelectionAlwaysIncludesTheCenterStar)
     }
 }
 
+TEST_F(FictionalStarsTest, PopulationPreviewDefersPlanetClimateAndKeepsOrbitsWhenAddingMoons)
+{
+    region.star_count = 12;
+    region.planetary_systems = true;
+    auto preview = generate_fictional_stars(model, region, nullptr, nullptr, true);
+    ASSERT_TRUE(preview.error.empty()) << preview.error;
+    ASSERT_FALSE(preview.worlds.empty());
+    region.add_moons = true;
+    auto with_moons = generate_fictional_stars(model, region, nullptr, nullptr, true);
+    ASSERT_TRUE(with_moons.error.empty()) << with_moons.error;
+    ASSERT_EQ(preview.planets, with_moons.planets);
+    size_t index = 0;
+    for (const auto& eager : with_moons.worlds)
+    {
+        if (eager->typeclass() != class_planet) continue;
+        ASSERT_LT(index, preview.worlds.size());
+        auto& deferred = *preview.worlds[index++];
+        ASSERT_TRUE(deferred.environment_pending);
+        ASSERT_EQ(deferred.to_json().at("environment_pending"), true);
+        EXPECT_STREQ(deferred.name, eager->name);
+        EXPECT_DOUBLE_EQ(deferred.orbit->semimajor_axis, eager->orbit->semimajor_axis);
+        deferred.ensure_environment();
+        EXPECT_FALSE(deferred.environment_pending);
+        EXPECT_DOUBLE_EQ(deferred.mass, eager->mass);
+        EXPECT_DOUBLE_EQ(deferred.get_surface_pressure(), eager->get_surface_pressure());
+    }
+    EXPECT_EQ(index, preview.worlds.size());
+}
+
 TEST_F(FictionalStarsTest, RotatingAGalaxyRotatesEveryGeneratedSystemWithoutChangingItsPopulation)
 {
     region.star_count = 128;

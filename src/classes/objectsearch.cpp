@@ -27,8 +27,9 @@ namespace
 
     TargetRegistry& targets()
     {
-        static TargetRegistry registry;
-        return registry;
+        // Static celestial objects can retire their tokens during process shutdown.
+        static TargetRegistry* const registry = new TargetRegistry;
+        return *registry;
     }
 
     uint64_t target_token(const CelestialObject* object)
