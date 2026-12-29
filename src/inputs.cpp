@@ -1716,7 +1716,7 @@ static void walk_surface(CelestialObject& body, double direction)
     if (coslat) viewer_lon += step * east / coslat;
     save_viewer_latlon = false;
 
-    const Map* map = body.surf_map;
+    Map* map = body.surf_map;
     if (!step || trackidx >= 0 || uses_gaseous_map(body.type) || generating_fic_texture
         || !map || !map->is_complete()) return;
     const auto [width, height] = map->bump_raster_size();
@@ -1727,12 +1727,20 @@ static void walk_surface(CelestialObject& body, double direction)
     const double surface_radius = body.get_equatorial_radius();
     const double terrain_radius = surface_radius > 0 ? surface_radius : radius;
     const TerrainVector axes{terrain_radius, terrain_radius, terrain_radius};
-    const auto elevation = [map](double latitude, double longitude)
+    Planet* planet = body.typeclass() == class_planet || body.typeclass() == class_moon
+        ? static_cast<Planet*>(&body) : nullptr;
+    static SurfaceBiomes field;
+    field.set_world(static_cast<uint32_t>(whereami));
+    SurfaceSampler surface(planet, map, field, terrain_radius, shore_displacement);
+    surface.use_measured_shore(viewer_lat, viewer_lon);
+    const auto elevation = [&surface](double latitude, double longitude)
     {
-        return map->elevation_at_bilinear(latitude, longitude);
+        return surface.skyline_elevation(latitude, longitude);
     };
     const auto slope = [&](double latitude, double longitude)
     {
+        // A nearby bank can fall inside the normal samples even while we are on level water.
+        if (surface.basin_at(latitude, longitude)) return 0.0;
         // Symmetric latitude samples keep a flat map level close to the poles.
         const double sample_step = std::min(lat_step, half_pi - fabs(latitude));
         if (!(sample_step > 0)) return 0.0;
@@ -1795,25 +1803,6 @@ void process_key_end()
         }
 }
 
-void process_key_F1()
-{
-    menu = !menu;
-}
-
-void process_key_shift_F1()
-{
-}
-
-void process_key_F2()
-{
-    pending_default_universe = true;
-    process_pending_universe_load();
-}
-
-void process_key_shift_F2()
-{
-}
-
 bool default_universe_load_pending()
 {
     return pending_default_universe;
@@ -1834,6 +1823,25 @@ void process_pending_universe_load()
     {
         load_univ = path;
     }
+}
+
+void process_key_F1()
+{
+    menu = !menu;
+}
+
+void process_key_shift_F1()
+{
+}
+
+void process_key_F2()
+{
+    pending_default_universe = true;
+    process_pending_universe_load();
+}
+
+void process_key_shift_F2()
+{
 }
 
 void process_key_F3()
@@ -1857,11 +1865,6 @@ void process_key_shift_F4()
     toggle_loaded_universe_objects_dialog();
 }
 
-void process_key_shift_F5()
-{
-    ExoConsGenerator::save_current_vantage();
-}
-
 void process_key_F5()
 {
     bool expected = false;
@@ -1875,6 +1878,11 @@ void process_key_F5()
     }
     splash = true;
     reload_thread = std::thread(reload_stuff);
+}
+
+void process_key_shift_F5()
+{
+    ExoConsGenerator::save_current_vantage();
 }
 
 void process_pending_constellation_reload()

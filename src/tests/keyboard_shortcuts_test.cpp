@@ -1590,6 +1590,59 @@ TEST_F(KeyboardShortcutEvents, WalkingFollowsChangesInGradeWithGravityDefiningUp
     state = saved;
 }
 
+TEST_F(KeyboardShortcutEvents, WalkingOverSubmergedRidgePreservesPitch)
+{
+    class RidgeMap : public Map
+    {
+        public:
+        RidgeMap()
+        {
+            image_width = 3600;
+            image_height = 2;
+            allocated = image_width * image_height;
+            lon_scale = image_width / (2 * _pi);
+            lat_scale = image_height / _pi;
+            red_data = new unsigned char[allocated]{};
+            green_data = new unsigned char[allocated]{};
+            blue_data = new unsigned char[allocated]{};
+            bump_data = new double[allocated];
+            std::fill_n(bump_data, allocated, -20.0);
+            for (unsigned long row = 0; row < image_height; ++row)
+                bump_data[row * image_width + image_width / 2 + 1] = -10;
+            touch_gen();
+        }
+    };
+
+    auto state = std::tie(view_mode, whereami, trackidx, viewer_lat, viewer_lon, frame_dur, azimuth,
+        altitude, save_viewer_latlon, viewchanged, editing);
+    const auto saved = std::apply([](auto&... values) { return std::make_tuple(values...); }, state);
+    auto* world = make_planet(make_star());
+    const double cell = 2 * _pi / 3600;
+    world->volumetric_mean_radius = 10 / cell;
+    world->type = waterworld;
+    world->has_water = 1;
+    world->surf_map = new RidgeMap();
+    view_mode = vm_horizon;
+    whereami = world->seqno;
+    trackidx = -1;
+    viewer_lat = 0;
+    viewer_lon = -cell;
+    frame_dur = .25;
+    azimuth = half_pi;
+    altitude = .1;
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_LeftShift, true);
+    for (int i = 0; i < 4; ++i)
+    {
+        press(ImGuiKey_End);
+        EXPECT_NEAR(viewer_lon, i * cell, 1e-12);
+        EXPECT_DOUBLE_EQ(altitude, .1);
+    }
+    io.AddKeyEvent(ImGuiKey_LeftShift, false);
+    frame(true);
+    state = saved;
+}
+
 TEST_F(KeyboardShortcutEvents, BracketsExclusivelyToggleRiseAndSetAlerts)
 {
     auto* tracked = make_star("Tracked object");
