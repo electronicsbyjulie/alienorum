@@ -2092,12 +2092,12 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         }
 
         if (s && std::isfinite(s->metallicity) &&
-            (s->metallicity_ratio == "[Fe/H]" || s->metallicity_ratio == "[M/H]"))
+            (s->metallicity_ratio == "[Fe/H]" || s->metallicity_ratio == "[M/H] "))
         {
             const auto& source = s->metallicity_source;
             const bool observed = source == "NASA pscomppars" || source == "exoplanet.eu" || source.find("XHIP V/137D") == 0;
             show({observed ? ValueOrigin::observed : ValueOrigin::unknown, source},
-                "%-9s%+.2f dex", (s->metallicity_ratio + ":").c_str(), s->metallicity);
+                "%-9s%+.2f  dex", (s->metallicity_ratio + ":").c_str(), s->metallicity);
         }
         if (s && cls == class_star)
         {
@@ -2127,7 +2127,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 if (*estimated) origin = ValueOrigin::estimated;
                 else if (evidence_text(age, "source") != "NASA_pscomppars") origin = ValueOrigin::observed;
             }
-            show({origin, std::move(detail)}, "Age:     %.2f %s", displayed_age.first, displayed_age.second);
+            show({origin, std::move(detail)}, "Age:      %.2f %s", displayed_age.first, displayed_age.second);
         }
 
         #if 0
