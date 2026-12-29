@@ -82,7 +82,7 @@ namespace
 
 bool Star::calibrated_iron_abundance(double& value, double& uncertainty) const
 {
-    if (metallicity_ratio != "[Fe/H]" || !std::isfinite(metallicity)) return false;
+    if (metallicity_ratio != MetallicityRatio::FeH || !std::isfinite(metallicity)) return false;
     value = metallicity;
     if (fictional_origin.is_object())
     {
@@ -356,7 +356,7 @@ void CatalogReader::apply_stellar_abundances(Star* host)
             if (std::isfinite(value) && text_field(iron, "ratio") == "[Fe/H]")
             {
                 host->metallicity = value;
-                host->metallicity_ratio = "[Fe/H]";
+                host->metallicity_ratio = MetallicityRatio::FeH;
                 host->metallicity_source = text_field(table, "source");
                 const double error = numeric(iron, "error");
                 if (std::isfinite(error) && error >= 0)
@@ -390,7 +390,7 @@ const json& alienorum::planet_formation_chemistry(const Star& host)
             const bool iron_measured = std::isfinite(iron);
             if (!iron_measured)
             {
-                iron = std::isfinite(host.metallicity) && (host.metallicity_ratio == "[Fe/H]" || host.metallicity_ratio == "[M/H]")
+                iron = std::isfinite(host.metallicity) && host.has_hydrogen_scale()
                     ? host.metallicity : 0;
             }
             double nitrogen_log = abundance_log(elements, solar, "N");
@@ -501,7 +501,7 @@ MetallicityPrior alienorum::planet_envelope_prior(const Star& host, double earth
     const bool calibrated_abundance = host.calibrated_iron_abundance(metal, error);
     if (!calibrated_abundance)
     {
-        if (scenario.empty() || host.metallicity_ratio != "[Fe/H]" || !std::isfinite(host.metallicity))
+        if (scenario.empty() || host.metallicity_ratio != MetallicityRatio::FeH || !std::isfinite(host.metallicity))
         {
             result.reason = "unqualified_iron_abundance";
             return result;

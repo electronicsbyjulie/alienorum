@@ -120,7 +120,7 @@ namespace
         h.temperature = s.estimate_temperature();
         if (!(h.temperature > 0) || !std::isfinite(h.temperature)) h.temperature = 5780;
         h.metal = std::isfinite(s.metallicity)
-            && (s.metallicity_ratio == "[Fe/H]" || s.metallicity_ratio == "[M/H]");
+            && s.has_hydrogen_scale();
         const double z = h.metal ? s.metallicity : 0;
         double m = s.mass > 0 && std::isfinite(s.mass) ? s.mass / solar_mass : 1;
         h.remnant = s.is_white_dwarf();
@@ -507,7 +507,7 @@ json CosmicShore::input_state(Star& s, Planet& p, const AtmosphericInventory& in
         || p.atm->pressure_model.value("generated_composition", json(nullptr)) != p.atm->comp->to_json());
     const double equilibrium = p.equilibrium_temperature();
     auto state = json::array({"volatile_budget_v5", number(p.mass), number(p.volumetric_mean_radius), static_cast<int>(p.type),
-        number(stellar_flux(s, p)), number(s.mass), number(s.metallicity), s.metallicity_ratio,
+        number(stellar_flux(s, p)), number(s.mass), number(s.metallicity), s.metallicity_label(),
         s.is_main_sequence(), number(p.albedo), inventory.to_json(), s.has_disk, number(s.disk_inner_edge_sma),
         number(equilibrium), p.has_supplied_mean_temperature() ? number(p.temperature) : json(nullptr),
         authored ? p.atm->comp->to_json() : json(nullptr), number(p.tidal_heat_flux())});

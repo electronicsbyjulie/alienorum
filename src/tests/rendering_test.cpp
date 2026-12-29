@@ -4,6 +4,7 @@
 #include "../loaders.h"
 #include <algorithm>
 #include <cstdlib>
+#include <cctype>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -12998,8 +12999,34 @@ TEST_F(UniverseFixture, ThermalShortcutKeepsTheMapViewThroughTheCycle)
     delete_the_universe();
 }
 
+
+namespace
+{
+    // Match the rendered value by field identity, regardless of its caption or padding.
+    struct Readout : PanelFields
+    {
+        auto locate(const std::string& id) const
+        {
+            return std::find_if(begin(), end(), [&](const auto& row) { return row.id == id; });
+        }
+
+        std::string value(const std::string& id) const
+        {
+            const auto row = locate(id);
+            if (row == end()) return {};
+            std::string result;
+            for (unsigned char c : row->value)
+            {
+                if (!std::isspace(c)) result += c;
+            }
+            return result;
+        }
+    };
+}
+
 TEST_F(RenderingRegressionTest, StellarThermalShortcutDrawsHotPolesAndACoolEquator)
 {
+    Readout fields;
     make_star("Sol");
     auto* star = make_star("Rapid rotator");
     star->temperature = 8000;
@@ -13035,10 +13062,10 @@ TEST_F(RenderingRegressionTest, StellarThermalShortcutDrawsHotPolesAndACoolEquat
     auto& io = ImGui::GetIO();
     io.MousePos = ImVec2(dispcx, dispcy);
     ImGui::LogToBuffer();
-    draw_objinf_window(io);
+    draw_objinf_window(io, &fields);
     const std::string readout = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
-    EXPECT_NE(readout.find("Est. temp.: 7548.0 K"), std::string::npos) << readout;
+    EXPECT_EQ(fields.value("temperature"), "7548.0K") << readout;
 }
 
 TEST_F(UniverseFixture, ThermalRasterMatchesLocalTemperatureEstimates)
@@ -13063,6 +13090,7 @@ TEST_F(UniverseFixture, ThermalRasterMatchesLocalTemperatureEstimates)
 
 TEST_F(RenderingRegressionTest, StatusPanelShowsTheNamedDevDialAndItsCurrentValue)
 {
+    Readout fields;
     make_star("Sol");
     make_star("Status panel host");
     set(statuswnd, true);
@@ -13078,41 +13106,34 @@ TEST_F(RenderingRegressionTest, StatusPanelShowsTheNamedDevDialAndItsCurrentValu
     const auto capture_status = [&]()
     {
         ImGui::LogToBuffer();
-        draw_status_window(io);
+        draw_status_window(io, &fields);
         const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
         ImGui::LogFinish();
         ImGui::EndFrame();
         ImGui::NewFrame();
         return text;
     };
-    const auto dial_value = [](const std::string& text) -> std::optional<double>
+    const auto dial_value = [&]() -> std::optional<double>
     {
-        std::istringstream rows(text);
-        for (std::string line; std::getline(rows, line);)
-        {
-            const auto start = line.find_first_not_of(" \t");
-            if (start == std::string::npos || ImStrnicmp(line.c_str() + start, "Dev dial:", 9) != 0) continue;
-            const char* value = line.c_str() + start + 9;
-            char* end = nullptr;
-            const double parsed = std::strtod(value, &end);
-            if (end != value) return parsed;
-        }
-        return std::nullopt;
+        const auto dial = fields.value("dev_dial");
+        if (dial.empty()) return std::nullopt;
+        return std::stod(dial);
     };
 
     const auto hidden = capture_status();
-    EXPECT_NE(hidden.find("Star colors (Ctrl+J):"), std::string::npos) << hidden;
-    EXPECT_EQ(dial_value(hidden), std::nullopt) << hidden;
+    EXPECT_FALSE(fields.value("star_colors").empty()) << hidden;
+    EXPECT_EQ(dial_value(), std::nullopt) << hidden;
     show_dev_dial = true;
     const auto shown = capture_status();
-    EXPECT_EQ(dial_value(shown), 1.25) << shown;
+    EXPECT_EQ(dial_value(), 1.25) << shown;
     dev_dial = 2.375;
     const auto adjusted = capture_status();
-    EXPECT_EQ(dial_value(adjusted), 2.375) << adjusted;
+    EXPECT_EQ(dial_value(), 2.375) << adjusted;
 }
 
 TEST_F(RenderingRegressionTest, SurfaceMapAndPlanetfallShowTheSameLocalTemperature)
 {
+    Readout fields;
     set(simnow, double(J2000_TIME_T));
     set(JDnow, J2000);
     auto* host = make_star("Sol");
@@ -13147,17 +13168,20 @@ TEST_F(RenderingRegressionTest, SurfaceMapAndPlanetfallShowTheSameLocalTemperatu
 
     ImGui::LogToBuffer();
     view_mode = vm_thermal;
-    draw_objinf_window(io);
+    draw_objinf_window(io, &fields);
+    const auto map_temperature = fields.value("temperature");
     const std::string map_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
     ImGui::LogToBuffer();
     view_mode = vm_horizon;
-    draw_status_window(io);
+    draw_status_window(io, &fields);
     const std::string horizon_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
 
-    EXPECT_NE(map_text.find(std::string("Temp:     ") + temperature), std::string::npos) << map_text;
-    EXPECT_NE(horizon_text.find(std::string("Est. temp.:   ") + temperature), std::string::npos) << horizon_text;
+    std::string expected = temperature;
+    expected.erase(std::remove(expected.begin(), expected.end(), ' '), expected.end());
+    EXPECT_EQ(map_temperature, expected) << map_text;
+    EXPECT_EQ(fields.value("temperature").find(expected + "/"), 0u) << horizon_text;
 }
 
 TEST(BumpMapViewTest, RasterContainsTheStoredElevations)
@@ -15209,6 +15233,7 @@ TEST_F(RenderingRegressionTest, StatusClockShowsBothSidesOfCivilTimeChangesInBot
 
 TEST_F(RenderingRegressionTest, ObjectPanelReportsTheEstimatedStellarNorthPoleAndOrbitalTilt)
 {
+    Readout fields;
     auto* primary = make_star("Pole test primary");
     auto* companion = make_star("Pole test companion");
     surface_magnitudes.assign(2, 0.0);
@@ -15227,18 +15252,19 @@ TEST_F(RenderingRegressionTest, ObjectPanelReportsTheEstimatedStellarNorthPoleAn
     set(objinfwnd, true);
 
     set(view_mode, vm_spaceship);
-    const auto spaceship = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    const auto spaceship = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     EXPECT_NE(spaceship.find("Estimated rotation pole"), std::string::npos) << spaceship;
-    EXPECT_NE(spaceship.find("PoleRA:   06:00:00.0"), std::string::npos) << spaceship;
-    EXPECT_NE(spaceship.find("PoleDecl: +30:00:00"), std::string::npos) << spaceship;
+    EXPECT_EQ(fields.value("pole_ra"), "06:00:00.0") << spaceship;
+    EXPECT_EQ(fields.value("pole_declination"), "+30:00:00") << spaceship;
 
     set(view_mode, vm_system);
-    const auto system = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
-    EXPECT_NE(system.find("Obliq.:   60.00 deg"), std::string::npos) << system;
+    const auto system = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
+    EXPECT_EQ(fields.value("obliquity"), "60.00deg") << system;
 }
 
 TEST_F(RenderingRegressionTest, ObjectPanelHidesPoleCoordinatesWithoutSpecifiedOrientation)
 {
+    Readout fields;
     auto* host = make_star("Star with known orientation");
     host->known_poles = true;
     auto* star = make_star("Star with unspecified orientation");
@@ -15274,11 +15300,11 @@ TEST_F(RenderingRegressionTest, ObjectPanelHidesPoleCoordinatesWithoutSpecifiedO
             SCOPED_TRACE(object->name);
             SCOPED_TRACE(vmtext[mode]);
             is_an_obj_under_cursor = object->seqno;
-            const auto text = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+            const auto text = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
             ASSERT_NE(text.find(object->name), std::string::npos);
-            for (const char* field : {"PoleRA:", "PoleDecl:", "PoleCons:"})
+            for (const char* field : {"pole_ra", "pole_declination", "pole_constellation"})
             {
-                EXPECT_EQ(text.find(field) != std::string::npos, object == host) << field;
+                EXPECT_EQ(!fields.value(field).empty(), object == host) << field;
             }
         }
     }
@@ -15286,6 +15312,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelHidesPoleCoordinatesWithoutSpecifiedO
 
 TEST_F(RenderingRegressionTest, ObjectPanelShowsOriginsOnTheReadoutRows)
 {
+    Readout fields;
     auto* host = make_star("Origin test star");
     host->stellar_age = {{"value_gyr", 3.5}, {"estimated", true}, {"source", "Example stellar model"},
         {"lower_gyr", 2.5}, {"upper_gyr", 4.5}};
@@ -15314,7 +15341,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelShowsOriginsOnTheReadoutRows)
         io.DisplaySize = ImVec2(1280, 1000);
         ImGui::NewFrame();
         ImGui::LogToBuffer();
-        draw_objinf_window(io);
+        draw_objinf_window(io, &fields);
         const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
         ImGui::LogFinish();
         return text;
@@ -15371,7 +15398,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelShowsOriginsOnTheReadoutRows)
     is_an_obj_under_cursor = host->seqno;
     readout();
     const auto star = readout();
-    EXPECT_NE(star.find("Age:     3.50 Gy"), std::string::npos) << star;
+    EXPECT_EQ(fields.value("age"), "3.50Gy") << star;
     EXPECT_EQ(star.find("~3.50"), std::string::npos) << star;
     const auto star_tooltips = row_tooltips();
     EXPECT_NE(star_tooltips.find("Example stellar model"), std::string::npos);
@@ -15381,6 +15408,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelShowsOriginsOnTheReadoutRows)
 
 TEST_F(RenderingRegressionTest, ObjectPanelKeepsTheLegendAndSelectedSpinAccessibleOffTheScene)
 {
+    Readout fields;
     auto* host = make_star("Origin example star");
     auto* world = make_planet(host, "Wide orbit planet", 100 * AU);
     world->estimate_rotation();
@@ -15419,7 +15447,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelKeepsTheLegendAndSelectedSpinAccessib
         io.DisplaySize = ImVec2(1280, 1000);
         ImGui::NewFrame();
         ImGui::LogToBuffer();
-        draw_objinf_window(io);
+        draw_objinf_window(io, &fields);
         const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
         ImGui::LogFinish();
         return text;
@@ -15448,8 +15476,8 @@ TEST_F(RenderingRegressionTest, ObjectPanelKeepsTheLegendAndSelectedSpinAccessib
     selected = world->seqno;
     const auto selected_info = readout();
     EXPECT_NE(selected_info.find(world->name), std::string::npos) << selected_info;
-    EXPECT_NE(selected_info.find("Rotation:"), std::string::npos) << selected_info;
-    EXPECT_EQ(selected_info.find("Rotation: tidal"), std::string::npos) << selected_info;
+    EXPECT_FALSE(fields.value("rotation").empty()) << selected_info;
+    EXPECT_NE(fields.value("rotation"), "tidal") << selected_info;
     readout();
     std::string tooltips;
     const float x = window->DC.CursorStartPos.x + 2;
@@ -15464,6 +15492,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelKeepsTheLegendAndSelectedSpinAccessib
 
 TEST_F(RenderingRegressionTest, ObjectPanelMarksGeneratedMoonsAroundCatalogPlanetsAsFictional)
 {
+    Readout fields;
     auto* host = make_star("Catalog star");
     auto* planet = make_planet(host, "Seeded giant", 5.2 * AU);
     planet->type = gas_giant;
@@ -15506,16 +15535,16 @@ TEST_F(RenderingRegressionTest, ObjectPanelMarksGeneratedMoonsAroundCatalogPlane
     set(is_mouse_over_window, false);
     set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
 
-    const auto readout = []()
+    const auto readout = [&]()
     {
-        return panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+        return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     };
     readout();
     const auto panel = readout();
     EXPECT_NE(panel.find(moon->name), std::string::npos) << panel;
-    EXPECT_NE(panel.find("Gravity:"), std::string::npos) << panel;
-    EXPECT_NE(panel.find("Mass:"), std::string::npos) << panel;
-    EXPECT_NE(panel.find("Radius:"), std::string::npos) << panel;
+    EXPECT_FALSE(fields.value("gravity").empty()) << panel;
+    EXPECT_FALSE(fields.value("mass").empty()) << panel;
+    EXPECT_FALSE(fields.value("radius").empty()) << panel;
 
     const auto* window = ImGui::FindWindowByName("Object (N)");
     ASSERT_NE(window, nullptr);
@@ -15574,6 +15603,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelMarksCatalogStellarAstrometryPhotomet
 
 TEST_F(RenderingRegressionTest, ObjectPanelUsesEphemerisEvidenceForLunarDistanceAndPhase)
 {
+    Readout fields;
     auto* sun = make_star("Sun");
     auto* earth = make_planet(sun, "Earth");
     earth->location.local_position = Point(AU, 0, 0);
@@ -15606,9 +15636,9 @@ TEST_F(RenderingRegressionTest, ObjectPanelUsesEphemerisEvidenceForLunarDistance
     set(is_mouse_over_window, false);
     set(ImGui::GetStyle().HoverFlagsForTooltipMouse, ImGuiHoveredFlags_None);
 
-    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
-    EXPECT_NE(panel.find("Dist:     384400.00000 km"), std::string::npos) << panel;
-    EXPECT_NE(panel.find("Lit %:    100"), std::string::npos) << panel;
+    const auto panel = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
+    EXPECT_EQ(fields.value("distance"), "384400.00000km") << panel;
+    EXPECT_EQ(fields.value("lit"), "100") << panel;
     const auto lunar = object_panel_tooltips();
     EXPECT_EQ(count_origin_tooltips(lunar, "Measured or well constrained", "Viewing geometry calculated from the orbital ephemeris."), 3);
     EXPECT_EQ(count_origin_tooltips(lunar, "Measured or well constrained", "Illuminated fraction calculated from the light source, object, and observer positions."), 1);
@@ -15702,6 +15732,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelMarksBothPlanetCountsWhenAnyCountedPl
 
 TEST_F(RenderingRegressionTest, ObjectPanelDisplaysTheFullDeepPressureWithAnEstimatedMarker)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     world->ensure_atmosphere()->surface_pressure = 2e8;
     world->atm->pressure_model = {{"status", "estimated"}, {"model", "volatile_budget_v5"}};
@@ -15715,8 +15746,8 @@ TEST_F(RenderingRegressionTest, ObjectPanelDisplaysTheFullDeepPressureWithAnEsti
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
 
-    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
-    EXPECT_NE(panel.find("Atmosph.  2000 bar"), std::string::npos) << panel;
+    const auto panel = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
+    EXPECT_EQ(fields.value("pressure"), "2000bar") << panel;
     const auto tooltips = object_panel_tooltips();
     EXPECT_EQ(count_origin_tooltips(tooltips, "Estimated or extrapolated", "Pressure estimated from the retained atmospheric column."), 1);
     EXPECT_EQ(count_origin_tooltips(tooltips, "Estimated or extrapolated", "Climate and surface visibility are extrapolated at this pressure."), 1);
@@ -15724,6 +15755,7 @@ TEST_F(RenderingRegressionTest, ObjectPanelDisplaysTheFullDeepPressureWithAnEsti
 
 TEST_F(RenderingRegressionTest, SystemObjectPanelRoundsRotationBeforeSplittingTheTime)
 {
+    Readout fields;
     auto* world = surface();
     set(view_mode, vm_system);
     set(is_an_obj_under_cursor, world->seqno);
@@ -15732,29 +15764,31 @@ TEST_F(RenderingRegressionTest, SystemObjectPanelRoundsRotationBeforeSplittingTh
     set(objinfwnd, true);
     const auto readout = [&]()
     {
-        return panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+        return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     };
     const std::pair<double, const char*> examples[] =
     {
-        {3700, "Rotation: 01:01:40.00"},
-        {65.25, "Rotation: 00:01:05.25"},
-        {59.999, "Rotation: 00:01:00.00"},
-        {3599.999, "Rotation: 01:00:00.00"},
-        {100 * 3600, "Rotation: 4:04:00:00.00"}
+        {3700, "01:01:40.00"},
+        {65.25, "00:01:05.25"},
+        {59.999, "00:01:00.00"},
+        {3599.999, "01:00:00.00"},
+        {100 * 3600, "4:04:00:00.00"}
     };
     world->obliquity = 170 * fiftyseventh;
     for (const auto& [period, expected] : examples)
     {
         world->sidereal_rotational_period = period;
         const auto text = readout();
-        EXPECT_NE(text.find(expected), std::string::npos) << text;
+        EXPECT_EQ(fields.value("rotation"), expected) << text;
     }
     world->sidereal_rotational_period = 0;
-    EXPECT_EQ(readout().find("Rotation:"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.locate("rotation"), fields.end());
 }
 
 TEST_F(RenderingRegressionTest, SystemObjectPanelShowsOneTidalLabelForProgradeSynchronousSpin)
 {
+    Readout fields;
     auto* world = surface();
     set(view_mode, vm_system);
     set(is_an_obj_under_cursor, world->seqno);
@@ -15763,31 +15797,34 @@ TEST_F(RenderingRegressionTest, SystemObjectPanelShowsOneTidalLabelForProgradeSy
     set(objinfwnd, true);
     const auto readout = [&]()
     {
-        return panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+        return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     };
     ASSERT_NE(world->orbit, nullptr);
     world->orbit->period = 2 * oneday;
     world->obliquity = 0;
     world->sidereal_rotational_period = world->orbit->period * (1 + .5e-6);
     const auto synchronous = readout();
-    const auto label = synchronous.find("Rotation: tidal");
-    ASSERT_NE(label, std::string::npos) << synchronous;
-    EXPECT_EQ(synchronous.find("Rotation:", label + 1), std::string::npos) << synchronous;
+    EXPECT_EQ(fields.value("rotation"), "tidal") << synchronous;
+    EXPECT_EQ(std::count_if(fields.begin(), fields.end(), [](const auto& row) { return row.id == "rotation"; }), 1);
 
     world->sidereal_rotational_period = world->orbit->period * (1 - 2e-6);
-    EXPECT_EQ(readout().find("Rotation: tidal"), std::string::npos);
+    readout();
+    EXPECT_NE(fields.value("rotation"), "tidal");
 
     world->sidereal_rotational_period = world->orbit->period;
     world->obliquity = 170 * fiftyseventh;
-    EXPECT_NE(readout().find("Rotation: 2:00:00:00.00"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.value("rotation"), "2:00:00:00.00");
 
     world->obliquity = 0;
     world->sidereal_rotational_period = -world->orbit->period;
-    EXPECT_NE(readout().find("Rotation: 2:00:00:00.00"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.value("rotation"), "2:00:00:00.00");
 }
 
 TEST_F(RenderingRegressionTest, ImperialReadoutsConvertLocalMeasurementsAndKeepKelvinAndPressure)
 {
+    Readout fields;
     class ElevationMap : public SceneryTestMap
     {
         public:
@@ -15817,42 +15854,45 @@ TEST_F(RenderingRegressionTest, ImperialReadoutsConvertLocalMeasurementsAndKeepK
     const auto status = [&]()
     {
         view_mode = vm_horizon;
-        return panel_text([]() { draw_status_window(ImGui::GetIO()); });
+        return panel_text([&]() { draw_status_window(ImGui::GetIO(), &fields); });
     };
     const auto terrain = [&]()
     {
         view_mode = vm_thermal;
-        return panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+        return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     };
-    const auto check_pressure = [](const std::string& text)
+    const auto check_pressure = [&](const std::string& text)
     {
-        const auto start = text.find("Pressure:");
-        ASSERT_NE(start, std::string::npos) << text;
+        const auto reading = fields.value("pressure");
+        ASSERT_FALSE(reading.empty()) << text;
         double pressure = 0;
         char unit[16] = {};
-        ASSERT_EQ(std::sscanf(text.c_str() + start, "Pressure: %lf %15s", &pressure, unit), 2) << text;
+        ASSERT_EQ(std::sscanf(reading.c_str(), "%lf%15s", &pressure, unit), 2) << text;
         EXPECT_NEAR(pressure, 2, .05);
         EXPECT_STREQ(unit, "bar");
     };
 
     const double temperature = world->surface_temperature_at(viewer_lat, viewer_lon);
     char metric_temperature[48], imperial_temperature[48];
-    std::snprintf(metric_temperature, sizeof(metric_temperature), "%.1f K / %.1f C", temperature, temperature - 273.15);
-    std::snprintf(imperial_temperature, sizeof(imperial_temperature), "%.1f K / %.1f F", temperature, temperature * 1.8 - 459.67);
+    std::snprintf(metric_temperature, sizeof(metric_temperature), "%.1fK/%.1fC", temperature, temperature - 273.15);
+    std::snprintf(imperial_temperature, sizeof(imperial_temperature), "%.1fK/%.1fF", temperature, temperature * 1.8 - 459.67);
     const auto metric = status();
-    EXPECT_NE(metric.find(metric_temperature), std::string::npos) << metric;
-    EXPECT_NE(metric.find("1.6093e+00 km/h"), std::string::npos) << metric;
+    EXPECT_EQ(fields.value("temperature"), metric_temperature) << metric;
+    EXPECT_EQ(fields.value("velocity"), "1.6093e+00km/h") << metric;
     check_pressure(metric);
-    EXPECT_NE(terrain().find("Elev:     0 km"), std::string::npos);
+    terrain();
+    EXPECT_EQ(fields.value("elevation"), "0km");
 
     use_imperial_units = true;
     const auto imperial = status();
-    EXPECT_NE(imperial.find(imperial_temperature), std::string::npos) << imperial;
-    EXPECT_NE(imperial.find("1.0000e+00 mph"), std::string::npos) << imperial;
+    EXPECT_EQ(fields.value("temperature"), imperial_temperature) << imperial;
+    EXPECT_EQ(fields.value("velocity"), "1.0000e+00mph") << imperial;
     check_pressure(imperial);
-    EXPECT_NE(terrain().find("Elev:     1000 ft"), std::string::npos);
+    terrain();
+    EXPECT_EQ(fields.value("elevation"), "1000ft");
     map->elevation(-3218.688);
-    EXPECT_NE(terrain().find("Elev:     -2.00 mi"), std::string::npos);
+    terrain();
+    EXPECT_EQ(fields.value("elevation"), "-2.00mi");
 }
 
 TEST_F(RenderingRegressionTest, ImperialDistanceRetainsAstronomicalUnits)
@@ -16132,6 +16172,7 @@ TEST_F(RenderingRegressionTest, NearEdgeOnSystemRingsStayInsideTheirProjectedExt
 
 TEST_F(RenderingRegressionTest, SystemPanelShowsWeightedPlanetScenarios)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     world->user_added = true;
     world->mass_evidence = PlanetMeasurement::observed;
@@ -16146,11 +16187,11 @@ TEST_F(RenderingRegressionTest, SystemPanelShowsWeightedPlanetScenarios)
     set(selected, -1);
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
-    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    const auto panel = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     const double selected_weight = world->classification_evidence.at("joint_inference").at("selected_probability");
-    const auto expected = "Confidnc. " + std::to_string(std::lround(100 * selected_weight)) + "%";
-    ASSERT_NE(panel.find(expected), std::string::npos) << panel;
-    EXPECT_EQ(panel.find("Confidnc."), panel.rfind("Confidnc.")) << panel;
+    const auto expected = std::to_string(std::lround(100 * selected_weight)) + "%";
+    EXPECT_EQ(fields.value("confidence"), expected) << panel;
+    EXPECT_EQ(std::count_if(fields.begin(), fields.end(), [](const auto& row) { return row.id == "confidence"; }), 1);
     for (const auto* label : {"Model scenarios", "Solid surface", "Liquid water", "At least 0.5 atm",
         "At least 1 atm", "Land and water", "Gas envelope", "Atmosphere "})
         EXPECT_EQ(panel.find(label), std::string::npos) << panel;
@@ -16194,6 +16235,7 @@ TEST_F(RenderingRegressionTest, SystemPanelScrollsPastScenariosOnShortDisplays)
 
 TEST_F(RenderingRegressionTest, SystemPanelSeparatesTheDisplayedWorldFromOverlappingWaterAndIceEstimates)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     world->user_added = true;
     world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
@@ -16209,11 +16251,11 @@ TEST_F(RenderingRegressionTest, SystemPanelSeparatesTheDisplayedWorldFromOverlap
     set(selected, -1);
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
-    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    const auto panel = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
     const auto& fit = world->classification_evidence.at("joint_inference");
     const double selected_weight = fit.at("selected_probability");
-    const auto expected = "Confidnc. " + std::to_string(std::lround(100 * selected_weight)) + "%";
-    EXPECT_NE(panel.find(expected), std::string::npos) << panel;
+    const auto expected = std::to_string(std::lround(100 * selected_weight)) + "%";
+    EXPECT_EQ(fields.value("confidence"), expected) << panel;
     for (const auto* label : {"Shown:", "Outcome weight", "Exposed land", "Liquid water", "Surface ice",
         "At least 10 bar", "Water or ice", "Ocean with ice", "Frozen water"})
         EXPECT_EQ(panel.find(label), std::string::npos) << panel;
@@ -16221,6 +16263,7 @@ TEST_F(RenderingRegressionTest, SystemPanelSeparatesTheDisplayedWorldFromOverlap
 
 TEST_F(RenderingRegressionTest, SystemPanelConfidenceUsesCategoryWeightAndOmitsMissingEstimates)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     auto& summary = world->ensure_atmosphere()->pressure_model["scenario_summary"];
     summary = {{"liquid_water", .02}, {"gas_envelope", .40}};
@@ -16233,18 +16276,23 @@ TEST_F(RenderingRegressionTest, SystemPanelConfidenceUsesCategoryWeightAndOmitsM
     set(selected, -1);
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
-    const auto readout = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
-    EXPECT_EQ(readout().find("Confidnc."), std::string::npos);
+    const auto readout = [&]() { return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); }); };
+    readout();
+    EXPECT_EQ(fields.locate("confidence"), fields.end());
     summary["category_weight"] = .522;
-    EXPECT_NE(readout().find("Confidnc. 52%"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.value("confidence"), "52%");
     summary["category_weight"] = .996;
-    EXPECT_NE(readout().find("Confidnc. >99%"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.value("confidence"), ">99%");
     summary["category_weight"] = 0;
-    EXPECT_NE(readout().find("Confidnc. 0%"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.value("confidence"), "0%");
 }
 
 TEST_F(RenderingRegressionTest, SystemPanelShowsAdoptedPlanetTypeImmediatelyAboveConfidence)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     world->user_added = true;
     surface_magnitudes.assign(ncelobjs, 0.0);
@@ -16256,9 +16304,10 @@ TEST_F(RenderingRegressionTest, SystemPanelShowsAdoptedPlanetTypeImmediatelyAbov
     set(selected, -1);
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
-    const auto readout = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
+    const auto readout = [&]() { return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); }); };
     world->type = icy;
-    EXPECT_NE(readout().find("Type:     Icy"), std::string::npos);
+    readout();
+    EXPECT_EQ(fields.value("type"), "Icy");
     world->ensure_atmosphere()->pressure_model["scenario_summary"] = {{"category_weight", .522}, {"category", "ocean_world"}};
     const std::pair<cel_obj_type, const char*> examples[] =
     {
@@ -16270,19 +16319,22 @@ TEST_F(RenderingRegressionTest, SystemPanelShowsAdoptedPlanetTypeImmediatelyAbov
     {
         world->type = example.first;
         const auto panel = readout();
-        const auto row = std::string("Type:     ") + example.second;
-        const auto pos = panel.find(row);
-        ASSERT_NE(pos, std::string::npos) << panel;
-        EXPECT_EQ(panel.find_first_not_of(" \r\n\t", pos + row.size()), panel.find("Confidnc. 52%")) << panel;
+        const auto type = fields.locate("type");
+        ASSERT_NE(type, fields.end()) << panel;
+        EXPECT_EQ(type->value, example.second) << panel;
+        ASSERT_NE(fields.locate("confidence"), fields.end());
+        EXPECT_EQ(std::next(type), fields.locate("confidence")) << panel;
+        EXPECT_EQ(fields.value("confidence"), "52%") << panel;
     }
     world->lock_type = true;
     const auto supplied = readout();
-    EXPECT_NE(supplied.find("Type:     Lava world"), std::string::npos);
-    EXPECT_EQ(supplied.find("Confidnc."), std::string::npos);
+    EXPECT_EQ(fields.value("type"), "Lavaworld") << supplied;
+    EXPECT_EQ(fields.locate("confidence"), fields.end()) << supplied;
 }
 
 TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGeneratedMap)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     world->user_added = true;
     world->mass_evidence = PlanetMeasurement::observed;
@@ -16305,7 +16357,7 @@ TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGe
     set(selected, world->seqno);
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
-    const auto frame = []() { return panel_text([]() { draw_objinf_window(ImGui::GetIO()); }); };
+    const auto frame = [&]() { return panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); }); };
     frame();
     frame();
     auto& io = ImGui::GetIO();
@@ -16315,7 +16367,9 @@ TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGe
     const auto combo = ImHashStr("##PlanetType", 0, window->GetID(world));
     for (float y = window->DC.CursorStartPos.y; y < window->DC.CursorMaxPos.y; y += 5)
     {
-        io.AddMousePosEvent(window->DC.CursorStartPos.x + ImGui::CalcTextSize("Type:     ").x + 12, y);
+        const auto type = fields.locate("type");
+        ASSERT_NE(type, fields.end());
+        io.AddMousePosEvent(type->value_x + 12, y);
         frame();
         if (context.HoveredId == combo) break;
     }
@@ -16357,7 +16411,8 @@ TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGe
     ASSERT_TRUE(world->cloud_map && world->cloud_map->is_complete());
     EXPECT_EQ(world->type, ice_giant);
     const auto percent = target < .01 ? "<1" : std::to_string(std::lround(100 * target));
-    EXPECT_NE(frame().find("Confidnc. " + percent + "%"), std::string::npos);
+    frame();
+    EXPECT_EQ(fields.value("confidence"), percent + "%");
     ASSERT_TRUE(select_planet_scenario(*world, before.at("selected_category").get<std::string>()));
     load_textures(world);
     ASSERT_TRUE(world->surf_map && world->surf_map->is_complete());
@@ -16368,6 +16423,7 @@ TEST_F(RenderingRegressionTest, SystemPanelPlanetDropdownSwitchesConfidenceAndGe
 
 TEST_F(RenderingRegressionTest, SystemPanelHidesPlanetDropdownAtNinetyNinePercent)
 {
+    Readout fields;
     auto* world = make_planet(make_star());
     world->type = rocky;
     surface_magnitudes.assign(ncelobjs, 0.0);
@@ -16389,10 +16445,13 @@ TEST_F(RenderingRegressionTest, SystemPanelHidesPlanetDropdownAtNinetyNinePercen
             {{"category", "hydrogen_envelope"}, {"class_code", ice_giant}, {"conditional_probability", 1 - weight}},
             {{"category", "dry_rock"}, {"class_code", rocky}, {"conditional_probability", weight}}
         };
-        const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
-        EXPECT_EQ(panel.find("Type:     Rocky") != std::string::npos, weight >= .99) << panel;
+        const auto panel = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
+        const auto type = fields.locate("type");
+        ASSERT_NE(type, fields.end());
+        EXPECT_EQ(type->control, weight < .99) << panel;
+        if (!type->control) { EXPECT_EQ(fields.value("type"), "Rocky") << panel; }
         const auto percent = weight == 1 ? "100" : weight > .99 ? ">99" : "99";
-        EXPECT_NE(panel.find(std::string("Confidnc. ") + percent + "%"), std::string::npos) << panel;
+        EXPECT_EQ(fields.value("confidence"), std::string(percent) + "%") << panel;
     }
 }
 
@@ -16438,6 +16497,7 @@ TEST_F(RenderingRegressionTest, SystemRingClippingLeavesThePhysicalProfileInPlac
 
 TEST_F(RenderingRegressionTest, SystemPanelResolvesOnlyTheInspectedCatalogPlanet)
 {
+    Readout fields;
     auto* host = make_star();
     auto* world = make_planet(host);
     auto* other = make_planet(host, "Other");
@@ -16461,8 +16521,8 @@ TEST_F(RenderingRegressionTest, SystemPanelResolvesOnlyTheInspectedCatalogPlanet
     set(selected, world->seqno);
     set(objinfwnd, true);
     set(is_mouse_over_window, false);
-    const auto panel = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
-    EXPECT_NE(panel.find("Confidnc."), std::string::npos) << panel;
+    const auto panel = panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &fields); });
+    EXPECT_FALSE(fields.value("confidence").empty()) << panel;
     EXPECT_FALSE(world->environment_pending);
     EXPECT_TRUE(world->classification_evidence.contains("joint_inference"));
     EXPECT_TRUE(other->environment_pending);
@@ -16587,4 +16647,155 @@ TEST_F(RenderingRegressionTest, RedLightFiltersHoveredSelectedAndFocusedControls
     }
     ImGui::NewFrame();
     target.release();
+}
+
+namespace
+{
+    void check_panel_alignment(const PanelFields& rows)
+    {
+        ASSERT_FALSE(rows.empty());
+        const float column = rows.front().value_x;
+        for (const auto& row : rows)
+        {
+            EXPECT_LE(row.label_end, row.value_x);
+            EXPECT_NEAR(row.value_x, column, 1.f);
+        }
+    }
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelLayoutAlignsValuesAcrossViews)
+{
+    auto* star = make_star();
+    auto* world = make_planet(star);
+    auto* comet = new Comet();
+    comet->orbit = new Orbit();
+    comet->orbit->center = star;
+    comet->orbit->semimajor_axis = AU;
+    comet->orbit->period = oneyear;
+    append_cel(comet);
+    auto* satellite = new Satellite();
+    satellite->type = artificial;
+    append_cel(satellite);
+    Constellation polar{};
+    polar.name = "Ursa Minor";
+    polar.abbrev = "UMi";
+    polar.vantage_name = "Sun";
+    set(constellations, std::vector<Constellation>{polar});
+    star->known_poles = true;
+    star->location.equatorial_plane = Rotation{};
+    star->metallicity = -.12;
+    star->metallicity_ratio = MetallicityRatio::MH;
+    star->stellar_age = {{"value_gyr", 3.5}};
+    world->surf_map = new BumpySceneryTestMap();
+    world->obliquity = .4;
+    world->sidereal_rotational_period = oneday;
+    world->ensure_atmosphere()->pressure_model["scenario_summary"] = {{"category_weight", .52}, {"category", "dry_rock"}};
+    world->update_location(J2000_TIME_T);
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(whereami, world->seqno);
+    set(iamhome, world->seqno);
+    set(here, world->location);
+    set(objinfwnd, true);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(is_an_obj_under_cursor, star->seqno);
+    set(view_mode, vm_system);
+    PanelFields rows;
+    const auto capture = [&](int index)
+    {
+        is_an_obj_under_cursor = index;
+        panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &rows); });
+        check_panel_alignment(rows);
+    };
+    for (auto mode : {vm_system, vm_spaceship, vm_horizon, vm_thermal})
+    {
+        view_mode = mode;
+        capture(star->seqno);
+        capture(world->seqno);
+    }
+    view_mode = vm_spaceship;
+    capture(comet->seqno);
+    star->metallicity_ratio = MetallicityRatio::FeH;
+    capture(star->seqno);
+    view_mode = vm_thermal;
+    capture(satellite->seqno);
+    Locale locale;
+    locale.lat = locale.lon = locale.tz = 0;
+    locale.name = "Site";
+    is_a_locale_under_cursor = &locale;
+    capture(-1);
+    is_a_locale_under_cursor = nullptr;
+    whereami = star->seqno;
+    capture(-1);
+}
+
+TEST_F(RenderingRegressionTest, StatusPanelLayoutStaysCompactAndAlignsControls)
+{
+    auto* world = make_planet(make_star());
+    world->sidereal_rotational_period = oneday;
+    world->update_location(J2000_TIME_T);
+    set(whereami, world->seqno);
+    set(iamhome, world->seqno);
+    set(here, world->location);
+    set(statuswnd, true);
+    set(themes, std::vector<std::string>{"Perseus"});
+    set(themes_selected_idx, 0);
+    set(view_mode, vm_spaceship);
+    set(cbolbls_selected_idx, lbltype_brightest);
+    set(show_dev_dial, true);
+    auto& io = ImGui::GetIO();
+    PanelFields rows;
+    for (auto mode : {vm_spaceship, vm_horizon})
+    {
+        view_mode = mode;
+        for (int labels : {lbltype_brightest, lbltype_intrinsic, lbltype_nearby, lbltype_planets, lbltype_Bayer})
+        {
+            cbolbls_selected_idx = labels;
+            float previous = 0;
+            for (int frame = 0; frame < 10; ++frame)
+            {
+                ImGui::EndFrame();
+                io.DisplaySize = ImVec2(1280, 800);
+                ImGui::NewFrame();
+                draw_status_window(io, &rows);
+                const auto* window = ImGui::FindWindowByName("Status (S)");
+                ASSERT_NE(window, nullptr);
+                if (frame >= 8)
+                {
+                    check_panel_alignment(rows);
+                    // An auto-sized panel must stop growing even when its controls are redrawn.
+                    EXPECT_NEAR(window->Size.x, previous, 1.f);
+                    EXPECT_LT(window->Size.x, io.DisplaySize.x * .30f);
+                    EXPECT_LE(window->DC.CursorMaxPos.x, window->InnerRect.Max.x + 1);
+                }
+                previous = window->Size.x;
+            }
+        }
+    }
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelMetallicityUsesTheSuppliedScale)
+{
+    auto* star = make_star();
+    make_star("Other");
+    surface_magnitudes.assign(ncelobjs, 0.);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, star->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    star->metallicity = .25;
+    for (auto scale : {MetallicityRatio::MH, MetallicityRatio::FeH, MetallicityRatio::CFe})
+    {
+        star->metallicity_ratio = scale;
+        const auto text = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+        EXPECT_EQ(text.find("[M/H]") != std::string::npos, scale == MetallicityRatio::MH);
+        EXPECT_EQ(text.find("[Fe/H]") != std::string::npos, scale == MetallicityRatio::FeH);
+        EXPECT_EQ(text.find("+0.25") != std::string::npos, scale != MetallicityRatio::CFe);
+        EXPECT_EQ(text.find("dex") != std::string::npos, scale != MetallicityRatio::CFe);
+    }
 }

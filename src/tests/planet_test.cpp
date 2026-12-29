@@ -1209,7 +1209,7 @@ TEST_F(PlanetClassificationEvidenceTest, ElementRatiosAllocateOxygenAndChangeInv
 {
     Star* host = make_star();
     host->metallicity = 0;
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     json elements = json::object();
     for (const char* element : {"Fe", "Mg", "Si", "C", "O"})
         elements[element] = {{"dex", 0}, {"ratio", "[" + std::string(element) + "/H]"}, {"quality", "accepted"}};
@@ -1282,7 +1282,7 @@ TEST_F(PlanetClassificationEvidenceTest, InitialInventoriesRespondToDeliveryMass
     EXPECT_EQ(chemistry["nitrogen_prior"]["source"], "Fixture");
     EXPECT_EQ(chemistry["nitrogen_prior"]["scaled_solar_assumptions"].size(), 5u);
     host->metallicity = -.4;
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->stellar_abundances["Fixture"]["elements"]["N"]["ratio"] = "[N/Fe]";
     const auto relative_nitrogen = CosmicShore::default_inventory(*host, *world);
     EXPECT_NEAR(relative_nitrogen.nitrogen_mass_fraction / outer.nitrogen_mass_fraction, pow(10.0, .3), 1e-12);
@@ -1758,7 +1758,7 @@ TEST_F(PlanetClassificationEvidenceTest, ActivityAndQualifiedMetallicityAffectEs
     AtmosphericInventory scenario;
     scenario.weathering_efficiency = 0;
     const auto baseline = CosmicShore::estimate_atmosphere(*host, *world, scenario);
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->metallicity = 0.5;
     const auto rich = CosmicShore::estimate_atmosphere(*host, *world, scenario);
     EXPECT_TRUE(rich.diagnostics["metallicity_used"].get<bool>());
@@ -1766,7 +1766,7 @@ TEST_F(PlanetClassificationEvidenceTest, ActivityAndQualifiedMetallicityAffectEs
     EXPECT_EQ(rich.diagnostics["inventory"], baseline.diagnostics["inventory"]);
     host->metallicity = -0.5;
     EXPECT_GT(CosmicShore::estimate_atmosphere(*host, *world, scenario).pressure, baseline.pressure);
-    host->metallicity_ratio = "[C/Fe]";
+    host->metallicity_ratio = MetallicityRatio::CFe;
     EXPECT_DOUBLE_EQ(CosmicShore::estimate_atmosphere(*host, *world, scenario).pressure, baseline.pressure);
     host->metallicity = NAN;
     scenario.xuv_scale = 10;
@@ -2264,7 +2264,7 @@ TEST_F(PlanetClassificationEvidenceTest, TauCetiBeltChangesSecondaryReservoirsWi
     host->temperature = 5344;
     host->absolute_magnitude = 3.5 - 5 * std::log10(3.65) + 5;
     host->metallicity = -.52;
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->stellar_age = {{"value_gyr", 7.63}, {"source", "Pagano_2015_Tau_Ceti"}, {"estimated", false}};
     host->has_disk = true;
     host->disk_inner_edge_sma = 1.5e12;
@@ -2998,7 +2998,7 @@ TEST_F(PlanetClassificationEvidenceTest, ObservedDensityAndTypeLocksOutrankChemi
     for (double metal : {-0.5, 0.0, 0.5})
     {
         host->metallicity = metal;
-        host->metallicity_ratio = "[Fe/H]";
+        host->metallicity_ratio = MetallicityRatio::FeH;
         host->metallicity_source = "NASA pscomppars";
         host->metallicity_error_upper = 0.05;
         host->metallicity_error_lower = -0.05;
@@ -3045,7 +3045,7 @@ TEST_F(PlanetClassificationEvidenceTest, SyntheticModelExercisesValidationAndApp
     std::ofstream("catalogs/NASA/classification_model.json") << model;
     Star* host = make_star();
     host->metallicity = 0.5;
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->metallicity_source = "NASA pscomppars";
     host->metallicity_error_upper = 0.05;
     host->metallicity_error_lower = -0.05;
@@ -3077,9 +3077,9 @@ TEST_F(PlanetClassificationEvidenceTest, SyntheticModelExercisesValidationAndApp
     host->metallicity = .5;
     EXPECT_FALSE(planet_envelope_prior(*host, 3, 1, 0.5).applicable);
     EXPECT_FALSE(planet_envelope_prior(*host, 100, 1, 0.1).applicable);
-    host->metallicity_ratio = "[M/H]";
+    host->metallicity_ratio = MetallicityRatio::MH;
     EXPECT_FALSE(planet_envelope_prior(*host, 3, 1, 0.1).applicable);
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->metallicity_source = "XHIP V/137D C";
     EXPECT_FALSE(planet_envelope_prior(*host, 3, 1, 0.1).applicable);
 }
@@ -3087,7 +3087,7 @@ TEST_F(PlanetClassificationEvidenceTest, SyntheticModelExercisesValidationAndApp
 TEST_F(PlanetClassificationEvidenceTest, ShippedBalancedModelSuppliesAPriorBeforeEnvelopeEscape)
 {
     Star* host = make_star("Balanced model host");
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->metallicity_source = "NASA pscomppars";
     host->metallicity_error_upper = .05;
     host->metallicity_error_lower = -.05;
@@ -3137,9 +3137,9 @@ TEST_F(PlanetClassificationEvidenceTest, ShippedBalancedModelSuppliesAPriorBefor
     planet->lock_type = true;
     planet->classify(false, false, true);
     EXPECT_EQ(planet->type, waterworld);
-    host->metallicity_ratio = "[M/H]";
+    host->metallicity_ratio = MetallicityRatio::MH;
     EXPECT_FALSE(planet_envelope_prior(*host, 6, 350, .05).applicable);
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     EXPECT_TRUE(planet_envelope_prior(*host, 6, 350, .5).formation_scenario);
     EXPECT_FALSE(planet_envelope_prior(*host, 100, 350, .05).applicable);
     host->metallicity_error_upper = NAN;
@@ -3158,7 +3158,7 @@ TEST_F(PlanetClassificationEvidenceTest, CoolMetalPoorRvPlanetsUseFormationPrior
         host->BV_color = .72;
         host->temperature = 0;
         host->metallicity = metal;
-        host->metallicity_ratio = "[Fe/H]";
+        host->metallicity_ratio = MetallicityRatio::FeH;
         host->metallicity_source = "NASA pscomppars";
         host->metallicity_error_upper = .02;
         host->metallicity_error_lower = -.02;
@@ -3208,7 +3208,7 @@ TEST_F(PlanetClassificationEvidenceTest, CoolPriorJoinsTheEmpiricalModelContinuo
     Star::load_main_seq_dat();
     Star* host = make_star();
     host->metallicity = -.3;
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->metallicity_source = "NASA pscomppars";
     host->metallicity_error_upper = .02;
     host->metallicity_error_lower = -.02;
@@ -3312,7 +3312,7 @@ TEST_P(SolarSystemClassificationTest, PredictsFromPhysicalInputsAcrossStartingCl
     for (bool known_solar_iron : {false, true})
     {
         sun->metallicity = known_solar_iron ? 0.0 : NAN;
-        sun->metallicity_ratio = "[Fe/H]";
+        sun->metallicity_ratio = MetallicityRatio::FeH;
         sun->metallicity_source = "Solar reference";
         sun->metallicity_error_upper = sun->metallicity_error_lower = 0;
         for (bool supplied_temperature : {false, true})
@@ -5874,7 +5874,7 @@ TEST_F(PlanetClassificationEvidenceTest, SuppliedRadiiConstrainAdoptedMassesWith
         for (double metal : {-.5, .5})
         {
             host->metallicity = metal;
-            host->metallicity_ratio = "[Fe/H]";
+            host->metallicity_ratio = MetallicityRatio::FeH;
             for (double radius : {3.0, 1.79, .00001})
             {
                 SCOPED_TRACE(radius);
@@ -6280,7 +6280,7 @@ TEST_F(PlanetClassificationEvidenceTest, StellarHistoryTracksEarlyHeatAndChangin
     host->temperature = 3400;
     host->absolute_magnitude = 11;
     world->orbit->semimajor_axis = AU * std::sqrt(host->bolometric_luminosity(3400) / .65);
-    host->metallicity_ratio = "[M/H]";
+    host->metallicity_ratio = MetallicityRatio::MH;
     host->metallicity = -.5;
     const auto poor = CosmicShore::estimate_atmosphere(*host, *world, scenario);
     host->metallicity = .5;

@@ -6809,7 +6809,7 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
     {
         const json measurement = json::array(
         {
-            s->metallicity, s->metallicity_ratio,
+            s->metallicity, s->metallicity_label(),
             std::isfinite(s->metallicity_error_upper) ? json(s->metallicity_error_upper) : json(nullptr),
             std::isfinite(s->metallicity_error_lower) ? json(s->metallicity_error_lower) : json(nullptr),
             s->metallicity_source
@@ -7977,7 +7977,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
                         if (std::isfinite(metallicity))
                         {
                             s->metallicity = metallicity;
-                            s->metallicity_ratio = measurement[1].get<std::string>();
+                            s->set_metallicity_ratio(measurement[1].get<std::string>());
                             s->metallicity_source = measurement[4].get<std::string>();
                             if (measurement[2].is_number()) s->metallicity_error_upper = measurement[2].get<double>();
                             if (measurement[3].is_number()) s->metallicity_error_lower = measurement[3].get<double>();
@@ -9204,7 +9204,7 @@ void CatalogReader::apply_exoplanet_metallicity(const ExoRow& row, Star* host)
     host->metallicity = row.st_met;
     host->metallicity_error_upper = std::isfinite(row.st_meterr1) ? fabs(row.st_meterr1) : NAN;
     host->metallicity_error_lower = std::isfinite(row.st_meterr2) ? -fabs(row.st_meterr2) : NAN;
-    host->metallicity_ratio = row.st_metratio;
+    host->set_metallicity_ratio(row.st_metratio);
     host->metallicity_source = row.st_met_source;
 }
 

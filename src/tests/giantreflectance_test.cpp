@@ -165,7 +165,7 @@ TEST_F(GiantReflectancePlanetTest, EstimatedStellarCarbonAndSuppliedMethaneParti
 {
     Star* host = make_star();
     host->metallicity = .1;
-    host->metallicity_ratio = "[Fe/H]";
+    host->metallicity_ratio = MetallicityRatio::FeH;
     host->stellar_abundances = {{"Example", {{"elements",
         {{"C", {{"dex", ".4?"}, {"ratio", "[C/Fe]"}}},
          {"Fe", {{"dex", ".1?"}, {"ratio", "[Fe/H]"}}}}}}}};

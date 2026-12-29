@@ -20,8 +20,16 @@ void toggle_loaded_universe_objects_dialog();
 bool loaded_universe_objects_dialog_open();
 void draw_loaded_universe_objects_dialog();
 
-void draw_status_window(ImGuiIO &io);
-void draw_objinf_window(ImGuiIO &io);
+// Optional snapshot of the displayed fields, independent of localized captions.
+struct PanelField
+{
+    std::string id, value;
+    float label_end, value_x;
+    bool control;
+};
+using PanelFields = std::vector<PanelField>;
+void draw_status_window(ImGuiIO &io, PanelFields* fields = nullptr);
+void draw_objinf_window(ImGuiIO &io, PanelFields* fields = nullptr);
 void draw_addcel_window(ImGuiIO &io);
 void draw_objedit_window(ImGuiIO &io);
 void reset_closed_object_editor();

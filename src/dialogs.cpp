@@ -615,8 +615,62 @@ void draw_sky_worlds_dialog()
     }
 }
 
-void draw_status_window(ImGuiIO& io)            // the S panel
+namespace
 {
+    struct PanelKey
+    {
+        const char* id;
+        const char* caption;
+    };
+
+    class PanelLayout
+    {
+        PanelFields* fields;
+        float width;
+
+        public:
+        PanelLayout(PanelFields* output, int columns) : fields(output), width(columns * ImGui::CalcTextSize("0").x)
+        {
+            if (fields) fields->clear();
+        }
+
+        void label(PanelKey key, bool control = false)
+        {
+            const float x = ImGui::GetCursorPosX() + width;
+            if (control) ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(key.caption);
+            const float end = ImGui::GetItemRectMax().x;
+            const float padding = control ? ImGui::GetStyle().FramePadding.x : 0;
+            ImGui::SameLine(x - padding);
+            if (fields) fields->push_back({key.id, {}, end, ImGui::GetCursorScreenPos().x + padding, control});
+        }
+
+        template<class... Args>
+        void text(PanelKey key, const char* format, Args... args)
+        {
+            label(key);
+            const char *start, *end;
+            if constexpr (sizeof...(args) == 0)
+            {
+                start = format;
+                end = format + std::strlen(format);
+            }
+            else ImFormatStringToTempBuffer(&start, &end, format, args...);
+            if (fields) fields->back().value.assign(start, end);
+            ImGui::TextUnformatted(start, end);
+            if (fields)
+            {
+                const char* first = start;
+                while (first != end && (*first == ' ' || *first == '\t')) ++first;
+                fields->back().value_x = ImGui::GetItemRectMin().x + ImGui::CalcTextSize(start, first).x;
+            }
+        }
+    };
+}
+
+void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S panel
+{
+    PanelLayout status(fields, 16);
     if (!cels[1]) return;
     int stattop = menu ? menu_ht : 0, statleft = 0;
     if (focus_findbox)
@@ -639,6 +693,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
         ImGui::SetKeyboardFocusHere();
         focus_findbox = false;
     }
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("0").x * 23);
     if (ImGui::InputText("##find", lookfor, name_max_len, ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_EnterReturnsTrue, lookfor_cb)) do_find();
     if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
     {
@@ -661,14 +716,9 @@ void draw_status_window(ImGuiIO& io)            // the S panel
     ImGui::SameLine();
     if (ImGui::Button("Find")) do_find();
 
-    std::string flagstr;
-
-    ImGui::Text("Star colors (Ctrl+J): %s", fancy_star_col ? "Pretty" : "Realistic");
-    flagstr = (std::string)"Zoom (*/): " + std::to_string(zoom);
-    ImGui::Text("%s", flagstr.c_str());
-
-    flagstr = (std::string)"Brghtns (B): " + std::to_string(global_brightness);
-    ImGui::Text("%s", flagstr.c_str());
+    status.text({"star_colors", "Color (Ctrl+J):"}, "%s", fancy_star_col ? "Pretty" : "Realistic");
+    status.text({"zoom", "Zoom (*/):"}, "%.6f", zoom);
+    status.text({"brightness", "Brghtns (B):"}, "%.6f", global_brightness);
 
     /* flagstr = (std::string)"Gamma (`): " + std::to_string(get_gamma());
     ImGui::Text("%s", flagstr.c_str()); */
@@ -708,15 +758,13 @@ void draw_status_window(ImGuiIO& io)            // the S panel
 
     ImGui::Separator();*/
 
-    flagstr = (std::string)"Labels (L): "
-        + std::string(show_labels ? (shortnames ? "SHORT" : "ON") : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
+    status.text({"labels", "Labels (L):"}, "%s", show_labels ? (shortnames ? "SHORT" : "ON") : "OFF");
 
     // Pass in the preview value visible before opening the combo (it could technically be different contents or not pulled from items[])
     ImGuiComboFlags cbolbls_flags = 0;
     const char* combo_preview_value = lbltypes[cbolbls_selected_idx];
-    ImGui::Text("%s", "Labels:");
-    ImGui::SameLine();
+    status.label({"label_mode", "Labels:"}, true);
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("0").x * 17);
     if (ImGui::BeginCombo("##cbolabels", combo_preview_value, cbolbls_flags))
     {
         for (int n = 0; n < nlbltyp; n++)
@@ -737,39 +785,34 @@ void draw_status_window(ImGuiIO& io)            // the S panel
 
     if (cbolbls_selected_idx == lbltype_brightest)
     {
-        ImGui::Text("%s", "Lbl mag:");
-        ImGui::SameLine();
+        status.label({"label_magnitude", "Lbl mag:"}, true);
         ImGui::SetNextItemWidth(67);
         ImGui::InputDouble("##appmaglim", &appmagn_lblcut, 0, 0, "%.2f");
     }
     else if (cbolbls_selected_idx == lbltype_intrinsic)
     {
-        ImGui::Text("%s", "Lbl mag:");
-        ImGui::SameLine();
+        status.label({"label_magnitude", "Lbl mag:"}, true);
         ImGui::SetNextItemWidth(67);
         ImGui::InputDouble("##absmaglim", &absmagn_lblcut, 0, 0, "%.2f");
     }
     else if (cbolbls_selected_idx == lbltype_nearby)
     {
         double dist_ly = distance_lblcut / light_year;
-        ImGui::Text("%s", "Dist. l.y.:");
-        ImGui::SameLine();
+        status.label({"label_distance", "Dist. l.y.:"}, true);
         ImGui::SetNextItemWidth(67);
         if (ImGui::InputDouble("##distlim", &dist_ly, 0, 0, "%.2f"))
             distance_lblcut = dist_ly * light_year;
     }
     else if (cbolbls_selected_idx == lbltype_planets)
     {
-        ImGui::Text("%s", "# Planets:");
-        ImGui::SameLine();
+        status.label({"planet_count", "# Planets:"}, true);
         ImGui::SetNextItemWidth(67);
         ImGui::InputInt("##npltlim", &planets_lblcut, 1, 0);
         if (planets_lblcut < 1) planets_lblcut = 1;
     }
     else if (cbolbls_selected_idx == lbltype_Bayer || cbolbls_selected_idx == lbltype_Flamsteed || cbolbls_selected_idx == lbltype_Gould)
     {
-        ImGui::Text("%s", "Cons:");
-        ImGui::SameLine();
+        status.label({"constellation", "Cons:"}, true);
         ImGui::SetNextItemWidth(123);
         if (ImGui::BeginCombo("##lblconstars", cons4lbl ? cons4lbl->name.c_str() : "(all)"))
         {
@@ -838,7 +881,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
         ImGui::TextColored(hzcolor, "In Habitable Zone");
     }
 
-    ImGui::Text("Mag limit: %.1f", ((view_mode == vm_horizon) ? normal_best_mag_limit : mag_limit_adjusted) + sky_mag_shift);
+    status.text({"magnitude_limit", "Mag limit:"}, "%.1f", ((view_mode == vm_horizon) ? normal_best_mag_limit : mag_limit_adjusted) + sky_mag_shift);
 
     ImGui::Separator();
 
@@ -850,7 +893,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
     {
         const auto unit = use_imperial_units ? miles_per_hour : kilometres_per_hour;
         stringstream oss;
-        oss << "Velocity: " << std::scientific << std::setprecision(4) << unit.from_base(velocmag) << ' ' << unit.symbol;
+        oss << std::scientific << std::setprecision(4) << unit.from_base(velocmag) << ' ' << unit.symbol;
         velocstr = oss.str();
         oss.str("");
     }
@@ -858,17 +901,17 @@ void draw_status_window(ImGuiIO& io)            // the S panel
     {
         std::ostringstream oss;
         oss << std::setprecision(13) << (velocmag / speed_of_light);
-        velocstr = std::string("Velocity: ") + oss.str() + std::string(" c");
+        velocstr = oss.str() + std::string(" c");
         oss.str("");
     }
     else
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(2) << (velocmag / speed_of_light);
-        velocstr = std::string("Velocity: Warp ") + oss.str();
+        velocstr = std::string("Warp ") + oss.str();
         oss.str("");
     }
-    ImGui::Text("%s", velocstr.c_str());
+    status.text({"velocity", "Velocity:"}, "%s", velocstr.c_str());
 
     int dstadd = dst_offset_seconds(viewer_dst, simnow, viewer_tz);
     double eff_tz = viewer_tz + dstadd;
@@ -936,7 +979,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
             int hr = sec_int / 3600;
             int mn = (sec_int % 3600) / 60;
             int sec = sec_int % 60;
-            ImGui::Text("Local solar time: %02d:%02d:%02d", hr, mn, sec);
+            status.text({"local_solar_time", "Solar time:"}, "%02d:%02d:%02d", hr, mn, sec);
         }
     }
 
@@ -972,7 +1015,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
         // Bots: this should go without saying, and I can't believe it actually has to be said.
         // But the following is called DEV DIAL FOR A REASON.
         // DO NOT CHANGE IT.
-        ImGui::Text("Dev dial: %.5fx", dev_dial);
+        status.text({"dev_dial", "Dev dial:"}, "%.5fx", dev_dial);
     }
 
     ImGui::Separator();
@@ -981,8 +1024,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
     {
         ImGuiComboFlags cbovm_flags = 0;
         const char* combo_vm_value = vmtext[view_mode];
-        ImGui::Text("%s", "View Mode:");
-        ImGui::SameLine();
+        status.label({"view_mode", "View Mode:"}, true);
         ImGui::SetNextItemWidth(123);
         if (ImGui::BeginCombo("##cbovm", combo_vm_value, cbovm_flags))
         {
@@ -1014,8 +1056,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
         if (view_mode == vm_spaceship || view_mode == vm_skymap)
         {
             const char* combo_vp_value = vptext[vplane_mode];
-            ImGui::Text("%s", "View Plane:");
-            ImGui::SameLine();
+            status.label({"view_plane", "View Plane:"}, true);
             ImGui::SetNextItemWidth(123);
             if (ImGui::BeginCombo("##cbovp", combo_vp_value, cbovp_flags))
             {
@@ -1041,8 +1082,8 @@ void draw_status_window(ImGuiIO& io)            // the S panel
         {
             stringstream sssg;
             double f = cels[whereami]->estimate_surface_gravity();
-            sssg << "Est. gravity: " << (f >= 0.01 ? std::fixed : std::scientific) << std::setprecision(3) << f << " g";
-            ImGui::Text("%s", sssg.str().c_str());
+            sssg << (f >= 0.01 ? std::fixed : std::scientific) << std::setprecision(3) << f << " g";
+            status.text({"gravity", "Est. gravity:"}, "%s", sssg.str().c_str());
             sssg.str("");
             #if show_local_temp
             const double kelvin = (cels[whereami]->typeclass() == class_planet || cels[whereami]->typeclass() == class_moon)
@@ -1051,12 +1092,12 @@ void draw_status_window(ImGuiIO& io)            // the S panel
             #else
             const double kelvin = static_cast<Planet*>(cels[whereami])->estimate_surface_temperature();
             #endif
-            sssg << "Est. temp.:   " << std::fixed << std::setprecision(1) << kelvin << " K / "
+            sssg << std::fixed << std::setprecision(1) << kelvin << " K / "
                 << local_temperature_display(kelvin) << (use_imperial_units ? " F" : " C");
-            ImGui::Text("%s", sssg.str().c_str());
+            status.text({"temperature", "Est. temp.:"}, "%s", sssg.str().c_str());
             const double pressure = static_cast<Planet*>(cels[whereami])->get_surface_pressure();
             const auto pressure_unit = pressure_display_unit(pressure);
-            ImGui::Text("Pressure:     %.6g %s", pressure_unit.from_base(pressure), pressure_unit.symbol);
+            status.text({"pressure", "Pressure:"}, "%.6g %s", pressure_unit.from_base(pressure), pressure_unit.symbol);
 
             CelestialObject *lcen = cels[whereami]->get_light_center();
             double lightalt = lcen ? lcen->Decl_as_radians(here)*fiftyseven : -90;
@@ -1070,8 +1111,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
             if (1) // save_viewer_latlon)
             {
                 double vlat_edit = viewer_lat * fiftyseven;
-                ImGui::Text("%s", "Lat:");
-                ImGui::SameLine();
+                status.label({"latitude", "Lat:"}, true);
                 ImGui::SetNextItemWidth(123);
                 if (ImGui::InputDouble("##vlat", &vlat_edit, 0.1, 1, "%.3f"))
                 {
@@ -1086,8 +1126,7 @@ void draw_status_window(ImGuiIO& io)            // the S panel
                 }
 
                 double vlon_edit = viewer_lon * fiftyseven;
-                ImGui::Text("%s", "Lon:");
-                ImGui::SameLine();
+                status.label({"longitude", "Lon:"}, true);
                 ImGui::SetNextItemWidth(123);
                 if (ImGui::InputDouble("##vlon", &vlon_edit, 0.1, 1, "%.3f"))
                 {
@@ -1114,8 +1153,8 @@ void draw_status_window(ImGuiIO& io)            // the S panel
             }
             else
             {
-                ImGui::Text("%s %s%.6f", "Lat: ", (viewer_lat >= 0) ? "+" : "", viewer_lat*fiftyseven );
-                ImGui::Text("%s %s%.6f", "Lon:", (viewer_lon >= 0) ? "+" : "", viewer_lon*fiftyseven );
+                status.text({"latitude", "Lat:"}, "%s%.6f", (viewer_lat >= 0) ? "+" : "", viewer_lat*fiftyseven );
+                status.text({"longitude", "Lon:"}, "%s%.6f", (viewer_lon >= 0) ? "+" : "", viewer_lon*fiftyseven );
                 // ImGui::Text("Eye: %.1f cm", viewer_eye_height * 100.0);
             }
         }
@@ -1147,8 +1186,8 @@ void draw_status_window(ImGuiIO& io)            // the S panel
 
     ImGuiComboFlags cbothemes_flags = 0;
     const char* combo_theme_value = themes[themes_selected_idx].c_str();
-    ImGui::Text("%s", "Theme:");
-    ImGui::SameLine();
+    status.label({"theme", "Theme:"}, true);
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("0").x * 17);
     if (ImGui::BeginCombo("##cbothemes", combo_theme_value, cbothemes_flags))
     {
         for (int n = 0; n < th; n++)
@@ -1229,6 +1268,7 @@ namespace
 
     class ObjectReadouts
     {
+        PanelLayout& layout;
         struct Row
         {
             ImRect bounds;
@@ -1237,6 +1277,16 @@ namespace
         std::vector<Row> rows;
 
         public:
+        explicit ObjectReadouts(PanelLayout& panel) : layout(panel) {}
+
+        template<class... Args>
+        void text(ValueEvidence evidence, PanelKey key, const char* format, Args... args)
+        {
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            layout.text(key, format, args...);
+            rows.push_back({{start, ImGui::GetItemRectMax()}, std::move(evidence)});
+        }
+
         static void legend()
         {
             constexpr char label[] = "Value legend";
@@ -1270,6 +1320,12 @@ namespace
         {
             if constexpr (sizeof...(args) == 0) ImGui::TextUnformatted(format);
             else ImGui::Text(format, args...);
+            rows.push_back({{ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, std::move(evidence)});
+        }
+
+        void control(ValueEvidence evidence, PanelKey key)
+        {
+            layout.label(key, true);
             rows.push_back({{ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, std::move(evidence)});
         }
 
@@ -1580,11 +1636,12 @@ static void draw_elevation_readout(ObjectReadouts& values, const Map& map, doubl
     const ValueEvidence evidence = map.procedurally_generated && !map.has_calibrated_bump()
         ? ValueEvidence{ValueOrigin::fictional, "Elevation from procedurally generated terrain."}
         : ValueEvidence{ValueOrigin::unknown, "Elevation sampled from the loaded terrain map."};
-    values.text(fictional_value(evidence, fictional), "Elev:     %.*f %s", precision, unit.from_base(elevation), unit.symbol);
+    values.text(fictional_value(evidence, fictional), PanelKey{"elevation", "Elev:"}, "%.*f %s", precision, unit.from_base(elevation), unit.symbol);
 }
 
-void draw_objinf_window(ImGuiIO& io)                // the N panel
+void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the N panel
 {
+    PanelLayout panel(fields, 10);
     if (!cels[1]) return;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x, menu ? menu_ht : 0), ImGuiCond_Always, ImVec2(1, 0));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(io.DisplaySize.x, io.DisplaySize.y - (menu ? menu_ht : 0)));
@@ -1594,7 +1651,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         ImGui::End();
         return;
     }
-    ObjectReadouts values;
+    ObjectReadouts values(panel);
     ObjectReadouts::legend();
     ImGui::Separator();
 
@@ -1617,8 +1674,8 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
     {
         objname = is_a_locale_under_cursor->name;
         ImGui::TextUnformatted(objname.c_str());
-        ImGui::Text("Lat.: %s%.3f", (is_a_locale_under_cursor->lat < 0 ? "" : "+"), is_a_locale_under_cursor->lat);
-        ImGui::Text("Lon.: %s%.3f", (is_a_locale_under_cursor->lon < 0 ? "" : "+"), is_a_locale_under_cursor->lon);
+        panel.text(PanelKey{"latitude", "Lat.:"}, "%s%.3f", (is_a_locale_under_cursor->lat < 0 ? "" : "+"), is_a_locale_under_cursor->lat);
+        panel.text(PanelKey{"longitude", "Lon.:"}, "%s%.3f", (is_a_locale_under_cursor->lon < 0 ? "" : "+"), is_a_locale_under_cursor->lon);
         #if show_local_temp
         ImGui::Separator();
         cel_obj_class pcls = cels[whereami]->typeclass();
@@ -1634,7 +1691,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
             const double temperature = p->surface_temperature_at(is_a_locale_under_cursor->lat * fiftyseventh,
                 is_a_locale_under_cursor->lon * fiftyseventh);
             values.text(fictional_value({ValueOrigin::estimated, "Local temperature calculated from the climate model."}, fictional),
-                "Temp:     %.1f K", temperature);
+                PanelKey{"temperature", "Temp:"}, "%.1f K", temperature);
         }
         #endif
     }
@@ -1709,7 +1766,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         if (planet) planet->ensure_environment();
         const auto* galaxy_object = cls == class_galaxy ? static_cast<const Galaxy*>(object) : nullptr;
         const bool fictional = fictional_body(object);
-        const auto show = [&](ValueEvidence evidence, const char* format, auto... args)
+        const auto show = [&](ValueEvidence evidence, auto format, auto... args)
         {
             values.text(fictional_value(std::move(evidence), fictional), format, args...);
         };
@@ -1748,8 +1805,8 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         myeq = (whereami >= 0) ? cels[whereami]->equinox_RA : 0;
         if (view_mode == vm_spaceship || view_mode == vm_skymap)
         {
-            show(position, "RA:       %s", object->RA_as_hms(here, myeq).c_str());
-            show(position, "Decl:     %s", object->Decl_as_degms(here).c_str());
+            show(position, PanelKey{"ra", "RA:"}, "%s", object->RA_as_hms(here, myeq).c_str());
+            show(position, PanelKey{"declination", "Decl:"}, "%s", object->Decl_as_degms(here).c_str());
 
             const Star* star = cels[i]->typeclass() == class_star ? static_cast<Star*>(cels[i]) : nullptr;
             const bool inclination_supplied = star && evidence_flag(star->stellar_rotation, "inclination_supplied").value_or(false);
@@ -1781,10 +1838,10 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                     pole_evidence = {ValueOrigin::estimated, "Pole inferred from the adopted orientation of the stellar orbit."};
                 else if (object->has_rotation_model())
                     pole_evidence.detail = "Pole calculated from the adopted body rotation model.";
-                show(pole_evidence, "PoleRA:   %s", radians_to_hms(poleRA).c_str());
-                show(pole_evidence, "PoleDecl: %s", radians_to_degms(declination(pole)).c_str());
+                show(pole_evidence, PanelKey{"pole_ra", "PoleRA:"}, "%s", radians_to_hms(poleRA).c_str());
+                show(pole_evidence, PanelKey{"pole_declination", "PoleDecl:"}, "%s", radians_to_degms(declination(pole)).c_str());
 
-                if (c) ImGui::Text("PoleCons: %s", c->name.c_str());
+                if (c) panel.text(PanelKey{"pole_constellation", "PoleCons:"}, "%s", c->name.c_str());
             }
 
             ImGui::Separator();
@@ -1806,8 +1863,8 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 if (lat < -half_pi) lat = -half_pi;
                 if (lat >  half_pi) lat =  half_pi;
             }
-            ImGui::Text("Lat:      %.3f", lat * fiftyseven);
-            ImGui::Text("Lon:      %.3f", lon * fiftyseven);
+            panel.text(PanelKey{"latitude", "Lat:"}, "%.3f", lat * fiftyseven);
+            panel.text(PanelKey{"longitude", "Lon:"}, "%.3f", lon * fiftyseven);
             #if show_local_temp
             ImGui::Separator();
             cel_obj_class pcls = cels[whereami]->typeclass();
@@ -1821,7 +1878,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                     draw_elevation_readout(values, *p->surf_map, elev, fictional_surface);
                 }
                 values.text(fictional_value({ValueOrigin::estimated, "Local temperature calculated from the climate model."}, fictional_surface),
-                    "Temp:     %.1f K", p->surface_temperature_at(lat, lon));
+                    PanelKey{"temperature", "Temp:"}, "%.1f K", p->surface_temperature_at(lat, lon));
             }
             else if (pcls == class_star && view_mode == vm_thermal)
             {
@@ -1830,19 +1887,19 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 const double cos_latitude = cos(lat);
                 if (std::isfinite(reference) && reference > 0)
                     values.text(fictional_value({ValueOrigin::estimated, "Temperature calculated from a gravity-darkening model."},
-                        fictional_body(cels[whereami])), "Est. temp.: %.1f K", Star::gravity_darkened_temperature(reference,
+                        fictional_body(cels[whereami])), PanelKey{"temperature", "Est.temp:"}, "%.1f K", Star::gravity_darkened_temperature(reference,
                             star->effective_oblateness(), cos_latitude * cos_latitude));
             }
             #endif
         }
         else if (view_mode == vm_system)
         {
-            if (object->temperature) show(temperature_evidence(s, planet), "Temp:     %.2f K", object->temperature);
+            if (object->temperature) show(temperature_evidence(s, planet), PanelKey{"temperature", "Temp:"}, "%.2f K", object->temperature);
             if (planet && uses_rocky_map(object->type))
             {
                 const double pressure = planet->get_surface_pressure();
                 const auto unit = pressure_display_unit(pressure);
-                show(surface_pressure_evidence(*planet), "Atmosph.  %.6g %s", unit.from_base(pressure), unit.symbol);
+                show(surface_pressure_evidence(*planet), PanelKey{"pressure", "Atmosph."}, "%.6g %s", unit.from_base(pressure), unit.symbol);
             }
             if (planet && cls == class_planet)
             {
@@ -1857,9 +1914,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                         width = std::max(width, ImGui::CalcTextSize(option.label.c_str()).x);
                         if (option.category == current) preview = option.label.c_str();
                     }
-                    ImGui::AlignTextToFramePadding();
-                    show(planet_type_evidence(*planet), "Type:");
-                    ImGui::SameLine(0, ImGui::CalcTextSize("     ").x);
+                    values.control(fictional_value(planet_type_evidence(*planet), fictional), {"type", "Type:"});
                     ImGui::PushID(planet);
                     ImGui::SetNextItemWidth(width + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
                     ImGui::BeginDisabled(generating_fic_texture || texture_loads_pending.load() != 0);
@@ -1882,7 +1937,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                     values.extend_last_row();
                 }
                 else if (const char* label = planet_type_label(planet->type))
-                    show(planet_type_evidence(*planet), "Type:     %s", label);
+                    show(planet_type_evidence(*planet), PanelKey{"type", "Type:"}, "%s", label);
             }
             if (planet && planet->atm && !planet->atm->pressure_supplied && !planet->lock_type)
             {
@@ -1900,7 +1955,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                                 : confidence > .99 && confidence < 1 ? ">99"
                                 : std::to_string(std::lround(100 * confidence));
                             show({ValueOrigin::estimated, "How strongly the model favors this kind of world. Individual details may vary."},
-                                "Confidnc. %s%%", percent.c_str());
+                                PanelKey{"confidence", "Confidnc."}, "%s%%", percent.c_str());
                         }
                     }
                 }
@@ -1910,7 +1965,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 || planet->radius_evidence == PlanetMeasurement::estimated)) gravity.origin = ValueOrigin::estimated;
             else if (planet && planet->mass_evidence == PlanetMeasurement::observed && planet->radius_evidence == PlanetMeasurement::observed)
                 gravity.origin = ValueOrigin::observed;
-            show(gravity, "Gravity:  %.3f G", object->estimate_surface_gravity());
+            show(gravity, PanelKey{"gravity", "Gravity:"}, "%.3f G", object->estimate_surface_gravity());
             ImGui::Separator();
         }
         else
@@ -1923,13 +1978,13 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
             {
                 shown_alt = cels[i]->Decl_as_radians(here);
             }
-            show(position, "Altitude: %.2f", shown_alt*fiftyseven);
-            show(position, "Azimuth:  %.2f", objaz*fiftyseven);
+            show(position, PanelKey{"altitude", "Altitude:"}, "%.2f", shown_alt*fiftyseven);
+            show(position, PanelKey{"azimuth", "Azimuth:"}, "%.2f", objaz*fiftyseven);
             ImGui::Separator();
         }
         if (!sat_low_orbit && i >= 0 && cels[i]->typeclass() != class_satellite && view_mode != vm_system)
         {
-            show(brightness, "Mag:      %.2f", lmag);
+            show(brightness, PanelKey{"magnitude", "Mag:"}, "%.2f", lmag);
             ImGui::Separator();
         }
 
@@ -1952,19 +2007,19 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                             period = orbit_value(*period_estimated ? Orbit::Source::calculated : Orbit::Source::catalog);
                     }
                 }
-                show(axis, "SMA:      %.4f AU", orbit->semimajor_axis / AU);
+                show(axis, PanelKey{"axis", "SMA:"}, "%.4f AU", orbit->semimajor_axis / AU);
                 if (planet && planet->is_in_con_HZ())
                 {
                     ImVec4 hzcolor = ImVec4(0, 1, 0, 1);
                     ImGui::TextColored(hzcolor, "          Habitable Zone");
                 }
-                show(orbit_value(orbit->eccentricity_source), "Eccentr.: %.4f", orbit->eccentricity);
-                show(period, "Period:   %.2f d", orbit->period / oneday);
+                show(orbit_value(orbit->eccentricity_source), PanelKey{"eccentricity", "Eccentr.:"}, "%.4f", orbit->eccentricity);
+                show(period, PanelKey{"period", "Period:"}, "%.2f d", orbit->period / oneday);
                 if (orbit->inclination || i == iamhome)
                 {
                     const ValueEvidence inclination = orbit->heliocentric_inclination_assumed || orbit->heliocentric_node_assumed
                         ? ValueEvidence{ValueOrigin::estimated, "Part of the orbital orientation was assumed."} : ValueEvidence{};
-                    show(inclination, "Incl.:    %.2f deg", orbit->inclination * fiftyseven);
+                    show(inclination, PanelKey{"inclination", "Incl.:"}, "%.2f deg", orbit->inclination * fiftyseven);
                 }
             }
 
@@ -1975,7 +2030,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 && std::cos(cels[i]->obliquity) >= 0;
             if (synchronous)
             {
-                show({ValueOrigin::estimated, "Adopted spin is synchronous with the orbit."}, "Rotation: tidal");
+                show({ValueOrigin::estimated, "Adopted spin is synchronous with the orbit."}, PanelKey{"rotation", "Rotation:"}, "tidal");
             }
             // Older records can carry the spin direction in the sign of the period.
             else if (const double spin_centiseconds = std::abs(spin_period) * 100;
@@ -1989,8 +2044,8 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 const auto spin = planet && planet->has_estimated_rotation()
                     ? ValueEvidence{ValueOrigin::estimated, "Rotation period calculated by the planetary spin model."}
                     : stellar_spin(s);
-                if (days) show(spin, "Rotation: %lld:%02d:%02d:%05.2f", days, hours, minutes, seconds);
-                else show(spin, "Rotation: %02d:%02d:%05.2f", hours, minutes, seconds);
+                if (days) show(spin, PanelKey{"rotation", "Rotation:"}, "%lld:%02d:%02d:%05.2f", days, hours, minutes, seconds);
+                else show(spin, PanelKey{"rotation", "Rotation:"}, "%02d:%02d:%05.2f", hours, minutes, seconds);
             }
 
             if (cels[i]->typeclass() == class_star && cels[i]->orbit)
@@ -1999,36 +2054,36 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 const auto& orbit = cels[i]->location.orbital_plane;
                 const double tilt = find_3D_angle(rotate3D(yaxis, center, equator.v, -equator.a),
                     rotate3D(yaxis, center, orbit.v, -orbit.a), center);
-                if (tilt > 1e-6) show({ValueOrigin::unknown, "Angle between the adopted spin and orbit."}, "Obliq.:   %.2f deg", tilt * fiftyseven);
+                if (tilt > 1e-6) show({ValueOrigin::unknown, "Angle between the adopted spin and orbit."}, PanelKey{"obliquity", "Obliq.:"}, "%.2f deg", tilt * fiftyseven);
             }
             else if (cels[i]->obliquity
                 && (!cels[i]->orbit || fabs(cels[i]->obliquity - cels[i]->orbit->inclination) > 1e-6)       // TODO: Fix moons.
-                ) show({}, "Obliq.:   %.2f deg", cels[i]->obliquity * fiftyseven);                       // TODO: Sun.
+                ) show({}, PanelKey{"obliquity", "Obliq.:"}, "%.2f deg", cels[i]->obliquity * fiftyseven);                       // TODO: Sun.
             if (cels[i]->type == star)
             {
                 Star* s = (Star*)cels[i];
-                show(spectral_type_evidence(*s), "SpTyp:    %s", s->spectral_type);
+                show(spectral_type_evidence(*s), PanelKey{"spectrum", "SpTyp:"}, "%s", s->spectral_type);
                 if (std::isfinite(s->absolute_magnitude) && std::abs(s->absolute_magnitude) < 1e28)
-                    show(absolute_brightness, "AbsMag:   %.2f", s->absolute_magnitude);
-                else ImGui::TextUnformatted("AbsMag:   unavailable");
+                    show(absolute_brightness, PanelKey{"absolute_magnitude", "AbsMag:"}, "%.2f", s->absolute_magnitude);
+                else panel.text(PanelKey{"absolute_magnitude", "AbsMag:"}, "unavailable");
             }
             ImGui::Separator();
         }
         else if (i >= 0 && cels[i]->type == star)
         {
             Star* s = (Star*)cels[i];
-            show(spectral_type_evidence(*s), "SpTyp:    %s", s->spectral_type);
+            show(spectral_type_evidence(*s), PanelKey{"spectrum", "SpTyp:"}, "%s", s->spectral_type);
             if (s->distance_known || s->cenobj == mycenobj)
             {
-                show(distance, "Dist:     %s", cels[i]->scaled_distance(here, sat_low_orbit).c_str());
+                show(distance, PanelKey{"distance", "Dist:"}, "%s", cels[i]->scaled_distance(here, sat_low_orbit).c_str());
                 if (std::isfinite(s->absolute_magnitude) && std::abs(s->absolute_magnitude) < 1e28)
-                    show(absolute_brightness, "AbsMag:   %.2f", s->absolute_magnitude);
-                else ImGui::TextUnformatted("AbsMag:   unavailable");
+                    show(absolute_brightness, PanelKey{"absolute_magnitude", "AbsMag:"}, "%.2f", s->absolute_magnitude);
+                else panel.text(PanelKey{"absolute_magnitude", "AbsMag:"}, "unavailable");
             }
         }
         else if (i >= 0 && cels[i]->type == galaxy)
         {
-            show(distance, "Dist:     %s", cels[i]->scaled_distance(here, sat_low_orbit).c_str());
+            show(distance, PanelKey{"distance", "Dist:"}, "%s", cels[i]->scaled_distance(here, sat_low_orbit).c_str());
         }
         else if (i >= 0 && cels[i]->type == artificial)
         {
@@ -2037,33 +2092,33 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 // TODO: Compensate for oblateness.
                 const double height = cels[i]->location.distance_to(here) - cels[whereami]->volumetric_mean_radius;
                 const auto unit = length_display_unit(height, kilometres);
-                show(position, "Alt:      %.3f %s", unit.from_base(height), unit.symbol);
+                show(position, PanelKey{"height", "Alt:"}, "%.3f %s", unit.from_base(height), unit.symbol);
             }
-            else show(distance, "Dist:     %s", cels[i]->scaled_distance(here).c_str());
+            else show(distance, PanelKey{"distance", "Dist:"}, "%s", cels[i]->scaled_distance(here).c_str());
         }
         else if (i >= 0 && cels[i]->typeclass() == class_comet)
         {
             Comet *cm = (Comet*)cels[i];
-            oss << "Dist:     " << cels[i]->scaled_distance(here);
-            show(distance, "%s", oss.str().c_str());
+            oss << cels[i]->scaled_distance(here);
+            show(distance, PanelKey{"distance", "Dist:"}, "%s", oss.str().c_str());
             oss.str("");
             oss.clear();
             if (cm->orbit)
             {
                 double q = cm->orbit->periapsis_distance;
                 if (!q) q = cm->orbit->semimajor_axis * fabs(1.0 - cm->orbit->eccentricity);
-                oss << "Perih.:   " << std::setprecision(4) << (q / AU) << " AU";
-                show({}, "%s", oss.str().c_str());
+                oss << std::setprecision(4) << (q / AU) << " AU";
+                show({}, PanelKey{"perihelion", "Perih.:"}, "%s", oss.str().c_str());
                 oss.str("");
                 oss.clear();
-                oss << "Ecc.:     " << std::setprecision(6) << cm->orbit->eccentricity;
-                show(orbit_value(cm->orbit->eccentricity_source), "%s", oss.str().c_str());
+                oss << std::setprecision(6) << cm->orbit->eccentricity;
+                show(orbit_value(cm->orbit->eccentricity_source), PanelKey{"eccentricity", "Ecc.:"}, "%s", oss.str().c_str());
                 oss.str("");
                 oss.clear();
                 if (cm->orbit->period)
                 {
-                    oss << "Period:   " << std::setprecision(2) << (cm->orbit->period / oneyear) << " yr";
-                    show(orbit_value(cm->orbit->period_source), "%s", oss.str().c_str());
+                    oss << std::setprecision(2) << (cm->orbit->period / oneyear) << " yr";
+                    show(orbit_value(cm->orbit->period_source), PanelKey{"period", "Period:"}, "%s", oss.str().c_str());
                     oss.str("");
                     oss.clear();
                 }
@@ -2072,15 +2127,15 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         }
         else if (i >= 0)
         {
-            oss << "Dist:     " << cels[i]->scaled_distance(here, sat_low_orbit);
-            show(distance, "%s", oss.str().c_str());
+            oss << cels[i]->scaled_distance(here, sat_low_orbit);
+            show(distance, PanelKey{"distance", "Dist:"}, "%s", oss.str().c_str());
             oss.str("");
             oss.clear();
             if (!sat_low_orbit)
             {
-                oss << "Lit %:    " << std::setprecision(1) << ((int)(((Planet*)cels[i])->amt_lit*100));
+                oss << std::setprecision(1) << ((int)(((Planet*)cels[i])->amt_lit*100));
                 const auto origin = planet && planet->get_light_center() ? position.origin : ValueOrigin::unknown;
-                show({origin, "Illuminated fraction calculated from the light source, object, and observer positions."}, "%s", oss.str().c_str());
+                show({origin, "Illuminated fraction calculated from the light source, object, and observer positions."}, PanelKey{"lit", "Lit %:"}, "%s", oss.str().c_str());
                 oss.str("");
                 oss.clear();
             }
@@ -2092,12 +2147,13 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         }
 
         if (s && std::isfinite(s->metallicity) &&
-            (s->metallicity_ratio == "[Fe/H]" || s->metallicity_ratio == "[M/H] "))
+            s->has_hydrogen_scale())
         {
             const auto& source = s->metallicity_source;
             const bool observed = source == "NASA pscomppars" || source == "exoplanet.eu" || source.find("XHIP V/137D") == 0;
             show({observed ? ValueOrigin::observed : ValueOrigin::unknown, source},
-                "%-9s%+.2f  dex", (s->metallicity_ratio + ":").c_str(), s->metallicity);
+                PanelKey{"metallicity", s->metallicity_ratio == MetallicityRatio::MH ? "[M/H]:" : "[Fe/H]:"},
+                "%+.2f  dex", s->metallicity);
         }
         if (s && cls == class_star)
         {
@@ -2127,7 +2183,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 if (*estimated) origin = ValueOrigin::estimated;
                 else if (evidence_text(age, "source") != "NASA_pscomppars") origin = ValueOrigin::observed;
             }
-            show({origin, std::move(detail)}, "Age:      %.2f %s", displayed_age.first, displayed_age.second);
+            show({origin, std::move(detail)}, PanelKey{"age", "Age:"}, "%.2f %s", displayed_age.first, displayed_age.second);
         }
 
         #if 0
@@ -2153,8 +2209,8 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 ; // oss << "Mass:  " << std::setprecision(2) << (cels[i]->mass / solar_mass) << " M(sun)";       // TODO: Fix Star::estimate_mass()
             else if (cls == class_planet || cls == class_moon)
             {
-                oss << "Mass:     " << std::fixed << std::setprecision(4) << (cels[i]->mass / earth_mass) << " M(earth)";
-                show(planet_measurement(*planet, true), "%s", oss.str().c_str());
+                oss << std::fixed << std::setprecision(4) << (cels[i]->mass / earth_mass) << " M(earth)";
+                show(planet_measurement(*planet, true), PanelKey{"mass", "Mass:"}, "%s", oss.str().c_str());
                 oss.str("");
                 oss.clear();
                 const auto unit = mass_display_unit(cels[i]->mass);
@@ -2172,9 +2228,9 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
                 ; // oss << "Radius: " << std::setprecision(2) << (cels[i]->volumetric_mean_radius / solar_radius) << " R(sun)";       // TODO: Fix Star::estimate_radius()
             else if (cls == class_planet || cls == class_moon)
             {
-                oss << "Radius:   " << std::fixed << std::setprecision(4) << (cels[i]->volumetric_mean_radius / cels[iamhome]->volumetric_mean_radius)
+                oss << std::fixed << std::setprecision(4) << (cels[i]->volumetric_mean_radius / cels[iamhome]->volumetric_mean_radius)
                     << " R(earth)";
-                show(planet_measurement(*planet, false), "%s", oss.str().c_str());
+                show(planet_measurement(*planet, false), PanelKey{"radius", "Radius:"}, "%s", oss.str().c_str());
                 oss.str("");
                 oss.clear();
                 const double radius = cels[i]->volumetric_mean_radius;
@@ -2221,7 +2277,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
         }
 
         #ifdef DEBUG
-        ImGui::Text("index:    %d", info_index);
+        panel.text(PanelKey{"index", "index:"}, "%d", info_index);
         #endif
     }
     else
@@ -2245,7 +2301,7 @@ void draw_objinf_window(ImGuiIO& io)                // the N panel
             ImGui::Text("Ctrl+C.");
         }
         ImGui::Separator();
-        ImGui::Text("Fullscreen: F11.");
+        panel.text(PanelKey{"fullscreen", "Fullscr.:"}, "F11.");
     }
 
     values.draw();

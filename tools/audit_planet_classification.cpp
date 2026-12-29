@@ -59,7 +59,7 @@ int main()
         host.metallicity = number(row, "st_met");
         host.metallicity_error_upper = number(row, "st_meterr1");
         host.metallicity_error_lower = number(row, "st_meterr2");
-        host.metallicity_ratio = text(row, "st_metratio");
+        host.set_metallicity_ratio(text(row, "st_metratio"));
         host.metallicity_source = "NASA pscomppars";
         double distance = number(row, "pl_orbsmax");
         if (!(distance > 0)) distance = 1;

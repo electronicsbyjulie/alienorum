@@ -241,7 +241,7 @@ void CatalogReader::prepare_stellar_chemistry()
             Star* host = match({"HIP " + std::to_string(static_cast<uint64_t>(hip))});
             if (!host || std::isfinite(host->metallicity)) continue;
             host->metallicity = value;
-            host->metallicity_ratio = "[Fe/H]";
+            host->metallicity_ratio = MetallicityRatio::FeH;
             host->metallicity_source = "XHIP V/137D " + quality;
             const double error = number(row, "e_[Fe/H]");
             if (quality == "A" && std::isfinite(error) && error >= 0 && error < 9.99)

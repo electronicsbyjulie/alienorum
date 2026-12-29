@@ -911,7 +911,7 @@ FictionalBatch alienorum::generate_fictional_stars(const FictionalGalaxy& galaxy
                 star->wd_temperature_source = "fictional_Mestel_like_cooling_prior";
             }
             star->metallicity = metallicity;
-            star->metallicity_ratio = "[Fe/H]";
+            star->metallicity_ratio = MetallicityRatio::FeH;
             star->metallicity_error_upper = star->metallicity_error_lower = NAN;
             star->metallicity_source = "fictional population model v1";
             star->estimate_UB(star->temperature);

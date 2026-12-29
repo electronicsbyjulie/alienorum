@@ -904,7 +904,7 @@ namespace
                     const double iron = ocean_numeric(elements["Fe"], "dex");
                     if (std::isfinite(iron)) return dex + iron;
                 }
-                if (std::isfinite(host.metallicity) && host.metallicity_ratio == "[Fe/H]") return dex + host.metallicity;
+                if (std::isfinite(host.metallicity) && host.metallicity_ratio == MetallicityRatio::FeH) return dex + host.metallicity;
             }
         }
         return NAN;
@@ -966,7 +966,7 @@ bool Planet::estimate_cool_giant_color()
     {
         input.stellar_temperature_k = host->temperature > 0 ? host->temperature
             : Star::interpolate_mseq_temp(Star::get_mseqidx_from_BV(host->BV_color));
-        if (host->metallicity_ratio == "[Fe/H]" || host->metallicity_ratio == "[M/H]")
+        if (host->has_hydrogen_scale())
             input.stellar_metallicity_dex = host->metallicity;
         const double carbon = stellar_element_offset(*host, "C");
         const double iron = stellar_element_offset(*host, "Fe");

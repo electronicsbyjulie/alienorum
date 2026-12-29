@@ -1704,7 +1704,7 @@ TEST_F(SerializationTest, UniverseOutputOmitsGeneratedCatalogDefaultsAndProvenan
     generated->fictional_origin = {{"id", "test:1:A"}, {"batch", {{"large_payload", "not for output"}}}};
     generated->stellar_system = {{"system", "test:1"}, {"slot", 65}, {"label", generated->name}};
     generated->metallicity = .123456;
-    generated->metallicity_ratio = "[Fe/H]";
+    generated->metallicity_ratio = MetallicityRatio::FeH;
     generated->metallicity_source = "fictional population model v1";
     generated->stellar_rotation = {{"estimated", true}, {"inclination_supplied", false},
         {"node_supplied", false}, {"source", "fictional population model v1"}};
@@ -2126,7 +2126,7 @@ TEST_F(SerializationTest, CompactFictionalRecordsShareBatchesAndRetainPhysicalSt
     star->location.system_center = Point(1.234567890123456e20, -8.123456789012345e18, 1e-100);
     star->set_fictional_motion(Point(.123456789012345, -12345.6789012345, 1e-80));
     star->metallicity = .123456789;
-    star->metallicity_ratio = "[M/H]";
+    star->metallicity_ratio = MetallicityRatio::MH;
     star->metallicity_source = "fictional population model v1";
     star->metallicity_error_upper = star->metallicity_error_lower = .15;
     json original = star->to_json();
@@ -2162,10 +2162,10 @@ TEST_F(SerializationTest, CompactFictionalRecordsShareBatchesAndRetainPhysicalSt
     EXPECT_TRUE(restored.has_fictional_motion);
     EXPECT_TRUE(restored.is_faved);
     EXPECT_TRUE(std::isnan(restored.metallicity_error_upper));
-    EXPECT_EQ(restored.metallicity_ratio, "[M/H]");
+    EXPECT_EQ(restored.metallicity_ratio, MetallicityRatio::MH);
     double iron = 0, uncertainty = -1;
     EXPECT_FALSE(restored.calibrated_iron_abundance(iron, uncertainty));
-    restored.metallicity_ratio = "[Fe/H]";
+    restored.metallicity_ratio = MetallicityRatio::FeH;
     ASSERT_TRUE(restored.calibrated_iron_abundance(iron, uncertainty));
     EXPECT_DOUBLE_EQ(uncertainty, 0);
     EXPECT_DOUBLE_EQ(iron, restored.metallicity);
@@ -3251,5 +3251,21 @@ TEST_F(SerializationTest, AnnotatingEveryNumericLeafPreservesAWholeSystem)
         if (estimates) EXPECT_EQ(actual, expected);
         else expected = actual;
         delete_the_universe();
+    }
+}
+
+TEST_F(SerializationTest, StellarMetallicityPreservesScaleLabels)
+{
+    auto* star = make_star("Scale target");
+    star->metallicity = 0;
+    for (const char* label : {"[Fe/H]", "[M/H]", "[C/Fe]", "[Mg/H]", ""})
+    {
+        star->set_metallicity_ratio(label);
+        const json saved = star->to_json();
+        EXPECT_EQ(saved.at("stellar_metallicity").at("ratio"), label);
+        Star restored;
+        ASSERT_TRUE(restored.from_json(saved));
+        EXPECT_STREQ(restored.metallicity_label(), label);
+        EXPECT_DOUBLE_EQ(restored.metallicity, 0);
     }
 }

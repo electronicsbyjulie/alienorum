@@ -3220,7 +3220,7 @@ TEST_F(CatalogParsingTest, MetalPoorRvCatalogPlanetsUseChemistryAfterCacheAndInc
             host->has_disk = true;
             host->disk_heliocen_inclination = disk_inclination;
             host->metallicity = tau ? -.52 : -.42;
-            host->metallicity_ratio = "[Fe/H]";
+            host->metallicity_ratio = MetallicityRatio::FeH;
             host->metallicity_source = "NASA pscomppars";
             host->metallicity_error_upper = .02;
             host->metallicity_error_lower = -.02;
@@ -4085,14 +4085,14 @@ TEST_F(CatalogParsingTest, StellarMetallicitySurvivesCatalogAndUniverseRoundTrip
     measured->metallicity = -0.42;
     measured->metallicity_error_upper = 0.08;
     measured->metallicity_error_lower = -0.06;
-    measured->metallicity_ratio = "[Fe/H]";
+    measured->metallicity_ratio = MetallicityRatio::FeH;
     measured->metallicity_source = "NASA pscomppars";
     measured->stellar_age = {{"value_gyr", 8.25}, {"source", "published_example"}, {"estimated", false}};
     measured->stellar_abundances = {{"Hypatia", {{"solar_scale", "asplund09"}, {"elements", json::object()}}}};
     measured->add_catalog_alias("Measured abundance host");
     Star* solar = make_star("Solar abundance");
     solar->metallicity = 0;
-    solar->metallicity_ratio = "[M/H]";
+    solar->metallicity_ratio = MetallicityRatio::MH;
     solar->metallicity_source = "NASA pscomppars";
     Star* unknown = make_star("Unknown abundance");
     struct Writer : CatalogReader
@@ -4110,7 +4110,7 @@ TEST_F(CatalogParsingTest, StellarMetallicitySurvivesCatalogAndUniverseRoundTrip
     Star restored;
     ASSERT_TRUE(restored.from_json(saved));
     EXPECT_DOUBLE_EQ(restored.metallicity, -0.42);
-    EXPECT_EQ(restored.metallicity_ratio, "[Fe/H]");
+    EXPECT_EQ(restored.metallicity_ratio, MetallicityRatio::FeH);
     EXPECT_DOUBLE_EQ(restored.metallicity_error_lower, -0.06);
     EXPECT_EQ(restored.metallicity_source, "NASA pscomppars");
     EXPECT_EQ(restored.stellar_age, measured->stellar_age);
@@ -4127,13 +4127,13 @@ TEST_F(CatalogParsingTest, StellarMetallicitySurvivesCatalogAndUniverseRoundTrip
     EXPECT_DOUBLE_EQ(measured->metallicity, -0.42);
     EXPECT_DOUBLE_EQ(measured->metallicity_error_upper, 0.08);
     EXPECT_DOUBLE_EQ(measured->metallicity_error_lower, -0.06);
-    EXPECT_EQ(measured->metallicity_ratio, "[Fe/H]");
+    EXPECT_EQ(measured->metallicity_ratio, MetallicityRatio::FeH);
     EXPECT_EQ(measured->metallicity_source, "NASA pscomppars");
     EXPECT_DOUBLE_EQ(measured->estimate_age_gyr(), 8.25);
     EXPECT_EQ(measured->stellar_abundances, saved_abundances);
     EXPECT_EQ(measured->catalog_aliases, std::vector<std::string>({"Measured abundance host"}));
     EXPECT_DOUBLE_EQ(solar->metallicity, 0);
-    EXPECT_EQ(solar->metallicity_ratio, "[M/H]");
+    EXPECT_EQ(solar->metallicity_ratio, MetallicityRatio::MH);
     EXPECT_TRUE(std::isnan(solar->metallicity_error_upper));
     EXPECT_TRUE(std::isnan(unknown->metallicity));
     delete_the_universe();
@@ -4243,7 +4243,7 @@ TEST_F(CatalogParsingTest, ExoplanetMetallicityKeepsSourceScaleAndErrorsTogether
     row.st_met_source = "exoplanet.eu";
     TestCatalogReader::apply_exoplanet_metallicity(row, host);
     EXPECT_DOUBLE_EQ(host->metallicity, 0);
-    EXPECT_EQ(host->metallicity_ratio, "[M/H]");
+    EXPECT_EQ(host->metallicity_ratio, MetallicityRatio::MH);
     eu["st_metlim"] = 1;
     EXPECT_TRUE(std::isnan(TestCatalogReader::exorow_from_json(eu, &valid).st_met));
     json missing = {{"st_met", nullptr}};

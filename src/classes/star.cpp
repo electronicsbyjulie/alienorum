@@ -2267,7 +2267,7 @@ json Star::to_json()
     {
         towrite["stellar_metallicity"] =
         {
-            {"value_dex", metallicity}, {"ratio", metallicity_ratio}, {"source", metallicity_source},
+            {"value_dex", metallicity}, {"ratio", metallicity_label()}, {"source", metallicity_source},
             {"error_upper_dex", std::isfinite(metallicity_error_upper) ? json(metallicity_error_upper) : json(nullptr)},
             {"error_lower_dex", std::isfinite(metallicity_error_lower) ? json(metallicity_error_lower) : json(nullptr)}
         };
@@ -2410,7 +2410,7 @@ bool Star::from_json(const json& j)
     try { rot_heliocen_incl = j.at("rot_heliocen_incl").get<double>() * fiftyseventh; } catch (...) { ; }
     try { rot_heliocen_node = j.at("rot_heliocen_node").get<double>() * fiftyseventh; } catch (...) { ; }
     metallicity = metallicity_error_upper = metallicity_error_lower = NAN;
-    metallicity_ratio.clear();
+    set_metallicity_ratio("");
     metallicity_source.clear();
     if (j.contains("stellar_metallicity") && j["stellar_metallicity"].is_object())
     {
@@ -2428,7 +2428,7 @@ bool Star::from_json(const json& j)
             metallicity_error_upper = numeric("error_upper_dex");
             metallicity_error_lower = numeric("error_lower_dex");
             if (measurement.contains("ratio") && measurement["ratio"].is_string())
-                metallicity_ratio = measurement["ratio"].get<std::string>();
+                set_metallicity_ratio(measurement["ratio"].get<std::string>());
             if (measurement.contains("source") && measurement["source"].is_string())
                 metallicity_source = measurement["source"].get<std::string>();
         }
@@ -2894,4 +2894,27 @@ void alienorum::StarMulti::merge(StarMulti *other)
     #if _debug_merge
     std::cout << std::endl << std::flush;
     #endif
+}
+
+void Star::set_metallicity_ratio(const std::string& label)
+{
+    if (label.empty()) metallicity_ratio = MetallicityRatio::unknown;
+    else if (label == "[Fe/H]") metallicity_ratio = MetallicityRatio::FeH;
+    else if (label == "[M/H]") metallicity_ratio = MetallicityRatio::MH;
+    else if (label == "[C/Fe]") metallicity_ratio = MetallicityRatio::CFe;
+    else metallicity_ratio = MetallicityRatio::other;
+    other_metallicity_label = metallicity_ratio == MetallicityRatio::other ? label : "";
+}
+
+const char* Star::metallicity_label() const
+{
+    switch (metallicity_ratio)
+    {
+        case MetallicityRatio::FeH: return "[Fe/H]";
+        case MetallicityRatio::MH: return "[M/H]";
+        case MetallicityRatio::CFe: return "[C/Fe]";
+        case MetallicityRatio::other: return other_metallicity_label.c_str();
+        case MetallicityRatio::unknown: return "";
+    }
+    return "";
 }

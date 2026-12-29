@@ -146,7 +146,8 @@ namespace
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1120, 780));
         ImGui::LogToBuffer();
-        draw_objinf_window(ImGui::GetIO());
+        PanelFields fields;
+        draw_objinf_window(ImGui::GetIO(), &fields);
         const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
         ImGui::LogFinish();
         ImGui::EndFrame();
@@ -158,13 +159,16 @@ namespace
             && star->stellar_rotation.value("inclination_supplied", false)
             && (star->stellar_rotation.value("inclination_assumed", false)
                 || star->stellar_rotation.value("node_assumed", false));
+        const auto field = std::find_if(fields.begin(), fields.end(),
+            [](const PanelField& row) { return row.id == "pole_constellation"; });
         if (object.known_poles || estimated_pole)
         {
-            EXPECT_NE(text.find("PoleCons: " + rotation->name), std::string::npos);
+            ASSERT_NE(field, fields.end());
+            EXPECT_EQ(field->value, rotation->name);
         }
         else
         {
-            EXPECT_EQ(text.find("PoleCons:"), std::string::npos);
+            EXPECT_EQ(field, fields.end());
         }
     }
 

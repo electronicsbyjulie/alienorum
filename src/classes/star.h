@@ -12,6 +12,8 @@ namespace alienorum
 {
     class StarMulti;
 
+    enum class MetallicityRatio : uint8_t { unknown, FeH, MH, CFe, other };
+
     class Star : public CelestialObject
     {
         public:
@@ -25,7 +27,17 @@ namespace alienorum
         double parallax = 0;                        // radians
         double metallicity = NAN;                  // dex relative to solar, on metallicity_ratio's scale
         double metallicity_error_upper = NAN, metallicity_error_lower = NAN;
-        std::string metallicity_ratio, metallicity_source;
+        MetallicityRatio metallicity_ratio = MetallicityRatio::unknown;
+        std::string metallicity_source;
+        void set_metallicity_ratio(const std::string& label);
+        const char* metallicity_label() const;
+        bool has_hydrogen_scale() const
+        {
+            return metallicity_ratio == MetallicityRatio::FeH || metallicity_ratio == MetallicityRatio::MH;
+        }
+        private:
+        std::string other_metallicity_label;
+        public:
         json stellar_abundances = nullptr;
         json stellar_rotation = nullptr;             // Period provenance and supplied/assumed pole fields.
         bool manual_oblateness = false;
