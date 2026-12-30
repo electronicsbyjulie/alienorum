@@ -185,6 +185,7 @@ namespace
         double time = 0;
         double light_time = 0;
         double radius_at_launch = 0, height_at_launch = 0;
+        bool spaceship = false;
     };
 
     SurfaceDeparture departure;
@@ -313,7 +314,7 @@ void advance_viewer(double elapsed_seconds)
         for (int index : frame_active_world_candidates())
         {
             auto* world = static_cast<Planet*>(cels[index]);
-            if (world->deleted) continue;
+            if (world->deleted || spaceship_launch_protected(world)) continue;
             auto offset = here - world->location;
             check_flight_path(*world, Point(offset), travel, first);
         }
@@ -332,6 +333,23 @@ void land_inside_world(Planet& world)
     if (!(std::min({axes.x, axes.y, axes.z}) > 0)) return;
     const auto unit = normalized_axes(body_coordinates(world, center - world.tmprel), axes);
     land({&world, 0, atan2(unit.y, hypot(unit.x, unit.z)), atan2(-unit.x, unit.z)});
+}
+
+void begin_spaceship_departure()
+{
+    auto* body = cels[whereami];
+    if (body->typeclass() != class_planet && body->typeclass() != class_moon) return;
+    const double radius = here.distance_to(body->location);
+    departure = {body, body->location, simnow, radius / speed_of_light, radius,
+        radius - body->get_equatorial_radius(), true};
+}
+
+bool spaceship_launch_protected(const CelestialObject* body)
+{
+    if (view_mode != vm_spaceship || whereami >= 0 || tookoff_countdown <= 0
+        || took_off_from != body->seqno) return false;
+    return (departure.spaceship && departure.body == body)
+        || velocity.magnitude() * target_frame_rate >= speed_of_light;
 }
 
 void begin_surface_departure()
@@ -1104,7 +1122,9 @@ void compute_object_draw_coordinates()
     }
 
     const auto* departure_body = follow_departing_surface();
-    if (!departure_body && tookoff_countdown > 0 && !--tookoff_countdown) took_off_from = -1;
+    // Orbital tracking can outlast the short spaceship launch grace period.
+    if (tookoff_countdown > 0 && (!departure_body || departure.spaceship)) --tookoff_countdown;
+    if (!departure_body && !tookoff_countdown) took_off_from = -1;
 
     if (redo_proper_motions) refresh_star_visibilities();
 

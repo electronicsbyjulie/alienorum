@@ -17267,3 +17267,83 @@ TEST_F(RenderingRegressionTest, FlightAcrossTwoWorldsInOneFrameLandsOnTheNearSid
     EXPECT_EQ(view_mode, vm_horizon);
     EXPECT_NEAR(here.local_position.z, 1998, .001);
 }
+
+TEST_F(RenderingRegressionTest, SpaceshipTakeoffIgnoresOnlyLaunchWorldUntilCountdownExpires)
+{
+    auto* sun = make_star("Sun");
+    sun->distance = 0;
+    sun->cenobj = sun;
+    auto* world = make_planet(sun);
+    world->sidereal_rotational_period = oneday;
+    world->orbit->epoch = J2000;
+    world->orbit->mean_anomaly = 0;
+    world->looked_for_maps = true;
+    double magnitudes[2]{}, radii[2]{}, blooms[2]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(radii));
+    set(bloomrad_cache, static_cast<double*>(blooms));
+    set(whereami, world->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(vplane_mode, vplane_local);
+    set(viewer_lat, 0.0);
+    set(viewer_lon, 0.0);
+    set(viewer_eye_height, 1.75);
+    set(viewer_tz, 0);
+    set(npaz, 0.0);
+    set(npdummy.location, CelestialLocation{});
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(viewer_locale, std::string{});
+    set(viewchanged, false);
+    set(show_localsys, true);
+    set(save_viewer_latlon, false);
+    set(spin, 0.0);
+    set(simnow, double(J2000_TIME_T));
+    invalidate_frame_objects();
+    compute_object_draw_coordinates();
+    const Point origin = world->location.local_position;
+    simnow += 1;
+    compute_object_draw_coordinates();
+    const Point orbit = world->location.local_position - origin;
+    azimuth = atan2(orbit.x, orbit.z);
+    altitude = atan2(orbit.y, hypot(orbit.x, orbit.z));
+    process_key_cmd_char('+');
+    ASSERT_EQ(whereami, -1);
+    ASSERT_TRUE(spaceship_launch_protected(world));
+    EXPECT_FALSE(spaceship_launch_protected(sun));
+    const double radius = world->get_equatorial_radius();
+    const double step = 1.0 / target_frame_rate;
+    for (int frame = 1; frame <= 5; ++frame)
+    {
+        advance_viewer(step);
+        simnow += step;
+        compute_object_draw_coordinates();
+        ASSERT_EQ(view_mode, vm_spaceship);
+        EXPECT_NEAR(here.distance_to(world->location), radius + (frame + 1) * 1000, .1);
+        if (frame == 1)
+        {
+            // An apparent overlap must survive both movement and rendering.
+            const auto saved = here;
+            const auto thrust = velocity;
+            world->tmprel = world->viewrel = Point(0, 0, radius - .01);
+            here.local_position = world->location.local_position - world->tmprel;
+            velocity = Point(0, 0, 1);
+            advance_viewer(step);
+            ASSERT_EQ(whereami, -1);
+            impostor_begin_frame();
+            draw_sphere(world, half_pi);
+            ASSERT_EQ(view_mode, vm_spaceship);
+            here = saved;
+            velocity = thrust;
+        }
+    }
+    EXPECT_FALSE(spaceship_launch_protected(world));
+    velocity *= -1;
+    advance_viewer(7 * step);
+    EXPECT_EQ(view_mode, vm_horizon);
+    EXPECT_EQ(whereami, world->seqno);
+}

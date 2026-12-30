@@ -1188,6 +1188,7 @@ void process_key_cmd_char(char c)
                         Point fromsurf = velocity;
                         fromsurf.scale(velocity.magnitude() + cels[whereami]->get_equatorial_radius());
                         here.local_position += fromsurf;
+                        if (view_mode == vm_spaceship) begin_spaceship_departure();
                     }
                     took_off_from = whereami;
                     tookoff_countdown = 5;

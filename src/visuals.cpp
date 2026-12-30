@@ -1684,7 +1684,8 @@ int draw_sphere(CelestialObject* cel, double arad)
     // The camera-to-body vector points along incoming motion. A launch can
     // briefly overlap the rendered surface while already moving away from it.
     const bool leaving = took_off_from == cel->seqno
-        && cel->tmprel.x * velocity.x + cel->tmprel.y * velocity.y + cel->tmprel.z * velocity.z <= 0;
+        && (spaceship_launch_protected(cel)
+            || cel->tmprel.x * velocity.x + cel->tmprel.y * velocity.y + cel->tmprel.z * velocity.z <= 0);
     if (planetary && inside_surface && whereami < 0 && view_mode == vm_spaceship && !leaving)
     {
         land_inside_world(*static_cast<Planet*>(cel));

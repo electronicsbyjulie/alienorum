@@ -7,6 +7,8 @@
 void refresh_star_visibilities();
 void set_viewer_surface_location(bool also_set_plane);
 void begin_surface_departure();
+void begin_spaceship_departure();
+bool spaceship_launch_protected(const CelestialObject* body);
 void advance_viewer(double elapsed_seconds);
 void land_inside_world(Planet& world);
 std::optional<AtmosphericSample> departing_atmosphere();
