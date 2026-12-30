@@ -90,7 +90,11 @@ add_library(CLASSES STATIC
 	src/classes/objectsearch.cpp
 	src/classes/universe_catalog.cpp
 	src/classes/shore.cpp
+	src/classes/condensation.cpp
+	src/classes/protoplanetarydisk.cpp
+	src/classes/accretion.cpp
 	src/classes/planetinference.cpp
+	src/classes/planetobservations.cpp
 	src/classes/surfacenavigation.cpp
 	src/classes/sound.cpp
 	src/classes/sscimport.cpp

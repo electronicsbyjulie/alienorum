@@ -1,4 +1,6 @@
 #include "shore.h"
+#include "planetinference.h"
+#include "formation.h"
 #include "stellarevolution.h"
 #include "habitablezone.h"
 #include "numeric.h"
@@ -241,8 +243,18 @@ namespace
         // Present orbit is not a measured birth location: migration alternatives remain open.
         // Water delivery review: https://arxiv.org/abs/1801.05456.
         result.snowline_au = 2.7 * std::clamp(stellar_mass, .08, 10.0);
-        result.outer_fraction = 1 / (1 + std::pow(result.snowline_au / result.orbit_au, 4));
-        const double reference_outer = 1 / (1 + std::pow(2.7, 4));
+        // A disk cools during assembly. Mix the local condensate with a broad
+        // source distribution, keeping the Earth reference exactly normalized.
+        const auto supply = [](double m, double r)
+        {
+            double average = 0;
+            for (double epoch : {.75, 2., 4.5})
+                average += formation::disk_cell(m, r, epoch, 1e3, 1.8e-4).H2O / 3;
+            const double transport = 1 / (1 + std::pow(2.7 * m / r, 4));
+            return .75 * transport + .25 * average;
+        };
+        result.outer_fraction = supply(stellar_mass, result.orbit_au);
+        static const double reference_outer = supply(1, 1);
         result.water_factor = (.001 + .02 * result.outer_fraction) / (.001 + .02 * reference_outer);
         const double mass = std::isfinite(p.mass) && p.mass > 0 ? p.mass / earth_mass : 1;
         // A broad accretion/impact-retention proxy, normalized at Earth; not an occurrence fit.
@@ -439,7 +451,8 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p)
     {
         const auto delivery = formation_delivery(s, p);
         auto& diagnostic = estimate.diagnostics["formation_inventory"];
-        diagnostic["model"] = "chemical_delivery_scenario_v1";
+        diagnostic["model"] = "chemical_delivery_scenario_v2";
+        diagnostic["disk_epochs_Myr"] = {.75, 2., 4.5};
         diagnostic["current_orbit_as_weak_birth_location_proxy"] = true;
         diagnostic["stellar_orbit_au"] = delivery.orbit_au;
         diagnostic["young_disc_snowline_proxy_au"] = delivery.snowline_au;
@@ -497,6 +510,8 @@ AtmosphericInventory CosmicShore::default_inventory(Star& s, Planet& p)
     // to change the surface share on other planets.
     if (!delivery.cold)
         inventory.water_mass_fraction = std::min(.5, inventory.water_mass_fraction * 3);
+    if (debris_bombardment_factor(s) > 1)
+        formation::impact_composition(inventory, chemistry, s.disk_inner_edge_sma / AU, s.mass > 0 ? s.mass / solar_mass : 1);
     return inventory;
 }
 
@@ -514,6 +529,7 @@ json CosmicShore::input_state(Star& s, Planet& p, const AtmosphericInventory& in
     if (cold_volatile_regime(equilibrium)) state.push_back(cold_budget_model);
     state.push_back("pressure_from_full_column");
     state.push_back("irradiation_v1");
+    state.push_back("accretion_v1");
     state.push_back(number(s.estimate_temperature()));
     state.push_back(number(s.bolometric_luminosity()));
     state.push_back(s.spectral_type);
@@ -610,6 +626,17 @@ namespace
               stellar(p.get_light_center() && p.get_light_center()->typeclass() == class_star) {}
     };
 
+    double nitrogen_optical_depth(const Planet& planet, double nitrogen_pa)
+    {
+        // No nitrogen column means no collision-induced absorption, even
+        // when the catalog supplies only a radius and gravity is unknown.
+        if (!(nitrogen_pa > 0 && planet.volumetric_mean_radius > 0)) return 0;
+        const double gravity = G * planet_environment_mass(planet) / std::pow(planet.volumetric_mean_radius, 2);
+        if (!(gravity > 0 && std::isfinite(gravity))) return 0;
+        const double raw = std::pow(nitrogen_pa / 1.5e5, 2) * 1.35 / gravity;
+        return raw > 0 ? 10 / (1 + 10 / raw) : 0;
+    }
+
     double surface_temperature(const OrbitalHeating& heating, Planet& p, double pressure_pa,
         const AtmosphereComposition* composition, bool nitrogen_frost, const AtmosphericInventory* inventory)
     {
@@ -647,9 +674,7 @@ namespace
                 AtmosphereComposition mixture = *composition;
                 const double nitrogen_share = composition->N2_portion * .028014 / mixture.mean_molar_mass();
                 const double nitrogen = std::max(0.0, pressure_pa * nitrogen_share);
-                const double gravity = G * p.mass / std::pow(p.volumetric_mean_radius, 2);
-                const double raw_tau = std::pow(nitrogen / 1.5e5, 2) * 1.35 / gravity;
-                tau += (10 / (1 + 10 / raw_tau)) / 2.4;
+                tau += nitrogen_optical_depth(p, nitrogen) / 2.4;
             }
         }
         const double surface = equilibrium * std::pow(1 + 1.8 * tau, .25);
@@ -826,9 +851,7 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p,
         if (cold)
         {
             const double nitrogen = column * retained[1];
-            const double gravity = G * p.mass / std::pow(p.volumetric_mean_radius, 2);
-            const double raw_tau = std::pow(nitrogen / 1.5e5, 2) * 1.35 / gravity;
-            seed *= std::pow(1 + .75 * (10 / (1 + 10 / raw_tau)), .25);
+            seed *= std::pow(1 + .75 * nitrogen_optical_depth(p, nitrogen), .25);
             if (nitrogen > nitrogen_vapor_pressure(seed)) seed = nitrogen_frost_temperature(flux, inventory);
         }
         const double ceiling = std::max(heating.effective, seed) + 650;
@@ -868,15 +891,17 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p,
         return best;
     };
     const double belt = debris_bombardment_factor(s);
-    const double incoming = std::min(.01, 1e-5 * (belt - 1) * inventory.impact_flux_scale * (inventory.age_gyr / reference_age));
+    const double instability = .2 * (belt - 1);
+    const double cumulative = formation::bombardment(inventory.age_gyr, instability);
+    const double incoming = std::min(.01, 1e-5 * (belt - 1) * inventory.impact_flux_scale * cumulative);
     std::array<double, 3> arrived{}, impact_lost{}, delivery_lost{}, delivery_retained{};
     auto& impacts = result.diagnostics["impacts"];
-    if (full) impacts = {{"model", "excess_late_bombardment_v1"}, {"belt_factor", belt},
+    if (full) impacts = {{"model", "excess_late_bombardment_v2"}, {"instability_scale", instability}, {"belt_factor", belt},
         {"excess_factor", belt - 1}, {"active", incoming > 0},
         {"impactor_mass_fraction", incoming}, {"reference_mass_fraction_per_4_5_gyr", 1e-5},
         {"mass_fraction_capped", incoming == .01},
         {"interpretation", "Excess_above_Solar_calibration;belt_proximity_is_not_a_measured_impact_flux"},
-        {"assumptions", "Constant_excess_flux;comet_like_speeds;fixed_planet_mass;mid_history_phase_exposure;no_individual_giant_impacts"},
+        {"assumptions", "Declining_excess_flux;early_instability_scenario;fixed_planet_mass;mid_history_phase_exposure"},
         {"source", "https://arxiv.org/abs/1910.10731"},
         {"calibration", "Heuristic_coefficients_not_the_published_impact_shoreline_fit"}};
     if (incoming > 0)
@@ -886,8 +911,14 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p,
         // distinct from the gravitationally accelerated surface impact speed.
         const double q2 = std::min(1e6, G * stellar_mass * solar_mass
             / (formation.orbit_au * AU * velocity * velocity));
-        const double capture = 1 / (1 + q2);
-        const double erosion_efficiency = std::min(1.0, .03 * q2);
+        double capture = 0, erosion_efficiency = 0;
+        for (const auto& body : formation::impactors)
+        {
+            const double ratio = q2 * body.speed * body.speed;
+            capture += body.weight / (1 + ratio);
+            erosion_efficiency += body.weight * std::min(1., .03 * ratio);
+            if (full) impacts["sources"][body.name] = {{"weight", body.weight}, {"speed_over_escape", std::sqrt(1 + ratio)}};
+        }
         const double capacity = incoming * erosion_efficiency;
         const std::array<double, 3> composition = {inventory.impactor_co2_fraction,
             inventory.impactor_nitrogen_fraction, inventory.impactor_water_fraction};
@@ -925,18 +956,21 @@ AtmosphericEstimate CosmicShore::estimate_atmosphere(Star& s, Planet& p,
             const double protected_share = std::max(0.0, 1 - gas_share - surface_share);
             impact_lost[i] = pools[i] * (gas_share * -std::expm1(-gas_dose)
                 + surface_share * -std::expm1(-surface_dose));
-            // Spread arrivals uniformly. Only subsequent steam episodes
+            // Integrate arrivals over each interval. Only subsequent steam episodes
             // can remove an impactor's water.
             const auto delivered = [&](double impact_dose, bool gas)
             {
-                if (i != 2) return survival(impact_dose + (gas ? inventory.age_gyr * loss_rate : 0));
-                double retained = 0;
+                double retained = 0, time = 0, previous = 0;
                 for (int j = 0; j < history.count; ++j)
                 {
                     const auto& step = history.intervals[j];
-                    const double share = step.duration / inventory.age_gyr;
-                    const double exposure = impact_dose * share + background * step.duration
-                        + steam_factor * step.steam_energy;
+                    time += step.duration;
+                    const double fraction = j + 1 == history.count ? 1 : formation::bombardment(time, instability) / cumulative;
+                    const double share = fraction - previous;
+                    previous = fraction;
+                    const double exposure = impact_dose * share + (i == 2
+                        ? background * step.duration + steam_factor * step.steam_energy
+                        : gas ? loss_rate * step.duration : 0);
                     retained = retained * std::exp(-exposure) + share * survival(exposure);
                 }
                 return retained;

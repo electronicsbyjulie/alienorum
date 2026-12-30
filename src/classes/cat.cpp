@@ -4,6 +4,7 @@
 #include "../catalog_lock_trace.h"
 #include "numeric.h"
 #include "exoplanetstatus.h"
+#include "planetobservations.h"
 #include "catalog_transfer.h"
 
 #include <string>
@@ -10161,10 +10162,13 @@ bool CatalogReader::add_exoplanet_from_row(const ExoRow& row, Star* host_star, s
         new_planet->mass_evidence = row.pl_bmasselim > 0 ? PlanetMeasurement::minimum : PlanetMeasurement::estimated;
     if (std::isfinite(row.pl_radelim) && row.pl_radelim != 0) new_planet->radius_evidence = PlanetMeasurement::estimated;
     new_planet->radius_estimate_supplied = pl_radknown && new_planet->radius_evidence == PlanetMeasurement::estimated;
-    new_planet->classify(new_planet->is_in_con_HZ(), (pl_massknown || pl_msini_known) && pl_radknown);
+    observations::attach(*new_planet, row.pl_name, row.pl_orbper, row.ra, row.dec);
+    new_planet->classify(new_planet->is_in_con_HZ(), (pl_massknown || pl_msini_known)
+        && (pl_radknown || new_planet->radius_evidence == PlanetMeasurement::observed));
 
     apply_exoplanet_environment(*new_planet, row.pl_name);
     new_planet->estimate_albedo_and_absmagn();
+    observations::photometry(*new_planet);
     new_planet->set_color_from_type(new_planet->is_in_con_HZ());
     new_planet->setup_atm_ring_props(true);
 

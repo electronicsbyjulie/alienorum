@@ -25,6 +25,18 @@
 using namespace alienorum;
 
 
+// Published inputs survive compact and readable saves. Recompute scenario outputs.
+static void retain_published_inputs(json& record)
+{
+    const auto evidence = record.find("classification_evidence");
+    if (evidence == record.end()) return;
+    json retained = json::object();
+    for (const char* key : {"published_observations", "bulk_composition", "atmosphere_observations"})
+        if (evidence->contains(key)) retained[key] = (*evidence)[key];
+    if (retained.empty()) record.erase(evidence);
+    else *evidence = std::move(retained);
+}
+
 static bool is_alpha3(const char* s)
 {
     return isalpha((unsigned char)s[0]) && isalpha((unsigned char)s[1]) && isalpha((unsigned char)s[2]);
@@ -1117,7 +1129,7 @@ json Serialization::compact_record(json record, SaveContext& context)
         header["d"][cls_key] = std::move(defaults);
     }
     if ((cls == class_planet || cls == class_moon) && !record.contains("atmosphere")) record["atmosphere"] = nullptr;
-    record.erase("classification_evidence"); // Derived diagnostic output, never an input to classification.
+    retain_published_inputs(record);
     record.erase("wd_color_profile");       // Derived from the retained WD color/atmosphere inputs.
     if (record.value("!origname", std::string()) == record.value("!name", std::string())) record.erase("!origname");
     if (record.contains("orbit") && record.value("!origcenname", std::string())
@@ -1315,7 +1327,7 @@ json Serialization::output_record(json record)
     save_precision(record);
     record.erase("home_world");
     record.erase("space_velocity");
-    record.erase("classification_evidence");
+    retain_published_inputs(record);
     for (const char* key : {"precession", "RI_color", "VR_color", "equinox", "oblateness", "parallax", "rnd_seed"})
     {
         if (record.value(key, 0.0) == 0) record.erase(key);

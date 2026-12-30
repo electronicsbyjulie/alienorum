@@ -1,4 +1,5 @@
 #include "../classes/planetinference.h"
+#include "../classes/planetobservations.h"
 #include "../performance_options.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "../loaders.h"
@@ -16798,4 +16799,130 @@ TEST_F(RenderingRegressionTest, ObjectPanelMetallicityUsesTheSuppliedScale)
         EXPECT_EQ(text.find("+0.25") != std::string::npos, scale != MetallicityRatio::CFe);
         EXPECT_EQ(text.find("dex") != std::string::npos, scale != MetallicityRatio::CFe);
     }
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelExplainsInferredFormationAndAmmoniaDelivery)
+{
+    auto* world = make_planet(make_star());
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->setup_atm_ring_props(false);
+    surface_magnitudes.assign(ncelobjs, 0.);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto tooltips = object_panel_tooltips();
+    std::string descriptions;
+    for (const auto& item : tooltips) descriptions += item.second;
+    EXPECT_NE(descriptions.find("formation history"), std::string::npos) << descriptions;
+    EXPECT_NE(descriptions.find("Ammonia ice"), std::string::npos) << descriptions;
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelShowsPublishedPlanetObservationsSeparatelyFromClimate)
+{
+    auto* world = make_planet(make_star(), "GJ 1214 b");
+    world->user_added = true;
+    observations::attach(*world, "GJ 1214 b", 1.5804);
+    world->lock_type = true;
+    surface_magnitudes.assign(ncelobjs, 0.);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    std::string descriptions;
+    for (const auto& item : object_panel_tooltips()) descriptions += item.second;
+    for (const char* value : {"553", "437", "0.51", "2305.06240"})
+        EXPECT_NE(descriptions.find(value), std::string::npos) << descriptions;
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelColdRadiusOnlyCandidateHasFiniteTemperatureAndEstimatedGravity)
+{
+    Readout fields;
+    auto* host = make_star("TRAPPIST-1");
+    host->mass = .089 * solar_mass;
+    host->temperature = 2560;
+    host->volumetric_mean_radius = .117 * solar_radius;
+    host->absolute_magnitude = 4.74 - 2.5 * log10(.00055) - Star::bolometric_correction(2560);
+    auto* world = make_planet(host, "TRAPPIST-1 i", .081 * AU);
+    world->user_added = true;
+    world->catalog_candidate = true;
+    world->mass = 0;
+    world->mass_evidence = PlanetMeasurement::unknown;
+    world->volumetric_mean_radius = .2392 * earth_radius;
+    world->radius_evidence = PlanetMeasurement::observed;
+    world->orbit->period = world->sidereal_rotational_period = 25 * oneday;
+    world->bond_albedo = .3;
+    world->setup_atm_ring_props(true);
+    EXPECT_LT(world->equilibrium_temperature(), 150);
+    EXPECT_GT(world->temperature, 0);
+    EXPECT_TRUE(std::isfinite(world->temperature));
+    EXPECT_EQ(world->mass, 0);
+    surface_magnitudes.assign(ncelobjs, 0.);
+    set(vmag_cache, surface_magnitudes.data());
+    set(view_mode, vm_system);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto read = [&]() { draw_objinf_window(ImGui::GetIO(), &fields); };
+    panel_text(read);
+    const auto panel = panel_text(read);
+    ASSERT_FALSE(fields.value("temperature").empty()) << panel;
+    ASSERT_FALSE(fields.value("gravity").empty()) << panel;
+    EXPECT_NEAR(std::stod(fields.value("temperature")), world->temperature, .006);
+    const auto& scenario = world->classification_evidence.at("joint_inference").at("representative");
+    EXPECT_NEAR(std::stod(fields.value("gravity")), scenario.at("mass_g").get<double>() / earth_mass / pow(.2392, 2), .00051);
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelLayoutIncludesContinuationLines)
+{
+    auto* star = make_star();
+    auto* world = make_planet(star, "Target", 1.2 * AU);
+    world->update_location(J2000_TIME_T);
+    auto* comet = new Comet();
+    comet->orbit = new Orbit();
+    comet->orbit->center = star;
+    comet->orbit->periapsis_distance = AU;
+    comet->orbit->eccentricity = 1.1;
+    comet->orbit->period = 0;
+    append_cel(comet);
+    surface_magnitudes.assign(ncelobjs, 0.0);
+    set(vmag_cache, surface_magnitudes.data());
+    set(whereami, world->seqno);
+    set(iamhome, world->seqno);
+    set(here, world->location);
+    set(objinfwnd, true);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(is_an_obj_under_cursor, world->seqno);
+    set(view_mode, vm_system);
+    Readout rows;
+    const auto capture = [&]()
+    {
+        panel_text([&]() { draw_objinf_window(ImGui::GetIO(), &rows); });
+        check_panel_alignment(rows);
+    };
+    for (auto mode : {vm_system, vm_spaceship})
+    {
+        SCOPED_TRACE(mode);
+        view_mode = mode;
+        capture();
+        for (const char* id : {"mass_secondary", "radius_secondary", "habitable_zone"})
+            EXPECT_TRUE(rows.locate(id) != rows.end()) << id;
+    }
+    is_an_obj_under_cursor = comet->seqno;
+    capture();
+    EXPECT_TRUE(rows.locate("unbound") != rows.end());
 }

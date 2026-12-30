@@ -142,7 +142,7 @@ namespace alienorum
                 && pressure->contains("inventory") && (*pressure)["inventory"].is_object())
             {
                 const json original = *pressure;
-                json saved = select(original, {"model", "status", "inventory", "inventory_source", "pressure_basis", "scenario_summary"});
+                json saved = select(original, {"model", "status", "inventory", "inventory_source", "pressure_basis", "scenario_summary", "formation_history"});
                 saved["save_format"] = 1;
                 // Keep baseline differences so a later edit is still recognized as an override.
                 if (original.contains("default_inventory") && original["default_inventory"].is_object())
@@ -217,6 +217,7 @@ namespace alienorum
                 auto& model = estimate.diagnostics;
                 model["inventory_source"] = saved.value("inventory_source", "saved_scenario");
                 if (saved.contains("scenario_summary")) model["scenario_summary"] = saved["scenario_summary"];
+                if (saved.contains("formation_history")) model["formation_history"] = saved["formation_history"];
                 if (saved.contains("default_inventory"))
                 {
                     model["default_inventory"] = inventory.to_json();

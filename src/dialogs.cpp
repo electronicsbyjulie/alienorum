@@ -18,6 +18,7 @@
 
 #include "dialogs.h"
 #include "classes/planetinference.h"
+#include "classes/planetobservations.h"
 #include "classes/alienorumid.h"
 #include "classes/displayunits.h"
 #include "universe_save_progress.h"
@@ -1407,6 +1408,13 @@ namespace
         ValueEvidence result = evidence == PlanetMeasurement::observed
             ? ValueEvidence{ValueOrigin::observed, "Observational constraint on this value."}
             : ValueEvidence{ValueOrigin::estimated, "Radius estimate supplied by the catalog."};
+        if (!mass && evidence == PlanetMeasurement::observed && observations::data(planet).contains("radius_basis"))
+        {
+            result.origin = ValueOrigin::estimated;
+            result.detail = observations::data(planet).at("radius_basis") == "transit_radius_ratio"
+                ? "Derived from the measured transit radius ratio and stellar radius."
+                : "Estimated from transit depth and stellar radius assuming a uniformly bright stellar disk.";
+        }
         if (std::isfinite(lower) || std::isfinite(upper))
         {
             std::ostringstream errors;
@@ -1578,8 +1586,29 @@ namespace
         if (!planet.user_added && planet.cenobj && planet.cenobj->typeclass() == class_star
             && is_catalog_sun(*static_cast<const Star*>(planet.cenobj)) && !planet.asteroid_no)
             return {ValueOrigin::observed, "Planet classification from the solar system catalog."};
-        if (planet.lock_type) return {ValueOrigin::unknown, "Planet type supplied with this world."};
-        return {ValueOrigin::estimated, "Planet type estimated from the available observations and model."};
+        if (planet.lock_type) return {ValueOrigin::unknown, "Planet type supplied with this world." + observations::description(planet)};
+        std::string detail = "Planet type estimated from the available observations and model." + observations::description(planet);
+        if (planet.atm)
+        {
+            const auto& model = planet.atm->pressure_model;
+            const auto history = model.find("formation_history");
+            if (history != model.end() && history->is_object())
+            {
+                const auto path = evidence_text(*history, "path");
+                if (!path.empty()) detail += "\nPossible formation history: " + path;
+                const auto fraction = history->find("NH3_share_of_delivered_N");
+                if (fraction != history->end() && fraction->is_number())
+                {
+                    const double share = fraction->get<double>();
+                    if (share >= 0 && share <= 1)
+                    {
+                        const std::string percent = share > 0 && share < .01 ? "less than 1" : std::to_string(std::lround(100 * share));
+                        detail += "\nAmmonia ice could have carried " + percent + "% of the nitrogen in incoming solids.";
+                    }
+                }
+            }
+        }
+        return {ValueOrigin::estimated, std::move(detail)};
     }
 
     ValueEvidence surface_pressure_evidence(const Planet& planet)
@@ -1642,6 +1671,12 @@ static void draw_elevation_readout(ObjectReadouts& values, const Map& map, doubl
 void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the N panel
 {
     PanelLayout panel(fields, 10);
+    const auto habitable_zone = [&]()
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 1, 0, 1));
+        panel.text({"habitable_zone", ""}, "Habitable Zone");
+        ImGui::PopStyleColor();
+    };
     if (!cels[1]) return;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x, menu ? menu_ht : 0), ImGuiCond_Always, ImVec2(1, 0));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(io.DisplaySize.x, io.DisplaySize.y - (menu ? menu_ht : 0)));
@@ -1894,7 +1929,7 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
         }
         else if (view_mode == vm_system)
         {
-            if (object->temperature) show(temperature_evidence(s, planet), PanelKey{"temperature", "Temp:"}, "%.2f K", object->temperature);
+            if (std::isfinite(object->temperature) && object->temperature > 0) show(temperature_evidence(s, planet), PanelKey{"temperature", "Temp:"}, "%.2f K", object->temperature);
             if (planet && uses_rocky_map(object->type))
             {
                 const double pressure = planet->get_surface_pressure();
@@ -1965,7 +2000,15 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
                 || planet->radius_evidence == PlanetMeasurement::estimated)) gravity.origin = ValueOrigin::estimated;
             else if (planet && planet->mass_evidence == PlanetMeasurement::observed && planet->radius_evidence == PlanetMeasurement::observed)
                 gravity.origin = ValueOrigin::observed;
-            show(gravity, PanelKey{"gravity", "Gravity:"}, "%.3f G", object->estimate_surface_gravity());
+            double surface_gravity = object->estimate_surface_gravity();
+            if (planet && !(planet->mass > 0))
+            {
+                surface_gravity = (planet_environment_mass(*planet) / earth_mass)
+                    / std::pow(planet->volumetric_mean_radius / earth_radius, 2);
+                gravity = {ValueOrigin::estimated, "Gravity calculated from the selected scenario mass and radius."};
+            }
+            if (std::isfinite(surface_gravity) && surface_gravity > 0)
+                show(gravity, PanelKey{"gravity", "Gravity:"}, "%.3f G", surface_gravity);
             ImGui::Separator();
         }
         else
@@ -2008,11 +2051,7 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
                     }
                 }
                 show(axis, PanelKey{"axis", "SMA:"}, "%.4f AU", orbit->semimajor_axis / AU);
-                if (planet && planet->is_in_con_HZ())
-                {
-                    ImVec4 hzcolor = ImVec4(0, 1, 0, 1);
-                    ImGui::TextColored(hzcolor, "          Habitable Zone");
-                }
+                if (planet && planet->is_in_con_HZ()) habitable_zone();
                 show(orbit_value(orbit->eccentricity_source), PanelKey{"eccentricity", "Eccentr.:"}, "%.4f", orbit->eccentricity);
                 show(period, PanelKey{"period", "Period:"}, "%.2f d", orbit->period / oneday);
                 if (orbit->inclination || i == iamhome)
@@ -2122,7 +2161,7 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
                     oss.str("");
                     oss.clear();
                 }
-                else ImGui::Text("          Unbound; no return");
+                else panel.text({"unbound", ""}, "Unbound; no return");
             }
         }
         else if (i >= 0)
@@ -2139,11 +2178,7 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
                 oss.str("");
                 oss.clear();
             }
-            if (((Planet*)cels[i])->is_in_con_HZ())
-            {
-                ImVec4 hzcolor = ImVec4(0, 1, 0, 1);
-                ImGui::TextColored(hzcolor, "          Habitable Zone");
-            }
+            if (((Planet*)cels[i])->is_in_con_HZ()) habitable_zone();
         }
 
         if (s && std::isfinite(s->metallicity) &&
@@ -2214,8 +2249,8 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
                 oss.str("");
                 oss.clear();
                 const auto unit = mass_display_unit(cels[i]->mass);
-                oss << "          " << std::scientific << std::setprecision(2) << unit.from_base(cels[i]->mass) << ' ' << unit.symbol;
-                ImGui::Text("%s", oss.str().c_str());
+                oss << std::scientific << std::setprecision(2) << unit.from_base(cels[i]->mass) << ' ' << unit.symbol;
+                panel.text({"mass_secondary", ""}, "%s", oss.str().c_str());
                 values.extend_last_row();
                 oss.str("");
                 oss.clear();
@@ -2235,8 +2270,8 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
                 oss.clear();
                 const double radius = cels[i]->volumetric_mean_radius;
                 const auto unit = length_display_unit(radius, kilometres);
-                oss << "          " << std::scientific << std::setprecision(2) << unit.from_base(radius) << ' ' << unit.symbol;
-                ImGui::Text("%s", oss.str().c_str());
+                oss << std::scientific << std::setprecision(2) << unit.from_base(radius) << ' ' << unit.symbol;
+                panel.text({"radius_secondary", ""}, "%s", oss.str().c_str());
                 values.extend_last_row();
                 oss.str("");
                 oss.clear();

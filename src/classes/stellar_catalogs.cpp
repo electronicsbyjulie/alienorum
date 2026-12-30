@@ -18,6 +18,10 @@ namespace
     const std::string nasa = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync";
     const std::string vizier = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync";
     const std::string hypatia = "https://hypatiacatalog.com/hypatia/api/v2/";
+    const std::vector<std::string> hypatia_elements =
+    {
+        "Fe", "Mg", "Si", "C", "O", "Na", "S", "Cl", "N", "Al", "Ca", "Ti", "K"
+    };
     const std::vector<std::string> elements = {"Fe", "Mg", "Si", "C", "O", "Na", "S", "Cl"};
 
     double number(const json& row, const std::string& key)
@@ -273,14 +277,14 @@ void CatalogReader::prepare_stellar_chemistry()
         }
         std::vector<std::string> targets(names.begin(), names.end());
         std::map<std::string, json> records;
-        for (size_t start = 0; complete && start < targets.size() && !abort_load; start += 48)
+        for (size_t start = 0; complete && start < targets.size() && !abort_load; start += 24)
         {
             std::vector<std::future<json>> batches;
-            for (size_t offset = start; offset < std::min(start + 48, targets.size()); offset += 12)
+            for (size_t offset = start; offset < std::min(start + 24, targets.size()); offset += 6)
             {
                 std::string url = hypatia + "composition?";
-                for (size_t i = offset; i < std::min(offset + 12, targets.size()); ++i)
-                    for (const auto& element : elements)
+                for (size_t i = offset; i < std::min(offset + 6, targets.size()); ++i)
+                    for (const auto& element : hypatia_elements)
                         url += "name=" + escaped(targets[i]) + "&element=" + normalized(element) + "&solarnorm=asplund09&";
                 batches.push_back(std::async(std::launch::async, [&, url]()
                 {
@@ -300,7 +304,7 @@ void CatalogReader::prepare_stellar_chemistry()
                     if (name.empty()) name = text(entry, "requested_name");
                     const double value = number(entry, "median_value");
                     if (name.empty() || text(entry, "solarnorm") != "asplund09" || !std::isfinite(value) || fabs(value) > 8 ||
-                        std::find(elements.begin(), elements.end(), element) == elements.end()) continue;
+                        std::find(hypatia_elements.begin(), hypatia_elements.end(), element) == hypatia_elements.end()) continue;
                     json& record = records[name];
                     if (record.is_null()) record = {{"name", name}, {"elements", json::object()}};
                     json aliases = entry.value("all_names", json::array());
@@ -331,7 +335,7 @@ void CatalogReader::prepare_stellar_chemistry()
                     record["elements"][element]["measurement_count"] = values.is_array() ? values.size() : 0;
                 }
             }
-            std::cout << "Hypatia chemistry: " << std::min(start + 48, targets.size()) << "/" << targets.size() << std::endl;
+            std::cout << "Hypatia chemistry: " << std::min(start + 24, targets.size()) << "/" << targets.size() << std::endl;
         }
         if (complete && !records.empty() && !abort_load)
         {
@@ -340,7 +344,8 @@ void CatalogReader::prepare_stellar_chemistry()
             save_snapshot(hypatia_path,
             {
                 {"schema", 1}, {"source", "Hypatia"}, {"solar_scale", "asplund09"},
-                {"solar", {{"Fe", 7.50}, {"Mg", 7.60}, {"Si", 7.51}, {"C", 8.43}, {"O", 8.69}, {"Na", 6.24}, {"S", 7.12}, {"Cl", 5.50}}},
+                {"solar", {{"Fe", 7.50}, {"Mg", 7.60}, {"Si", 7.51}, {"C", 8.43}, {"O", 8.69}, {"Na", 6.24}, {"S", 7.12}, {"Cl", 5.50},
+                    {"N", 7.83}, {"Al", 6.45}, {"Ca", 6.34}, {"Ti", 4.95}, {"K", 5.03}}},
                 {"reference", "https://www.hypatiacatalog.com/api"}, {"rows", std::move(rows)}
             });
         }

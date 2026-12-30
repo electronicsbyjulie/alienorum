@@ -8,6 +8,7 @@
 #include <set>
 #include <unordered_map>
 #include "chemistry.h"
+#include "formation.h"
 #include "cat.h"
 #include "star.h"
 #include "numeric.h"
@@ -374,7 +375,12 @@ const json& alienorum::planet_formation_chemistry(const Star& host)
     // Classification, pressure and water reuse the same host chemistry during loading.
     // Compare the source bundle so edits and recycled object addresses cannot leave stale results.
     static thread_local json last_input, cached;
-    if (!cached.is_null() && last_input == host.stellar_abundances) return cached;
+    static thread_local double previous_metallicity = NAN;
+    static thread_local MetallicityRatio previous_ratio = MetallicityRatio::unknown;
+    if (!cached.is_null() && last_input == host.stellar_abundances && previous_ratio == host.metallicity_ratio
+        && (previous_metallicity == host.metallicity || (std::isnan(previous_metallicity) && std::isnan(host.metallicity)))) return cached;
+    previous_metallicity = host.metallicity;
+    previous_ratio = host.metallicity_ratio;
     last_input = host.stellar_abundances;
     json alternatives = json::array(), selected = nullptr, nitrogen = nullptr;
     int best_count = 0, nitrogen_count = -1;
@@ -397,7 +403,6 @@ const json& alienorum::planet_formation_chemistry(const Star& host)
             if (!std::isfinite(nitrogen_log) && elements.contains("N") && elements["N"].is_object()
                 && text_field(elements["N"], "quality") == "accepted" && text_field(elements["N"], "ratio") == "[N/Fe]")
                 nitrogen_log = numeric(elements["N"], "dex") + iron + numeric(solar, "N");
-            if (!iron_measured && !std::isfinite(nitrogen_log)) continue;
             std::map<std::string, double> actual, reference;
             json inferred = json::array();
             int measured = 0;
@@ -416,27 +421,51 @@ const json& alienorum::planet_formation_chemistry(const Star& host)
                 actual[element] = value;
             }
             if (!valid) continue;
+            // Minor rock formers use a common solar scale if a catalog omits them.
+            json minor_assumptions = json::array();
+            for (const auto& [name, fallback] : std::map<std::string, double>
+            {
+                {"Al", 6.45}, {"Ca", 6.34}, {"Ti", 4.95}, {"Na", 6.24}, {"K", 5.03}, {"S", 7.12}, {"N", 7.83}
+            })
+            {
+                const double base = numeric(solar, name);
+                reference[name] = std::isfinite(base) ? base : fallback;
+                double observed = name == "N" ? nitrogen_log : abundance_log(elements, solar, name);
+                if (!std::isfinite(observed) && elements.contains(name) && elements[name].is_object()
+                    && text_field(elements[name], "quality") == "accepted")
+                {
+                    const auto ratio = text_field(elements[name], "ratio");
+                    if (ratio == "[" + name + "/H]" || ratio == "[" + name + "/Fe]")
+                        observed = reference[name] + numeric(elements[name], "dex") + (ratio == "[" + name + "/Fe]" ? iron : 0);
+                }
+                if (!std::isfinite(observed)) minor_assumptions.push_back(name);
+                if (name == "N") nitrogen_log = observed;
+                else if (std::isfinite(observed)) ++measured;
+                actual[name] = std::isfinite(observed) ? observed : reference[name] + iron;
+            }
             const auto solids = [](const std::map<std::string, double>& logs)
             {
                 const double silicon = logs.at("Si");
                 const auto atoms = [&](const char* element) { return std::pow(10.0, logs.at(element) - silicon); };
                 const double mg = atoms("Mg"), fe = atoms("Fe"), carbon = atoms("C"), oxygen = atoms("O");
-                // Santos et al. (2017), https://arxiv.org/abs/1711.00777.
-                // Mg+2Si oxygen atoms also covers excess MgO when Mg/Si exceeds two.
-                const double rock_oxygen = std::min(oxygen, mg + 2);
-                // Bitsch & Battistini (2020): 45% CO, 10% CO2, 45% CH4.
-                // https://doi.org/10.1051/0004-6361/201936463
-                const double carbon_oxygen = std::min(std::max(0.0, oxygen - rock_oxygen), .65 * carbon);
-                const double water_oxygen = std::max(0.0, oxygen - rock_oxygen - carbon_oxygen);
-                const double rock = 55.845 * fe + 24.305 * mg + 28.085 + 15.999 * rock_oxygen;
-                const double water = 18.01528 * water_oxygen;
-                return json{{"Mg_Si", mg}, {"C_O", carbon / oxygen}, {"Fe_Mg", fe / mg},
-                    {"rock_mass_per_Si", rock}, {"water_to_rock", water / rock},
+                json ratios = json::object();
+                for (const auto& item : logs) ratios[item.first] = atoms(item.first.c_str());
+                const auto solid = formation::condense(formation::elements({{"atoms_per_Si", ratios}}),
+                    formation::Chemistry::reference);
+                const double rock = solid.rock_mass;
+                const double water = 18.01528 * solid.H2O;
+                const double oxide_O = solid.FeO + 3 * solid.Fe2O3 + 4 * solid.Fe3O4;
+                return json
+                {
+                    {"Mg_Si", mg}, {"C_O", carbon / oxygen}, {"Fe_Mg", fe / mg}, {"atoms_per_Si", ratios},
+                    {"rock_mass_per_Si", rock}, {"water_to_rock", water / rock}, {"core_share", solid.core_share},
                     {"carbon_to_rock", 12.011 * carbon / rock}, {"iron_to_rock", 55.845 * fe / rock},
                     {"condensable_water_fraction", water / (water + rock)},
-                    {"oxygen_per_Si", {{"total", oxygen}, {"silicates", rock_oxygen},
-                        {"carbon_molecules", carbon_oxygen}, {"water", water_oxygen}}},
-                    {"oxygen_limited_silicates", oxygen < mg + 2}};
+                    {"oxygen_per_Si", {{"total", oxygen}, {"silicates", solid.silica_O + solid.minor_O + oxide_O},
+                        {"Mg_Si_oxides", solid.silica_O}, {"minor_oxides", solid.minor_O}, {"iron_oxides", oxide_O},
+                        {"carbon_molecules", solid.CO + 2 * solid.CO2}, {"water", solid.H2O}}},
+                    {"oxygen_limited_silicates", oxygen < mg + 2}
+                };
             };
             json composition = solids(actual);
             const json solar_composition = solids(reference);
@@ -449,7 +478,8 @@ const json& alienorum::planet_formation_chemistry(const Star& host)
             {
                 nitrogen_count = measured;
                 nitrogen = {{"source", item.key()}, {"measurement", elements["N"]},
-                    {"nitrogen_inventory_scale", std::pow(10.0, nitrogen_log - numeric(solar, "N") - refractory)},
+                    {"nitrogen_inventory_scale", std::pow(10.0, nitrogen_log - reference["N"] - refractory)},
+                    {"N_per_Si", std::pow(10., nitrogen_log - actual["Si"])},
                     {"iron_normalization_assumed", !iron_measured},
                     {"refractory_abundance_dex", refractory}, {"scaled_solar_assumptions", inferred},
                     {"interpretation", "Measured_stellar_N_per_refractory_mass;planetary_delivery_and_depletion_remain_scenarios"}};
@@ -460,7 +490,8 @@ const json& alienorum::planet_formation_chemistry(const Star& host)
                 {"water_inventory_scale", water_scale}, {"carbon_inventory_scale", carbon_scale},
                 {"refractory_abundance_dex", refractory}, {"iron_abundance_dex", iron},
                 {"refractory_minus_iron_dex", refractory - iron},
-                {"assumptions", "Metallic_Fe;Mg_Si_oxides;CO_CO2_CH4_partition;excess_oxygen_can_form_ice;not_a_planet_surface_water_fraction"}});
+                {"minor_scaled_solar", minor_assumptions},
+                {"assumptions", "Reference_FeS_and_iron_oxides;minor_oxides;organic_C;CO_CO2_CH4;NH3_N2_NH4SH"}});
             alternatives.push_back(composition);
             if (measured > best_count)
             {

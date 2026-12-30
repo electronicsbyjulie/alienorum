@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 #include "../classes/planet.h"
 #include "../classes/planetinference.h"
+#include "../classes/planetobservations.h"
 #include "../classes/plantform.h"
 #include "../classes/surfacerefraction.h"
 #include "../classes/pressurehaze.h"
@@ -21,6 +22,7 @@
 #include "../classes/cat.h"
 #include "../classes/chemistry.h"
 #include "../classes/shore.h"
+#include "../classes/formation.h"
 #include "../classes/displayunits.h"
 #include "../classes/savemodels.h"
 #include "../classes/thermalclimate.h"
@@ -6562,4 +6564,305 @@ TEST_F(PlanetClassificationEvidenceTest, ScenarioScreenRetainsFullClimateAndWate
             EXPECT_EQ(surface.diagnostics, candidate.diagnostics);
         }
     }
+}
+
+TEST(PlanetFormation, CondensationConservesAtomsAcrossRedoxAndOxygenLimits)
+{
+    using namespace formation;
+    Elements atoms;
+    for (double O : {0., .1, 3.3, 4., 15., 100.})
+    {
+        atoms.O = O;
+        for (auto state : {Chemistry::reference, Chemistry::oxidized, Chemistry::reduced,
+            Chemistry::organic, Chemistry::CO_rich, Chemistry::CO2_rich})
+        {
+            const auto s = condense(atoms, state);
+            EXPECT_NEAR(s.Fe + s.FeS + s.FeO + 2 * s.Fe2O3 + 3 * s.Fe3O4, atoms.Fe, 1e-12);
+            EXPECT_NEAR(s.CO + s.CO2 + s.CH4 + s.organic_C, atoms.C, 1e-12);
+            EXPECT_NEAR(s.H2O + s.CO + 2 * s.CO2 + s.silica_O + s.minor_O
+                + s.FeO + 3 * s.Fe2O3 + 4 * s.Fe3O4, atoms.O, 1e-12);
+            EXPECT_NEAR(s.NH3 + 2 * s.N2 + s.organic_N + s.NH4SH, atoms.N, 1e-12);
+            EXPECT_NEAR(s.FeS + s.NH4SH + s.H2S, atoms.S, 1e-12);
+            EXPECT_GE(s.H2O, 0);
+            EXPECT_GE(s.N2, 0);
+            EXPECT_GE(s.CH4, 0);
+        }
+    }
+    const auto reduced = condense(atoms, Chemistry::reduced);
+    const auto oxidized = condense(atoms, Chemistry::oxidized);
+    EXPECT_GT(reduced.H2O, oxidized.H2O);
+    EXPECT_GT(reduced.core_share, oxidized.core_share);
+    EXPECT_GT(reduced.NH3, oxidized.NH3);
+}
+
+TEST(PlanetFormation, ThickMantleBalanceAndDistinctIceFronts)
+{
+    using namespace formation;
+    // Ballering eq. 3, thick mantle. The yield and incident photon flux
+    // set the gas density independently of grain surface area.
+    const double ice = ice_survival(40, 40, 1e9, .001, 1e-13, 2000);
+    EXPECT_NEAR(ice, 1 - 2.6e-3 * 2e11 / (21600 * 1e6), 1e-8);
+    EXPECT_LT(ice_survival(40, 40, 1e7, .001, 1e-13, 2000), ice);
+    EXPECT_GT(ice_survival(40, 40, 1e9, .001, 1e-13, 0), ice);
+    EXPECT_EQ(ice_survival(40, 40, 1e9, 0, 1e-13, 0), 0);
+    const auto distant = disk_cell(1, 25, 3, 10, 1.8e-4);
+    EXPECT_GT(distant.NH3, .95);
+    EXPECT_LT(distant.N2, .01);
+    EXPECT_GT(distant.CO2, distant.CH4);
+    EXPECT_GT(distant.H2S, distant.CO);
+    const auto early = disk_cell(1, 3, .5, 1000, 1.8e-4);
+    const auto late = disk_cell(1, 3, 4, 1000, 1.8e-4);
+    EXPECT_GT(early.temperature, late.temperature);
+    EXPECT_LT(early.H2O, late.H2O);
+    EXPECT_LT(formation::bombardment(3, 0) - formation::bombardment(2, 0), formation::bombardment(1, 0));
+    EXPECT_GT(formation::bombardment(.8, .5) - formation::bombardment(.5, .5),
+        formation::bombardment(.8, 0) - formation::bombardment(.5, 0));
+}
+
+TEST_F(PlanetClassificationEvidenceTest, FormationHistoriesRespondToArchitectureAndSurviveReload)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host);
+    world->user_added = true;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->setup_atm_ring_props(false);
+    const auto first = world->classification_evidence.at("joint_inference");
+    const auto& paths = first.at("formation_histories");
+    ASSERT_EQ(paths.size(), 6u);
+    double total = 0, posterior = 0;
+    for (const auto& path : paths)
+    {
+        total += path.at("prior").get<double>();
+        posterior += path.at("conditional_weight").get<double>();
+        EXPECT_GE(path.at("H2O").get<double>(), 0);
+        EXPECT_NEAR(path.at("trapped_share").get<double>() + path.at("steam_retained_share").get<double>()
+            + path.at("early_steam_loss_share").get<double>(), 1, 1e-12);
+    }
+    EXPECT_NEAR(total, 1, 1e-12);
+    EXPECT_NEAR(posterior, 1, 1e-12);
+    EXPECT_GT(paths[3].at("H2O"), paths[0].at("H2O"));
+    EXPECT_GT(paths[3].at("NH3_share_of_delivered_N"), paths[0].at("NH3_share_of_delivered_N"));
+    EXPECT_GT(paths[4].at("Al26_heating_index"), paths[3].at("Al26_heating_index"));
+    EXPECT_GT(paths[5].at("impact_loss_share"), paths[3].at("impact_loss_share"));
+    auto* giant = make_planet(host, "Barrier", 3 * AU);
+    giant->mass = jupiter_mass;
+    giant->mass_evidence = PlanetMeasurement::observed;
+    host->pl_indices = {world->seqno, giant->seqno};
+    world->apply_cosmic_shoreline();
+    const auto& fit = world->classification_evidence.at("joint_inference");
+    EXPECT_LT(fit.at("formation_histories")[2].at("prior"), paths[2].at("prior"));
+    EXPECT_GT(fit.at("formation_histories")[5].at("prior"), paths[5].at("prior"));
+    ASSERT_TRUE(world->atm->pressure_model.contains("formation_history"));
+    const auto history = world->atm->pressure_model.at("formation_history");
+    Serialization::SaveContext context;
+    Planet restored;
+    ASSERT_TRUE(restored.from_json(Serialization::expand_record(
+        Serialization::compact_record(world->to_json(), context), context.header)));
+    restored.orbit->center = host;
+    restored.cenobj = host;
+    SaveModels::restore(restored);
+    ASSERT_NE(restored.atm, nullptr);
+    ASSERT_TRUE(restored.atm->pressure_model.contains("formation_history"));
+    EXPECT_EQ(restored.atm->pressure_model.at("formation_history"), history);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PublishedAtmosphereLimitsShiftOddsOnceAndSurviveCompactSave)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host, "LHS 1140 b");
+    world->user_added = true;
+    world->mass = 5.6 * earth_mass;
+    world->volumetric_mean_radius = 1.73 * earth_radius;
+    world->mass_evidence = world->radius_evidence = PlanetMeasurement::observed;
+    world->setup_atm_ring_props(false);
+    observations::attach(*world, "LHS 1140 b", 24.73723);
+    ASSERT_TRUE(observations::data(*world).contains("studies"));
+    EXPECT_DOUBLE_EQ(world->volumetric_mean_radius, 1.73 * earth_radius);
+    ASSERT_TRUE(apply_joint_planet_inference(*host, *world));
+    const auto fit = world->classification_evidence.at("joint_inference");
+    const auto& screen = fit.at("observation_screen");
+    const double before = screen.at("unadjusted_envelope_share");
+    const double after = screen.at("adjusted_envelope_share");
+    ASSERT_GT(before, 0);
+    ASSERT_LT(before, 1);
+    EXPECT_NEAR(after, before / (10 - 9 * before), 1e-12);
+    EXPECT_LT(after, before);
+    EXPECT_GE(fit.at("climate_branches").get<size_t>(), 42u);
+    const auto source = observations::data(*world);
+    Serialization::SaveContext context;
+    Planet restored;
+    ASSERT_TRUE(restored.from_json(Serialization::expand_record(
+        Serialization::compact_record(world->to_json(), context), context.header)));
+    EXPECT_EQ(observations::data(restored), source);
+    EXPECT_FALSE(restored.classification_evidence.contains("joint_inference"));
+    EXPECT_EQ(Serialization::output_record(world->to_json()).at("classification_evidence").at("published_observations"), source);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetSpectralConstraintsRespectPressureSpeciesAndConflictingReductions)
+{
+    Planet planet;
+    observations::attach(planet, "Gl 1132 b", 1.62893);
+    const auto& source = observations::data(planet);
+    ASSERT_TRUE(source.contains("studies"));
+    EXPECT_EQ(observations::log_weight(source, false, 9, {{"CO2", 1}}), 0);
+    EXPECT_LT(observations::log_weight(source, false, 10, {{"CO2", .01}}), 0);
+    EXPECT_EQ(observations::log_weight(source, false, 1e5, {{"N2", 1}}), 0);
+    EXPECT_NEAR(observations::log_weight(source, false, 1e7, {{"H2O", .5}, {"CO2", .5}}), -log(10.), 1e-12);
+    Planet other;
+    observations::attach(other, "LHS 3844 b", .4629);
+    EXPECT_EQ(observations::log_weight(observations::data(other), false, 1e6, {}), 0);
+    EXPECT_LT(observations::log_weight(observations::data(other), false, 1.1e6, {}), 0);
+    EXPECT_EQ(observations::log_weight(observations::data(other), true, 1.1e6, {}), 0);
+    Planet ambiguous;
+    observations::attach(ambiguous, "K2-18 b", 2);
+    EXPECT_TRUE(observations::data(ambiguous).is_null());
+    observations::attach(ambiguous, "K2-18 b", 32.94);
+    EXPECT_GT(observations::log_weight(observations::data(ambiguous), true, 0, {}),
+        observations::log_weight(observations::data(ambiguous), false, 1e5, {{"N2", 1}}));
+    EXPECT_FALSE(ambiguous.has_supplied_mean_temperature());
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetAtmosphericRetrievalAndHostExcludedReferenceMass)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host, "K2-18 b", .143 * AU);
+    world->orbit->period = 32.939623 * oneday;
+    world->user_added = true;
+    world->mass = 0;
+    world->mass_evidence = PlanetMeasurement::unknown;
+    world->radius_evidence = PlanetMeasurement::observed;
+    world->volumetric_mean_radius = 2.37 * earth_radius;
+    observations::attach(*world, "K2-18 b", 32.939623);
+    const auto& measurements = observations::data(*world);
+    const auto gases = observations::envelope_gases(measurements);
+    EXPECT_NEAR(gases.at("CH4").get<double>(), .0707945784, 1e-9);
+    EXPECT_EQ(gases.at("CO2"), 0);
+    EXPECT_NEAR(gases.at("H2").get<double>() + gases.at("He").get<double>() + gases.at("CH4").get<double>(), 1, 1e-12);
+    const double mass = observations::peer_mass(*world);
+    EXPECT_GT(mass, 2 * earth_mass);
+    EXPECT_LT(mass, 50 * earth_mass);
+    ASSERT_TRUE(apply_joint_planet_inference(*host, *world));
+    const auto& result = world->classification_evidence.at("joint_inference");
+    EXPECT_EQ(result.at("formation_reference_mass_g"), mass);
+    EXPECT_FALSE(result.at("independent_mass_constraint").get<bool>());
+    EXPECT_EQ(world->mass_evidence, PlanetMeasurement::unknown);
+    world->mass = 8.92 * earth_mass;
+    world->mass_evidence = PlanetMeasurement::observed;
+    ASSERT_TRUE(apply_joint_planet_inference(*host, *world));
+    EXPECT_EQ(world->classification_evidence.at("joint_inference").at("formation_reference_mass_g"), world->mass);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetObservedPhaseContrastReproducesDiskIntegratedTemperatureRatio)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host, "GJ 1214 b", .014 * AU);
+    world->type = ice_giant;
+    world->mass = 8 * earth_mass;
+    world->volumetric_mean_radius = 2.733 * earth_radius;
+    world->orbit->period = world->sidereal_rotational_period = 1.5804 * oneday;
+    world->tidal_k2_over_q = 0;
+    observations::attach(*world, world->name, 1.5804);
+    auto climate = world->local_climate();
+    ASSERT_TRUE(climate.stellar_locked);
+    climate.regional_k = 0;
+    climate.sun_x = 1;
+    climate.sun_y = climate.sun_z = 0;
+    double day = 0, night = 0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        const double mu = (i + .5) / 1000, transverse = sqrt(1 - mu * mu);
+        day += mu * pow(climate.temperature(mu, transverse, 0, 0, false), 4);
+        night += mu * pow(climate.temperature(-mu, transverse, 0, 0, false), 4);
+    }
+    EXPECT_NEAR(pow(night / day, .25), 437. / 553., 1e-6);
+    EXPECT_NE(world->temperature, 553);
+    EXPECT_NE(world->temperature, 437);
+    world->type = rocky;
+    EXPECT_TRUE(std::isnan(observations::redistribution(*world, 0)));
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetObservationAliasesRequireSkyAndPeriodAgreement)
+{
+    Planet alias, incorrect;
+    observations::attach(alias, "GJ 4130 b", 2.21857567, 300.1791667, 22.7108333);
+    ASSERT_EQ(observations::data(alias).at("name"), "HD 189733 b");
+    EXPECT_NEAR(alias.bond_albedo, .41, 1e-6);
+    observations::attach(incorrect, "GJ 4130 b", 2.21857567, 30., 22.);
+    EXPECT_TRUE(observations::data(incorrect).is_null());
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetObservationBinaryMembersDoNotBorrowEachOthersData)
+{
+    Planet first, second;
+    observations::attach(first, "GJ 229 Ba", 12.1346, 92.64423, -21.86464);
+    observations::attach(second, "GJ 229 Bb", 12.1346, 92.64423, -21.86464);
+    EXPECT_EQ(observations::data(first).at("name"), "GJ 229 Ba");
+    EXPECT_TRUE(observations::data(second).is_null());
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetTransitLimitIsOneSidedAndNeverBecomesARadiusMeasurement)
+{
+    auto* host = make_star();
+    auto* world = make_planet(host, "HD 219134 d", .24 * AU);
+    world->user_added = true;
+    world->mass = earth_mass;
+    world->mass_evidence = PlanetMeasurement::observed;
+    world->radius_evidence = PlanetMeasurement::unknown;
+    observations::attach(*world, world->name, NAN);
+    const auto& published = observations::data(*world);
+    ASSERT_TRUE(published.contains("radius_limit"));
+    EXPECT_EQ(published.at("radius_limit").at("direction"), -1);
+    EXPECT_EQ(world->radius_evidence, PlanetMeasurement::unknown);
+    ASSERT_TRUE(apply_joint_planet_inference(*host, *world));
+    const auto lower = world->classification_evidence.at("joint_inference");
+    EXPECT_FALSE(lower.at("independent_radius_constraint").get<bool>());
+    world->classification_evidence["published_observations"]["radius_limit"]["direction"] = 1;
+    ASSERT_TRUE(apply_joint_planet_inference(*host, *world));
+    const auto& upper = world->classification_evidence.at("joint_inference");
+    EXPECT_GT(lower.at("summary").at("gas_envelope"), upper.at("summary").at("gas_envelope"));
+    EXPECT_EQ(world->radius_evidence, PlanetMeasurement::estimated);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, PlanetZeroGeometricAlbedoSurvivesPhaseEvaluation)
+{
+    Planet planet;
+    planet.volumetric_mean_radius = jupiter_radius;
+    planet.albedo = .4;
+    observations::attach(planet, "TrES-3 b", 1.30618581);
+    observations::photometry(planet);
+    EXPECT_EQ(planet.albedo, 0);
+    EXPECT_TRUE(std::isfinite(planet.absolute_magnitude));
+    EXPECT_TRUE(std::isfinite(planet.phase_slope_parameter()));
+    EXPECT_EQ(planet.albedo, 0);
+}
+
+TEST_F(PlanetClassificationEvidenceTest, ColdNitrogenAbsorptionRequiresAColumnAndUsableGravity)
+{
+    auto* world = make_planet(make_star(), "Cold transit candidate", 8 * AU);
+    world->mass = 0;
+    world->mass_evidence = PlanetMeasurement::unknown;
+    world->radius_evidence = PlanetMeasurement::observed;
+    world->bond_albedo = .3;
+    world->tidal_k2_over_q = 0;
+    AtmosphericInventory inventory;
+    AtmosphereComposition gas(world);
+    gas.N2_portion = 1;
+    const auto temperature = [&](double pressure)
+    {
+        return CosmicShore::radiative_temperature(*world, pressure, &gas, false, &inventory);
+    };
+    const double bare = world->equilibrium_temperature();
+    ASSERT_GT(bare, 0);
+    ASSERT_LT(bare, 150);
+    EXPECT_NEAR(temperature(0), bare, 1e-8);
+    EXPECT_NEAR(temperature(150000), bare, 1e-8);
+    world->ensure_atmosphere()->pressure_model["scenario_summary"]["scenario_mass_g"] = earth_mass;
+    EXPECT_NEAR(temperature(0), bare, 1e-8);
+    const double modeled = temperature(150000);
+    EXPECT_GT(modeled, bare);
+    EXPECT_EQ(world->mass, 0);
+    world->mass = earth_mass;
+    EXPECT_DOUBLE_EQ(temperature(150000), modeled);
+    world->mass = 2 * earth_mass;
+    EXPECT_LT(temperature(150000), modeled);
 }

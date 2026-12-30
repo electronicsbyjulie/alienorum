@@ -29,6 +29,7 @@
 #include "patch.h"
 #include "shore.h"
 #include "planetinference.h"
+#include "planetobservations.h"
 #include "celestial.h"
 #include "../globals.h"
 
@@ -1173,7 +1174,7 @@ void Planet::classify(bool HZ, bool mnrk, bool ck)
         ? minimum_mass / sphere_volume(volumetric_mean_radius) * 1e-6 : NAN;
     const double density_constraint = measured_radius && valid_mass ? density : NAN;
     json published_evidence = json::object();
-    for (const char* key : {"bulk_composition", "atmosphere_observations", "joint_inference"})
+    for (const char* key : {"bulk_composition", "atmosphere_observations", "published_observations", "joint_inference"})
     {
         if (classification_evidence.contains(key))
             published_evidence[key] = std::move(classification_evidence[key]);
@@ -1436,6 +1437,8 @@ LocalClimate Planet::local_climate(double julian_date)
         && is_tidal_locked();
     if (climate.stellar_locked)
     {
+        const double transport = observations::redistribution(*this, climate.internal_flux_fraction);
+        if (std::isfinite(transport)) climate.redistribution = transport;
         CelestialObject* source = get_light_center();
         const double angle = local_solar_time(0);
         if (source && angle >= 0)
@@ -1685,7 +1688,8 @@ LocalClimate Planet::current_local_climate(bool include_supplied, double sample_
     const double feedback = std::max(0.01, (absorbed + 4 * tidal) / climate.mean_k);
     const bool rocky_surface = uses_rocky_map(type);
     climate.airless_surface = rocky_surface && pressure <= 1 && std::isfinite(absorbed) && absorbed >= 0;
-    if (climate.stellar_locked && atmosphere_capacity > 0)
+    if (climate.stellar_locked && atmosphere_capacity > 0
+        && !std::isfinite(observations::redistribution(*this, climate.internal_flux_fraction)))
     {
         const double gas_constant = mixture_mass > 0 ? 8.31446 / mixture_mass : 287;
         const double wave_speed = std::sqrt(gas_constant * climate.mean_k);
@@ -2130,7 +2134,12 @@ void Planet::estimate_rotation()
 // ratio that is the whole point of this exercise.
 double Planet::phase_slope_parameter()
 {
-    if (albedo <= 0 && volumetric_mean_radius > 0 && absolute_magnitude) estimate_albedo();
+    if (albedo <= 0 && volumetric_mean_radius > 0 && absolute_magnitude)
+    {
+        const auto& data = observations::data(*this);
+        if (!(data.contains("EU") && data["EU"].contains("geometric_albedo") && data["EU"]["geometric_albedo"] == 0))
+            estimate_albedo();
+    }
     double a = (albedo > 0) ? fmin(1.0, albedo) : 0.1;      // Middling and dark, for want of anything better.
     return fmin(0.65, fmax(0.15, 0.35 + 0.3 * a));
 }

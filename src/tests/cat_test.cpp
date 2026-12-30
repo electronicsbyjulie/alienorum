@@ -8214,3 +8214,34 @@ TEST_F(CatalogParsingTest, StartupRetainsCatalogInputsUntilFirstTextureRequest)
     world->ensure_environment();
     EXPECT_EQ(world->classification_evidence.at("joint_inference"), fit);
 }
+
+TEST_F(CatalogParsingTest, PlanetObservationsReachCatalogPhotometryAndMissingTransitRadius)
+{
+    auto* host = make_star("HD 189733");
+    host->distance = 20 * parsec;
+    host->update_location(simnow);
+    ExoRow row;
+    row.pl_name = "HD 189733 Ab";
+    row.hostname = host->name;
+    row.transiting = true;
+    row.pl_orbincl = 85.7;
+    row.pl_orbper = 2.21857567;
+    row.pl_bmasse = 360;
+    TestCatalogReader reader;
+    std::map<int, std::vector<int>> planets;
+    unsigned int count = 0;
+    ASSERT_TRUE(reader.add_exoplanet_from_row(row, host, planets, count));
+    auto* planet = static_cast<Planet*>(cels[planets.at(host->seqno).front()]);
+    ASSERT_TRUE(planet->classification_evidence.contains("published_observations"));
+    const auto& data = planet->classification_evidence.at("published_observations");
+    EXPECT_EQ(data.at("radius_basis"), "transit_radius_ratio");
+    EXPECT_NEAR(planet->volumetric_mean_radius / solar_radius, .15534 * data.at("NASA").at("star_radius_solar").at("value").get<double>(), 1e-6);
+    EXPECT_GT(planet->radius_error_upper, 0);
+    EXPECT_LT(planet->radius_error_lower, 0);
+    EXPECT_NEAR(planet->albedo, .4, 1e-6);
+    EXPECT_NEAR(planet->bond_albedo, .41, 1e-6);
+    EXPECT_TRUE(data.at("spectra").contains("Transmission"));
+    EXPECT_FALSE(planet->has_supplied_mean_temperature());
+    EXPECT_NE(planet->temperature, 1163);
+    delete_the_universe();
+}

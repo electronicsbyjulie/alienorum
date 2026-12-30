@@ -49,6 +49,7 @@ views
 !/catalogs/
 /catalogs/*
 !/catalogs/giant_reflectance.json
+!/catalogs/planet_observations.json
 !/catalogs/nearby_components.json
 !/catalogs/constellation_lookup.dat
 !/catalogs/nearby_stellar_systems.json

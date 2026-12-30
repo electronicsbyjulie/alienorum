@@ -38,7 +38,7 @@ CLASSES_SRC = $(CLASSES_DIR)/fictionalstars.cpp $(CLASSES_DIR)/point.cpp $(CLASS
             $(CLASSES_DIR)/chemistry.cpp $(CLASSES_DIR)/giantreflectance.cpp \
             $(CLASSES_DIR)/stellar_catalogs.cpp $(CLASSES_DIR)/surfacenavigation.cpp \
             $(CLASSES_DIR)/misc.cpp $(CLASSES_DIR)/planet.cpp $(CLASSES_DIR)/moon.cpp $(CLASSES_DIR)/galaxy.cpp $(CLASSES_DIR)/comet.cpp \
-			$(CLASSES_DIR)/serial.cpp $(CLASSES_DIR)/universe_catalog.cpp $(CLASSES_DIR)/noise.cpp $(CLASSES_DIR)/satellite.cpp $(CLASSES_DIR)/shore.cpp $(CLASSES_DIR)/planetinference.cpp $(CLASSES_DIR)/patch.cpp \
+			$(CLASSES_DIR)/serial.cpp $(CLASSES_DIR)/universe_catalog.cpp $(CLASSES_DIR)/noise.cpp $(CLASSES_DIR)/satellite.cpp $(CLASSES_DIR)/shore.cpp $(CLASSES_DIR)/condensation.cpp $(CLASSES_DIR)/protoplanetarydisk.cpp $(CLASSES_DIR)/accretion.cpp $(CLASSES_DIR)/planetinference.cpp $(CLASSES_DIR)/planetobservations.cpp $(CLASSES_DIR)/patch.cpp \
 			$(CLASSES_DIR)/cons.cpp $(CLASSES_DIR)/sscimport.cpp $(CLASSES_DIR)/exocons.cpp $(CLASSES_DIR)/sound.cpp $(CLASSES_DIR)/objectsearch.cpp
 TESTS_SRC = $(TESTS_DIR)/stellarage_test.cpp $(TESTS_DIR)/giantreflectance_test.cpp $(TESTS_DIR)/fictionalstars_test.cpp $(TESTS_DIR)/point_test.cpp $(TESTS_DIR)/color_test.cpp \
 			$(TESTS_DIR)/known_bugs_regression_test.cpp \
@@ -152,6 +152,9 @@ $(BIN)/rebuild_brown_dwarf_catalog: tools/rebuild_brown_dwarf_catalog.cpp $(OBJS
 	$(CPP) tools/rebuild_brown_dwarf_catalog.cpp $(OBJS) $(CPPFLAGS) $(LIBS) -o $@
 
 $(BIN)/generate_crossref: tools/generate_crossref.cpp $(OBJS) | $(BIN)
+	$(CPP) $< $(OBJS) $(CPPFLAGS) $(LIBS) -o $@
+
+$(BIN)/audit_planet_observations: tools/audit_planet_observations.cpp $(OBJS)
 	$(CPP) $< $(OBJS) $(CPPFLAGS) $(LIBS) -o $@
 
 $(BIN)/audit_planet_classification: tools/audit_planet_classification.cpp $(OBJS)
@@ -270,7 +273,19 @@ $(OBJINT)/moon.o: $(CLASSES_DIR)/moon.cpp
 $(OBJINT)/satellite.o: $(CLASSES_DIR)/satellite.cpp
 	$(CPP) $(CLASSES_DIR)/satellite.cpp $(CPPFLAGS) -c -o $(OBJINT)/satellite.o
 
+$(OBJINT)/planetobservations.o: $(CLASSES_DIR)/planetobservations.cpp
+	$(CPP) $< $(CPPFLAGS) -c -o $@
+
 $(OBJINT)/planetinference.o: $(CLASSES_DIR)/planetinference.cpp
+	$(CPP) $< $(CPPFLAGS) -c -o $@
+
+$(OBJINT)/condensation.o: $(CLASSES_DIR)/condensation.cpp
+	$(CPP) $< $(CPPFLAGS) -c -o $@
+
+$(OBJINT)/protoplanetarydisk.o: $(CLASSES_DIR)/protoplanetarydisk.cpp
+	$(CPP) $< $(CPPFLAGS) -c -o $@
+
+$(OBJINT)/accretion.o: $(CLASSES_DIR)/accretion.cpp
 	$(CPP) $< $(CPPFLAGS) -c -o $@
 
 $(OBJINT)/shore.o: $(CLASSES_DIR)/shore.cpp

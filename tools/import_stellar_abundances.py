@@ -21,7 +21,8 @@ ELEMENTS = ("Fe", "Mg", "Si", "C", "O")
 HYPATIA = "https://hypatiacatalog.com/hypatia/api/v2/"
 VIZIER = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
 GAIA = "https://gea.esac.esa.int/tap-server/tap/sync"
-SOLAR = dict(Fe=7.50, Mg=7.60, Si=7.51, C=8.43, O=8.69, N=7.83)
+SOLAR = dict(Fe=7.50, Mg=7.60, Si=7.51, C=8.43, O=8.69, N=7.83,
+             Al=6.45, Ca=6.34, Ti=4.95, Na=6.24, K=5.03, S=7.12, Cl=5.50)
 GALAH_SOLAR = dict(Fe=7.45, Mg=7.53, Si=7.51, C=8.39, O=8.66)
 
 
@@ -166,13 +167,13 @@ def import_hypatia(index, refresh):
     def batch(group):
         params = []
         for name in group:
-            for element in ELEMENTS:
+            for element in SOLAR:
                 params.extend((("name", name), ("element", element.lower()), ("solarnorm", "asplund09")))
         return read_json(HYPATIA + "composition?" + urllib.parse.urlencode(params))
 
     rows = previous_rows.copy()
     failures = 0
-    groups = [names[start:start + 12] for start in range(0, len(names), 12)]
+    groups = [names[start:start + 5] for start in range(0, len(names), 5)]
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(batch, group) for group in groups]
         for completed, future in enumerate(as_completed(futures), 1):
@@ -186,7 +187,7 @@ def import_hypatia(index, refresh):
                     continue
                 element = entry.get("element", "")
                 value = entry.get("median_value")
-                if element not in ELEMENTS or not finite(value) or abs(value) > 8:
+                if element not in SOLAR or not finite(value) or abs(value) > 8:
                     continue
                 name = entry.get("name") or entry.get("requested_name")
                 ids = identifier_fields(entry.get("all_names", []) + [name])

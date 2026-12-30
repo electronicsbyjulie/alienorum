@@ -1,0 +1,48 @@
+{
+    "Mu Arae": {
+        "!name": "Mu Arae",
+        "typeclass": 2,
+        "type": 512,
+        "user_added": true,
+        "HD": 160691,
+        "spectral_type": "G3IV",
+        "temperature": 5700,
+        "mass": 2.1475476000000002e+33,
+        "volumetric_mean_radius": 866146500.0000001,
+        "distance": 49.901868,
+        "distance_known": true,
+        "right_ascension": 266.0333333,
+        "declination": -51.8338889
+    },
+    "Mu Arae.Quijote": {
+        "!name": "Quijote",
+        "typeclass": 3,
+        "type": 768,
+        "user_added": true,
+        "mass": 3.833960699906274e+30,
+        "volumetric_mean_radius": 118500600,
+        "oblateness": 0,
+        "orbit": {
+            "center_name": "Mu Arae",
+            "semimajor_axis": 224396806050.0,
+            "eccentricity": 0.0505,
+            "period": 645
+        }
+    },
+    "Quijote.Quijote I": {
+        "!name": "Quijote I",
+        "typeclass": 4,
+        "type": 1283,
+        "user_added": true,
+        "mass": 3.013387916361456e+26,
+        "volumetric_mean_radius": 2231156.60685808,
+        "oblateness": 0,
+        "sidereal_rotational_period": 0.19070173682048794,
+        "orbit": {
+            "center_name": "Quijote",
+            "semimajor_axis": 120731756.60685807,
+            "eccentricity": 0,
+            "period": 0.19070173682048794
+        }
+    }
+}
