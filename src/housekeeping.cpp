@@ -14,6 +14,7 @@
 #include <atomic>
 #include <iterator>
 
+#include "debris_disks.h"
 using namespace alienorum;
 
 void refresh_star_visibilities()
@@ -719,6 +720,7 @@ namespace
         CelestialObject** array = nullptr;
         int count = -1;
         FrameContext context;
+        std::vector<std::pair<int, const DebrisBelt*>> belts;
         std::vector<int> other, all, worlds, candidates, projected, bright, orbits;
         std::vector<const CelestialObject*> hosts;
         std::vector<cel_obj_class> classes;
@@ -752,6 +754,7 @@ namespace
         if (state.dirty || state.array != cels || state.count != ncelobjs)
         {
             state.other.clear();
+            state.belts.clear();
             state.all.clear();
             state.systems.clear();
             state.hosts.assign(ncelobjs, nullptr);
@@ -764,6 +767,10 @@ namespace
                 state.all.push_back(index);
                 state.hosts[index] = object->cenobj;
                 const auto cls = object->typeclass();
+                if (cls == class_star)
+                {
+                    if (auto* belt = debris_belt(*static_cast<Star*>(object))) state.belts.emplace_back(index, belt);
+                }
                 if (performance_enabled(8)) state.classes[index] = cls;
                 if (cls == class_planet || cls == class_moon) state.systems[object->cenobj].push_back(index);
                 else state.other.push_back(index);
@@ -845,6 +852,12 @@ const std::vector<int>& frame_object_candidates()
 {
     if (!frame_matches()) prepare_frame_objects();
     return frame_objects().candidates;
+}
+
+const std::vector<std::pair<int, const DebrisBelt*>>& frame_debris_disks()
+{
+    if (!frame_matches()) prepare_frame_objects();
+    return frame_objects().belts;
 }
 
 const std::vector<int>& frame_active_world_candidates()

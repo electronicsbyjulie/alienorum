@@ -50,6 +50,7 @@
 #include <optional>
 #include <unordered_map>
 
+#include "debris_disks.h"
 using namespace alienorum;
 bool horizon_terrain_cpu_reference = false;
 bool horizon_background_cpu_reference = false;
@@ -12212,4 +12213,119 @@ bool draw_cloudy_sky()
         return true;
     }
     return false;
+}
+
+#include "debris_catalog.inc"
+
+const DebrisBelt* alienorum::debris_belt(Star& star)
+{
+    static const auto byHD = []
+    {
+        std::unordered_map<unsigned, const DebrisBelt*> index;
+        for (const auto& belt : debris_catalog) if (belt.hd) index.emplace(belt.hd, &belt);
+        return index;
+    }();
+    static const auto byName = []
+    {
+        std::unordered_map<std::string, const DebrisBelt*> index;
+        for (const auto& belt : debris_catalog) index.emplace(belt.id, &belt);
+        index.emplace("Gliese14", index.at("GJ14"));
+        index.emplace("Gl14", index.at("GJ14"));
+        index.emplace("FomalhautC", index.at("HD216956C"));
+        index.emplace("LP876-10", index.at("HD216956C"));
+        return index;
+    }();
+    if (star.multisys && star.get_component() == 'C')
+    {
+        auto* primary = star.multisys->get_member('A');
+        if (star.HD == 216956 || (primary && primary->HD == 216956)) return byName.at("HD216956C");
+    }
+    if (star.HD)
+    {
+        auto it = byHD.find(star.HD);
+        if (it != byHD.end()) return it->second;
+    }
+    auto match = [](const char* name) -> const DebrisBelt*
+    {
+        if (!name || !*name || !strchr("GTHFL", *name)) return nullptr;
+        std::string key;
+        for (; *name; ++name) if (*name != ' ') key += *name;
+        auto it = byName.find(key);
+        return it == byName.end() ? nullptr : it->second;
+    };
+    if (auto* belt = match(star.Gliese)) return belt;
+    if (auto* belt = match(star.name)) return belt;
+    for (const auto& alias : star.catalog_aliases) if (auto* belt = match(alias.c_str())) return belt;
+    return nullptr;
+}
+
+void draw_debris_disks()
+{
+    if (view_mode != vm_spaceship && view_mode != vm_horizon) return;
+    const double exposure = view_mode == vm_horizon ? pow(magnbase, sky_mag_shift) : 1.;
+    if (exposure < .001 || !(zoom > 0 && dispcx > 0 && dispcy > 0)) return;
+    auto camera = [](Point p)
+    {
+        return rotate3D(rotate3D(to_viewer_plane(p), center, yaxis, -(azimuth + azimuth_correction)),
+            center, xaxis, altitude);
+    };
+    for (auto [index, belt] : frame_debris_disks())
+    {
+        auto* star = static_cast<Star*>(cels[index]);
+        if (star->deleted) continue;
+        auto relative = star->location - here;
+        Point offset(relative);
+        const double radius = AU * belt->radiusAU;
+        if (offset.magnitude() > 2 * dispcx * zoom * radius) continue;
+        const Point c = camera(offset * (1 / radius));
+        // Median resolved FWHM/R and H/R from the sample for censored or absent values.
+        double width = belt->widthAU / belt->radiusAU;
+        if (belt->widthLimit) width = std::min(width, .727);
+        double h = belt->aspect;
+        if (!std::isfinite(h)) h = .073;
+        if (belt->aspectLimit) h = std::min(h, .073);
+        const double s = width / 2.355;
+        const double bound = (1 + 3*s) * std::hypot(1., 3*h);
+        if (c.z <= -bound) continue;
+        // Conservative projection of a bounding sphere, including off-axis views.
+        auto bounds = [&](double x, double scale)
+        {
+            if (c.z <= bound) return std::pair<double,double>{-1, 1};
+            double mid = x / c.z;
+            double pad = bound * (1 + fabs(mid)) / (c.z - bound);
+            return std::pair<double,double>{std::max(-1., scale*(mid-pad)), std::min(1., scale*(mid+pad))};
+        };
+        const auto [left,right] = bounds(c.x, zoom);
+        const auto [bottom,top] = bounds(c.y, zoom*dispcx/dispcy);
+        if (left >= right || bottom >= top) continue;
+
+        // Median isotropic inclination conditional on any one-sided constraint.
+        double inc = belt->inclination * fiftyseventh;
+        if (!std::isfinite(inc)) inc = 60 * fiftyseventh;
+        if (belt->inclinationLimit) inc = acos(.5 * (cos(inc) + (belt->inclinationLimit < 0)));
+        double pa = std::isfinite(belt->positionAngle) ? belt->positionAngle * fiftyseventh : 0;
+        // Keep the same near side as the orbital catalog, which can resolve the
+        // 180-degree ambiguity of a projected ellipse (e.g. Beta Pictoris).
+        if (star->has_disk)
+        {
+            inc = star->disk_heliocen_inclination;
+            pa = star->disk_heliocen_node;
+        }
+        const auto plane = system_plane_from_incl_and_node(inc, pa,
+            Point::from_ra_dec(star->right_ascension, star->declination, 1, 0));
+        const Point pole = camera(rotate3D(Point(0, 1, 0), center, plane.v, -plane.a));
+        Color tint = Color::color_from_star(0, star, star->BV_color);
+        // Illustrative exposure. Normalize the integrated cross section by belt area,
+        // compress the dynamic range and let the shader apply path length and scattering.
+        double gain = .09 * pow(belt->dustFraction * 1e4 * belt->solarLuminosity
+            * pow(100 / belt->radiusAU, 2) * .25 / s, .35) * exposure;
+        gain /= std::max({tint.red, tint.green, tint.blue, 1.e-6});
+        DebrisDraw draw;
+        draw.zoom = zoom;
+        draw.parameters = {float(c.x), float(c.y), float(c.z), float(s),
+            float(pole.x), float(pole.y), float(pole.z), float(h),
+            float(gain*tint.red), float(gain*tint.green), float(gain*tint.blue), float(dispcy/dispcx),
+            float(left), float(bottom), float(right), float(top)};
+        queue_debris(draw);
+    }
 }

@@ -1,3 +1,4 @@
+#include "../debris_disks.h"
 #include "../classes/planetinference.h"
 #include "../classes/planetobservations.h"
 #include "../performance_options.h"
@@ -17351,4 +17352,65 @@ TEST_F(RenderingRegressionTest, SpaceshipTakeoffIgnoresOnlyLaunchWorldUntilCount
     advance_viewer(7 * step);
     EXPECT_EQ(view_mode, vm_horizon);
     EXPECT_EQ(whereami, world->seqno);
+}
+
+TEST_F(RenderingRegressionTest, DebrisBeltSurroundsObserverInSpaceAndNightSky)
+{
+    auto* star = make_star();
+    star->right_ascension = star->declination = 0;
+    set(here, CelestialLocation{});
+    star->location = here;
+    set(sky_mag_shift, 0.0);
+    auto visible = [&]()
+    {
+        draw_debris_disks();
+        auto pixels = render();
+        ImGui::NewFrame();
+        int lit = 0;
+        for (size_t i = 0; i < pixels.size(); i += 4)
+            if (pixels[i] || pixels[i+1] || pixels[i+2]) ++lit;
+        return lit;
+    };
+    EXPECT_EQ(visible(), 0);
+    star->HD = 39060;
+    invalidate_frame_objects();
+    ASSERT_TRUE(debris_belt(*star));
+    EXPECT_DOUBLE_EQ(debris_belt(*star)->aspect, .069);
+    int space = visible();
+    EXPECT_GT(space, 100);
+    EXPECT_LT(space, render_width * render_height * .8);
+    set(view_mode, vm_horizon);
+    EXPECT_EQ(visible(), space);
+    set(sky_mag_shift, -12.0);
+    EXPECT_EQ(visible(), 0);
+    set(view_mode, vm_system);
+    EXPECT_EQ(visible(), 0);
+}
+
+TEST_F(RenderingRegressionTest, DebrisBeltProjectsWithAnEmptyCenterAndFiniteWidth)
+{
+    auto* star = make_star();
+    star->HD = 216956;
+    star->right_ascension = star->declination = 0;
+    set(here, CelestialLocation{});
+    star->location = here;
+    star->location.local_position = Point(0, 0, 420 * AU);
+    invalidate_frame_objects();
+    draw_debris_disks();
+    auto pixels = render();
+    ImGui::NewFrame();
+    int lit = 0;
+    for (int y = 0; y < render_height; ++y)
+    {
+        for (int x = 0; x < render_width; ++x)
+        {
+            int i = 4 * (y * render_width + x);
+            if (!pixels[i] && !pixels[i+1] && !pixels[i+2]) continue;
+            double distance = hypot(x + .5 - dispcx, y + .5 - dispcy);
+            ASSERT_GT(distance, 4);
+            ASSERT_LT(distance, 48);
+            ++lit;
+        }
+    }
+    EXPECT_GT(lit, 100);
 }

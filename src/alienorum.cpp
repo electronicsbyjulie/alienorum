@@ -35,6 +35,7 @@
 #include "classes/surfacephase.h"
 // Learn more about ImGui here: https://github.com/ocornut/imgui/blob/master/docs/FAQ.md
 
+#include "debris_disks.h"
 using namespace alienorum;
 
 // Replayable command-line tokens, in one ordered queue drained a token per frame by the main
@@ -798,6 +799,7 @@ int main (int argc, char** argv)
                 selected_locale = nullptr;
                 labels2draw.clear();
                 draw_galaxy_band();                 // behind everything: it is the backdrop
+                draw_debris_disks();
                 if (show_grid) draw_ra_dec_lines();
                 if (show_consln) draw_cons_lines();
                 draw_coordinate_axes();

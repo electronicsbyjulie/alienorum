@@ -28,6 +28,7 @@
 
 #include "classes/terrainlighting.h"
 
+#include "debris_disks.h"
 using namespace alienorum;
 
 namespace alienorum
@@ -768,6 +769,8 @@ namespace alienorum
         }
         return sh;
     }
+
+#include "debris_shader.inc"
 
     static std::vector<std::array<float, 4>> precise_sky_rows;
     static int precise_sky_frame = -1;
