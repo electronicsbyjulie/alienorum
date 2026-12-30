@@ -49,6 +49,17 @@ namespace alienorum
                 temperature < 273.16 ? 51060 : 45050, 647.096);
         }
 
+        static std::array<double, 4> saturation_pressures(double temperature)
+        {
+            return
+            {
+                water_saturation(temperature),
+                saturation(temperature, 216.59, 518500, temperature < 216.59 ? 25000 : 16000, 304.13),
+                saturation(temperature, 111.66, oneatm, temperature < 90.69 ? 9140 : 8200, 190.56),
+                saturation(temperature, 239.82, oneatm, temperature < 195.4 ? 29000 : 23350, 405.4)
+            };
+        }
+
         CloudLayer at(double x, double y, double z) const
         {
             if (!valid || surface_k <= 0) return {};
@@ -218,13 +229,7 @@ namespace alienorum
                     }
                     temperature = std::max(skin, temperature * std::exp(-0.12 * exponent));
                     const std::array<double, 4> partial = {water, co2, methane, ammonia};
-                    const std::array<double, 4> vapor =
-                    {
-                        water_saturation(temperature),
-                        saturation(temperature, 216.59, 518500, temperature < 216.59 ? 25000 : 16000, 304.13),
-                        saturation(temperature, 111.66, oneatm, temperature < 90.69 ? 9140 : 8200, 190.56),
-                        saturation(temperature, 239.82, oneatm, temperature < 195.4 ? 29000 : 23350, 405.4)
-                    };
+                    const auto vapor = saturation_pressures(temperature);
                     for (size_t i = 0; i < best.size(); ++i)
                     {
                         if (partial[i] <= 0) continue;

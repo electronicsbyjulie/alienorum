@@ -7,6 +7,9 @@
 void refresh_star_visibilities();
 void set_viewer_surface_location(bool also_set_plane);
 void begin_surface_departure();
+void advance_viewer(double elapsed_seconds);
+void land_inside_world(Planet& world);
+std::optional<AtmosphericSample> departing_atmosphere();
 Point object_surface_axes(CelestialObject* body);
 void set_viewer_location_and_plane();
 bool go_to_celestial_object(int index);

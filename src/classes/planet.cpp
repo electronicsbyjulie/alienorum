@@ -13,6 +13,9 @@
 #include <unordered_map>
 
 #include "planet.h"
+#include "cloudclimate.h"
+#include "surfacenavigation.h"
+#include "../visuals.h"
 #include "texturegeneration.h"
 #include "pressurehaze.h"
 #include "denseatmosphere.h"
@@ -35,13 +38,18 @@
 
 using namespace alienorum;
 
-static std::optional<DenseAtmosphereState> dense_surface_air(double pressure, double temperature, AtmosphereComposition* mixture)
+static double atmospheric_portions(const AtmosphereComposition* mixture)
 {
-    if (!mixture || !(pressure > dense_atmosphere_pressure_pa)) return std::nullopt;
-    const double total = mixture->H2_portion + mixture->He_portion + mixture->N2_portion + mixture->O2_portion
+    return mixture->H2_portion + mixture->He_portion + mixture->N2_portion + mixture->O2_portion
         + mixture->O3_portion + mixture->CO2_portion + mixture->CH4_portion + mixture->SO2_portion
         + mixture->H2O_portion + mixture->H2S_portion + mixture->HCN_portion + mixture->NH3_portion
         + mixture->C2H6_portion + mixture->N2O_portion + mixture->CO_portion + mixture->Ar_portion;
+}
+
+static std::optional<DenseAtmosphereState> dense_surface_air(double pressure, double temperature, AtmosphereComposition* mixture)
+{
+    if (!mixture || !(pressure > dense_atmosphere_pressure_pa)) return std::nullopt;
+    const double total = atmospheric_portions(mixture);
     if (!(total > 0)) return std::nullopt;
     return dense_atmosphere_state(pressure, temperature, mixture->CO2_portion / total, mixture->H2O_portion / total,
         mixture->mean_molar_mass());
@@ -2241,6 +2249,141 @@ double Planet::estimate_bump_scale()
     return 0.001 * volumetric_mean_radius * relief / log(20);
 }
 
+SurfaceRelief alienorum::surface_relief(Planet& world, double latitude, double longitude)
+{
+    auto* map = world.surf_map;
+    if (uses_gaseous_map(world.type)) return {};
+    const bool ocean = world.type == waterworld || world.type == hycean || world.has_water >= 1;
+    const bool mapped = map && (map->has_bump_data() || map->has_calibrated_bump());
+    const double ground = mapped ? map->elevation_at_bilinear(latitude, longitude) : 0;
+    if (!std::isfinite(ground)) return {};
+    if (!ocean && !(world.has_water > 0)) return {ground, 0, false, mapped};
+    if (!map) return {0, 0, ocean, false};
+    static thread_local SurfaceBiomes field;
+    field.set_world(static_cast<uint32_t>(world.seqno));
+    SurfaceSampler surface(&world, map, field, world.get_equatorial_radius(), shore_displacement);
+    surface.use_measured_shore(latitude, longitude);
+    const double level = surface.basin_elevation();
+    const bool water = ocean || (mapped && ground <= level)
+        || (map->is_complete() && surface.basin_at(latitude, longitude));
+    if (water) return {0, std::max(0.0, level - ground), true, mapped && ground <= level};
+    return {mapped ? ground - level : 0, 0, false, mapped};
+}
+
+double Planet::exposed_elevation(double latitude, double longitude)
+{
+    return surface_relief(*this, latitude, longitude).elevation;
+}
+
+AtmosphericSample Planet::atmosphere_at_height(double metres)
+{
+    if (!atm) return {0, temperature};
+    const double base = temperature > 0 ? temperature : estimate_surface_temperature();
+    const double pressure = get_surface_pressure();
+    if (!(pressure > 0)) return {0, base};
+    const double radius = volumetric_mean_radius;
+    const double gravity = radius > 0 ? G * mass / (radius * radius) : 0;
+    if (!(base > 0 && gravity > 0) || !std::isfinite(metres)
+        || !std::isfinite(gravity) || !std::isfinite(base) || metres == 0 || metres <= -radius
+        || uses_gaseous_map(type)) return {pressure, base};
+
+    auto* gas = atm ? atm->comp : nullptr;
+    const double molar = gas ? gas->mean_molar_mass() : .0289644;
+    if (!(molar > 0) || !std::isfinite(molar)) return {pressure, base};
+    constexpr double R = 8.314462618;
+    const double scale = R * base / (gravity * molar);
+    if (!(scale > 0) || !std::isfinite(scale)) return {pressure, base};
+    // Geopotential height integrates inverse-square gravity exactly.
+    const double height = metres / (1 + metres / radius);
+    double lapse = .0065 * std::min(3.0, gravity / 9.80665) * pressure / (pressure + .01 * oneatm);
+    // A light atmosphere cannot sustain a terrestrial lapse above its dry adiabat.
+    lapse = std::min(lapse, gravity * molar / (3.5 * R));
+    if (const auto dense = dense_surface_air(pressure, base, gas))
+        lapse += (dense->adiabatic_gradient * gravity - lapse) * dense->weight;
+
+    std::array<double, 4> vapor{};
+    if (gas)
+    {
+        const double total = atmospheric_portions(gas);
+        if (total > 0) vapor = {gas->H2O_portion / total, gas->CO2_portion / total,
+            gas->CH4_portion / total, gas->NH3_portion / total};
+    }
+    // The measured surface gradient describes a shallow boundary layer, not the whole column.
+    const double gradient = std::isfinite(surface_air_gradient_k_m) ? surface_air_gradient_k_m : lapse;
+    auto key = std::make_tuple(this, pressure, base, gravity, molar, lapse, gradient, vapor);
+    static thread_local decltype(key) previous;
+    struct Layer
+    {
+        double log_ratio;
+        std::array<double, 4> remaining;
+    };
+    static thread_local std::vector<Layer> above, below;
+    if (previous != key)
+    {
+        previous = key;
+        above = below = {{0, vapor}};
+    }
+    // Extend the sampled column only as far as the observer has travelled.
+    // Above the convective layer use an isothermal skin, as in the cloud model.
+    const double floor_k = std::min(base, std::max(2.7, .75 * base));
+    const auto kelvin = [&](double z)
+    {
+        const double boundary = std::clamp(z, 0.0, std::min(10.0, scale / 100));
+        return std::max(floor_k, base - lapse * (z - boundary) - gradient * boundary);
+    };
+    const double step = std::copysign(scale / 64, height);
+    const double index = std::min(height / step, 64.0 * 40);
+    auto& layers = height < 0 ? below : above;
+    while (layers.size() <= index + 1)
+    {
+        Layer next = layers.back();
+        const double T = kelvin((layers.size() - .5) * step);
+        const double P = pressure * std::exp(next.log_ratio - .5 * step / scale * base / T);
+        double mass_left = molar, moles = 1;
+        if (gas && height > 0)
+        {
+            const auto saturation = CloudClimate::saturation_pressures(T);
+            constexpr double masses[] = {.018015, .044009, .016043, .017031};
+            for (size_t i = 0; i < vapor.size(); ++i)
+            {
+                next.remaining[i] = std::min(next.remaining[i], saturation[i] / P);
+                const double lost = vapor[i] - next.remaining[i];
+                mass_left -= lost * masses[i];
+                moles -= lost;
+            }
+        }
+        const double M = moles > 1e-8 && mass_left > 0 ? mass_left / moles : molar;
+        const auto dense = dense_surface_air(P, T, gas);
+        next.log_ratio -= step * gravity * M / (R * T) * (dense ? dense->molecular_density_ratio : 1);
+        layers.push_back(next);
+    }
+    const size_t i = static_cast<size_t>(index);
+    // Continue the last logarithmic slope above the table.
+    const double log_ratio = layers[i].log_ratio + (height / step - i) * (layers[i + 1].log_ratio - layers[i].log_ratio);
+    const double local = pressure * std::exp(log_ratio);
+    return {std::isfinite(local) ? local : std::numeric_limits<double>::max(), kelvin(height)};
+}
+
+AtmosphericSample Planet::observer_atmosphere(double eye_height)
+{
+    if (!atm) return {0, temperature};
+    // Refraction and extinction query the same air for every star in a frame.
+    const int frame = ImGui::GetCurrentContext() ? ImGui::GetFrameCount() : -1;
+    auto key = std::make_tuple(this, frame, viewer_lat, viewer_lon, eye_height, surf_map,
+        surf_map ? surf_map->gen : 0, temperature, get_surface_pressure(), mass, volumetric_mean_radius,
+        has_water, bump_has_bathymetry, m_bump_scale, type, atm->comp,
+        std::isfinite(surface_air_gradient_k_m) ? surface_air_gradient_k_m : 0.0);
+    static thread_local decltype(key) previous[2];
+    static thread_local AtmosphericSample samples[2];
+    const int slot = eye_height > 0;
+    if (frame < 0 || previous[slot] != key)
+    {
+        samples[slot] = atmosphere_at_height(exposed_elevation(viewer_lat, viewer_lon) + std::max(0.0, eye_height));
+        previous[slot] = key;
+    }
+    return samples[slot];
+}
+
 // Pressure scale height, meters -- the altitude over which the air thins by a factor of e,
 // H = RT/(Mg) from the barometric formula. This is the natural thickness of the bright band of
 // atmosphere seen on a planet's limb from space.
@@ -2713,12 +2856,14 @@ double Planet::temperature_at_pressure(double pressure_pa)
 // Cache the altitude-independent terms for the current epoch, pressure, and temperature.
 const alienorum::Planet::RefractionConstants& alienorum::Planet::refraction_constants()
 {
-    const double pressure_now = get_surface_pressure();
+    const bool local = view_mode == vm_horizon && whereami >= 0 && cels && cels[whereami] == this;
+    const auto air = local ? observer_atmosphere(viewer_eye_height) : AtmosphericSample{get_surface_pressure(), temperature};
+    const double pressure_now = air.pressure_pa;
     if (refr_cache.valid && refr_cache.key_jd == JDnow && refr_cache.key_pressure == pressure_now
-        && refr_cache.temperature_k == temperature)
+        && refr_cache.temperature_k == air.temperature_k)
         return refr_cache;
 
-    const double temperature_k = estimate_surface_temperature();
+    const double temperature_k = local ? air.temperature_k : estimate_surface_temperature();
     double P_hpa = pressure_now * 0.01;                 // Pascals to hPa (millibars)
     double T_c = temperature_k - 273.15;
 
@@ -2763,7 +2908,7 @@ const alienorum::Planet::RefractionConstants& alienorum::Planet::refraction_cons
     refr_cache.k_extra = k_extra;
     refr_cache.shape90 = shape90;
     refr_cache.ceiling_deg = 5.0;
-    refr_cache.temperature_k = temperature;
+    refr_cache.temperature_k = temperature_k;
     refr_cache.key_jd = JDnow;
     refr_cache.key_pressure = pressure_now;
     refr_cache.valid = true;
@@ -2814,9 +2959,11 @@ double alienorum::Planet::atmospheric_refraction(double alt_rad)
 // Shared effective-curvature approximation; no tracing of individual light paths.
 double alienorum::Planet::atmospheric_horizon_lift()
 {
-    const double pressure = get_surface_pressure();
+    const bool local = view_mode == vm_horizon && whereami >= 0 && cels && cels[whereami] == this;
+    const auto ground_air = local ? observer_atmosphere(0) : AtmosphericSample{get_surface_pressure(), temperature};
+    const double pressure = ground_air.pressure_pa;
     if (!(pressure > 0)) return 0;
-    const double temp = estimate_surface_temperature();
+    const double temp = local ? ground_air.temperature_k : estimate_surface_temperature();
     double radius = get_equatorial_radius();
     if (!(radius > 0)) radius = volumetric_mean_radius;
     if (!(radius > 0)) return 0;
@@ -3569,12 +3716,12 @@ void Planet::generate_ring_parameters(bool gr)
     ring_mean_opacity = std::min(1.0, ring_mean_opacity);
 }
 
-PressureHaze Planet::pressure_scattering(bool enabled, double* column_height_m)
+PressureHaze Planet::pressure_scattering(bool enabled, double* column_height_m, const AtmosphericSample* local)
 {
     if (!uses_rocky_map(type)) return {};
-    const double pressure = get_surface_pressure();
+    const double pressure = local ? local->pressure_pa : get_surface_pressure();
     if (!(pressure > 2e5)) return {};
-    const double temperature = estimate_surface_temperature();
+    const double temperature = local ? local->temperature_k : estimate_surface_temperature();
     double ratio = 1, molar_mass = .02897;
     if (atm && atm->comp)
     {

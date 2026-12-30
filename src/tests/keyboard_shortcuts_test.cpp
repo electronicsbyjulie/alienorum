@@ -1913,3 +1913,91 @@ TEST_F(KeyboardWarpEvents, WarpFromSatelliteModelUsesItsFlightPositionAndPlane)
     EXPECT_NEAR(up.y, 1, 1e-9);
     EXPECT_NEAR(up.z, 0, 1e-9);
 }
+
+TEST_F(AppInteractionEvents, ShallowLaunchClearsTheSurfaceWithAndAgainstRotationAndOrbit)
+{
+    auto* sun = make_star("Sun");
+    sun->distance = 0;
+    sun->cenobj = sun;
+    auto* world = make_planet(sun);
+    world->sidereal_rotational_period = 86164;
+    world->orbit->epoch = J2000;
+    world->orbit->mean_anomaly = 0;
+    double magnitudes[2]{}, radii[2]{};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(radii));
+    set(whereami, world->seqno);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(vplane_mode, vplane_local);
+    set(view_mode, vm_horizon);
+    set(viewer_lat, 0.0);
+    set(viewer_lon, 0.0);
+    set(viewer_eye_height, 1.75);
+    set(altitude, 0.0);
+    set(azimuth, 0.0);
+    set(azimuth_correction, 0.0);
+    set(npaz, 0.0);
+    set(npdummy.location, CelestialLocation{});
+    set(here, CelestialLocation{});
+    set(velocity, Point{});
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(viewer_locale, std::string{});
+    set(viewchanged, false);
+    set(simnow, double(J2000_TIME_T));
+    invalidate_frame_objects();
+    // Measure the two motions independently, before takeoff, in the same inertial frame.
+    compute_object_draw_coordinates();
+    const Point origin = world->location.local_position;
+    const Point site = here.local_position - origin;
+    simnow += 1;
+    compute_object_draw_coordinates();
+    const Point orbit = world->location.local_position - origin;
+    const Point rotation = (here.local_position - world->location.local_position) - site;
+    ASSERT_GT(orbit.magnitude(), 25000);
+    ASSERT_GT(rotation.magnitude(), 400);
+
+    for (bool orbital : {false, true})
+    for (double sign : {-1.0, 1.0})
+    for (double pitch : {0.0, .1 * fiftyseventh})
+    {
+        SCOPED_TRACE(::testing::Message() << (orbital ? "orbit" : "rotation") << " sign " << sign << " pitch " << pitch);
+        whereami = world->seqno;
+        view_mode = vm_horizon;
+        velocity = center;
+        simnow = J2000_TIME_T;
+        compute_object_draw_coordinates();
+        const Point motion = (orbital ? orbit : rotation) * sign;
+        const Point local = to_viewer_plane(motion);
+        if (hypot(local.x, local.z) < .9 * motion.magnitude())
+        {
+            viewer_lon += half_pi;
+            compute_object_draw_coordinates();
+        }
+        const Point tangent = to_viewer_plane(motion);
+        azimuth = atan2(tangent.x, tangent.z) - azimuth_correction;
+        altitude = pitch;
+        type('+');
+        ASSERT_EQ(view_mode, vm_spaceship);
+        const double along = velocity.x*motion.x + velocity.y*motion.y + velocity.z*motion.z;
+        ASSERT_GT(along, .9 * velocity.magnitude() * motion.magnitude());
+        double prior = viewer_eye_height;
+        for (int frame = 0; frame < 370; ++frame)
+        {
+            const double step = frame < 10 ? 1.0 / target_frame_rate : .1;
+            advance_viewer(step);
+            simnow += step;
+            compute_object_draw_coordinates();
+            ASSERT_EQ(view_mode, vm_spaceship) << frame;
+            ASSERT_EQ(whereami, -1) << frame;
+            const double clearance = here.distance_to(world->location) - world->get_equatorial_radius();
+            ASSERT_GT(clearance, prior) << frame;
+            prior = clearance;
+        }
+        EXPECT_GT(prior, 65000);
+        EXPECT_EQ(took_off_from, -1);
+        viewer_lon = 0;
+    }
+}

@@ -21,6 +21,11 @@ namespace alienorum
     class Star;
     class Moon;
     struct PressureHaze;
+    struct AtmosphericSample
+    {
+        double pressure_pa, temperature_k;
+    };
+
     enum class PlanetMeasurement
     {
         unknown, observed, minimum, estimated
@@ -43,7 +48,7 @@ namespace alienorum
         bool estimate_cool_giant_color();
         bool has_spectral_giant_color() const;
         double reflected_vr_color() const;
-        PressureHaze pressure_scattering(bool enabled = true, double* column_height_m = nullptr);
+        PressureHaze pressure_scattering(bool enabled = true, double* column_height_m = nullptr, const AtmosphericSample* local = nullptr);
         // Saved worlds retain authored parameters during procedural rendering.
         bool preserve_loaded_parameters = false;
         bool rendering_saved_parameters = false;
@@ -101,6 +106,10 @@ namespace alienorum
         {
             return has_seasonal_pressure() ? seasonal_surface_pressure(julian_date) : atm ? atm->surface_pressure : 0;
         }
+        // Heights are metres above the reference pressure level, including negative dry basins.
+        double exposed_elevation(double latitude, double longitude);
+        AtmosphericSample atmosphere_at_height(double metres);
+        AtmosphericSample observer_atmosphere(double eye_height);
         double seasonal_surface_pressure(double julian_date) const;
         bool set_surface_pressure_reference(double pressure_pa);
         double get_atmospheric_tau();                                                     // How well the atmosphere absorbs thermal infrared. Thickness dependent.

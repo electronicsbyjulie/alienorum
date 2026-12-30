@@ -85,7 +85,9 @@ void set_viewer_surface_location(bool also_set_plane)
         observer_height = fmax(0.01, viewer_eye_height);
         if (cel->surf_map && !uses_gaseous_map(cel->type))
         {
-            observer_height += cel->surf_map->elevation_at_bilinear(viewer_lat, viewer_lon);
+            observer_height += cel->typeclass() == class_planet || cel->typeclass() == class_moon
+                ? static_cast<Planet*>(cel)->exposed_elevation(viewer_lat, viewer_lon)
+                : cel->surf_map->elevation_at_bilinear(viewer_lat, viewer_lon);
         }
     }
     const double rotation_phase = cel->timeofday();
@@ -182,7 +184,7 @@ namespace
         CelestialLocation origin;
         double time = 0;
         double light_time = 0;
-        double radius_at_launch = 0;
+        double radius_at_launch = 0, height_at_launch = 0;
     };
 
     SurfaceDeparture departure;
@@ -193,12 +195,167 @@ namespace
     }
 }
 
+namespace
+{
+    Point body_coordinates(Planet& body, Point offset)
+    {
+        const auto& plane = body.location.equatorial_plane;
+        return rotate3D(rotate3D(offset, center, plane.v, plane.a), center, yaxis, body.timeofday());
+    }
+
+    Point normalized_axes(Point local, Point axes)
+    {
+        return Point(local.x / axes.x, local.y / axes.y, local.z / axes.z);
+    }
+
+    struct Contact
+    {
+        Planet* body = nullptr;
+        double fraction = 1;
+        double latitude = 0, longitude = 0;
+    };
+
+    void land(const Contact& hit)
+    {
+        departure = {};
+        took_off_from = -1;
+        tookoff_countdown = 0;
+        whereami = hit.body->seqno;
+        mycenobj = hit.body->cenobj;
+        selected = trackidx = -1;
+        velocity = center;
+        spin = 0;
+        viewer_lat = hit.latitude;
+        viewer_lon = hit.longitude;
+        viewer_locale.clear();
+        viewer_tz = 0;
+        save_viewer_latlon = false;
+        view_mode = vm_horizon;
+        vplane_mode = vplane_local;
+        show_localsys = true;
+        altitude = 0;
+        set_viewer_surface_location(true);
+        viewchanged = true;
+    }
+
+    void check_flight_path(Planet& world, const Point& start, const Point& travel, Contact& first)
+    {
+        const auto dot = [](Point a, Point b) { return a.x*b.x + a.y*b.y + a.z*b.z; };
+        const Point axes = object_surface_axes(&world);
+        const double radius = std::max({axes.x, axes.y, axes.z});
+        if (!(std::min({axes.x, axes.y, axes.z}) > 0)) return;
+        const bool mapped = world.surf_map && world.surf_map->has_bump_data() && !uses_gaseous_map(world.type);
+        const double bound = mapped ? radius + std::max({radius, world.m_bump_scale, world.bump_height}) : radius;
+        const double nearest = std::clamp(-dot(start, travel) / travel.squared_magnitude(), 0.0, first.fraction);
+        if ((start + travel * nearest).squared_magnitude() > bound * bound) return;
+
+        // In body coordinates the ellipsoid becomes a unit sphere. Include closest
+        // approach even when both ends of the motion are above the surface.
+        const Point origin = body_coordinates(world, start);
+        const Point direction = body_coordinates(world, travel);
+        const Point a = normalized_axes(origin, axes), b = normalized_axes(direction, axes);
+        const double closest = std::clamp(-dot(a, b) / b.squared_magnitude(), 0.0, first.fraction);
+        Contact hit{&world};
+        const auto clearance = [&](double t)
+        {
+            const Point local = origin + direction * t;
+            const Point unit = normalized_axes(local, axes);
+            const double length = unit.magnitude();
+            hit.latitude = atan2(unit.y, hypot(unit.x, unit.z));
+            hit.longitude = atan2(-unit.x, unit.z);
+            if (!(length > 0)) return -radius;
+            const double terrain = mapped ? world.exposed_elevation(hit.latitude, hit.longitude) : 0;
+            return local.magnitude() * (1 - 1 / length) - terrain;
+        };
+        double outside = 0;
+        if (clearance(0) <= 0)
+        {
+            // A departure can start exactly on the boundary while travelling out.
+            if (dot(a, b) >= 0) return;
+            hit.fraction = 0;
+            first = hit;
+            return;
+        }
+        for (double end : {closest, first.fraction})
+        {
+            if (end <= outside) continue;
+            const double begin = outside;
+            const int steps = mapped ? 32 : 1;
+            for (int i = 1; i <= steps; ++i)
+            {
+                double inside = begin + (end - begin) * i / steps;
+                if (clearance(inside) > 0)
+                {
+                    outside = inside;
+                    continue;
+                }
+                for (int iteration = 0; iteration < 52 && (inside - outside) * travel.magnitude() > .001; ++iteration)
+                {
+                    const double middle = (outside + inside) * .5;
+                    if (clearance(middle) > 0) outside = middle;
+                    else inside = middle;
+                }
+                clearance(inside);
+                hit.fraction = inside;
+                first = hit;
+                return;
+            }
+        }
+    }
+}
+
+void advance_viewer(double elapsed_seconds)
+{
+    const Point travel = viewer_displacement(velocity, elapsed_seconds);
+    if (whereami < 0 && view_mode == vm_spaceship && travel.squared_magnitude() > 0)
+    {
+        Contact first;
+        for (int index : frame_active_world_candidates())
+        {
+            auto* world = static_cast<Planet*>(cels[index]);
+            if (world->deleted) continue;
+            auto offset = here - world->location;
+            check_flight_path(*world, Point(offset), travel, first);
+        }
+        if (first.body)
+        {
+            land(first);
+            return;
+        }
+    }
+    here.local_position += travel;
+}
+
+void land_inside_world(Planet& world)
+{
+    const Point axes = object_surface_axes(&world);
+    if (!(std::min({axes.x, axes.y, axes.z}) > 0)) return;
+    const auto unit = normalized_axes(body_coordinates(world, center - world.tmprel), axes);
+    land({&world, 0, atan2(unit.y, hypot(unit.x, unit.z)), atan2(-unit.x, unit.z)});
+}
+
 void begin_surface_departure()
 {
     set_viewer_surface_location(true);
     auto* body = cels[whereami];
     const double radius = here.distance_to(body->location);
     departure = {body, body->location, simnow, radius / speed_of_light, radius};
+    if (body->typeclass() == class_planet || body->typeclass() == class_moon)
+        departure.height_at_launch = static_cast<Planet*>(body)->exposed_elevation(viewer_lat, viewer_lon)
+            + std::max(.01, viewer_eye_height);
+}
+
+std::optional<AtmosphericSample> departing_atmosphere()
+{
+    if (!departure.body || view_mode != vm_spaceship || whereami >= 0 || took_off_from < 0
+        || took_off_from >= ncelobjs || cels[took_off_from] != departure.body) return std::nullopt;
+    auto* body = departure.body;
+    if ((body->typeclass() != class_planet && body->typeclass() != class_moon)
+        || uses_gaseous_map(body->type)) return std::nullopt;
+    const double rise = here.distance_to(body->location) - departure.radius_at_launch;
+    const auto air = static_cast<Planet*>(body)->atmosphere_at_height(departure.height_at_launch + rise);
+    if (!(air.pressure_pa > 0)) return std::nullopt;
+    return air;
 }
 
 bool go_to_celestial_object(int index)

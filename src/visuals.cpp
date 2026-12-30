@@ -404,6 +404,13 @@ bool bugged = false;
 // planets) -- for every disc, every frame. Rebuilt once per frame by refresh_eclipse_casters()
 // at the top of draw_objects(); draw_sphere_gpu() then only walks this much shorter list, and
 // rejects everything outside the object's own system on a single pointer comparison.
+static double observer_pressure(Planet* planet)
+{
+    if (view_mode == vm_horizon && whereami >= 0 && cels[whereami] == planet)
+        return planet->observer_atmosphere(viewer_eye_height).pressure_pa;
+    return planet->get_surface_pressure();
+}
+
 // Defined further down, with the rest of the atmosphere code: both an eclipse's copper light
 // and a planet's own glowing limb are colored from a world's air.
 static void atmosphere_colors(Planet *pl, double out_high[3], double out_low[3], double out_umbra[3], bool external_view = false);
@@ -1010,7 +1017,7 @@ static void atmosphere_colors(Planet *pl, double out_high[3], double out_low[3],
 {
     for (int i = 0; i < 3; i++) out_high[i] = out_low[i] = out_umbra[i] = 0;
 
-    double pressure = external_view ? visible_atmospheric_pressure(pl) : pl->get_surface_pressure();
+    double pressure = external_view ? visible_atmospheric_pressure(pl) : observer_pressure(pl);
     if (pressure <= 0) return;
 
     // For gas giants and ice giants, most of that atmosphere is below the
@@ -1077,9 +1084,10 @@ static PressureHaze surface_pressure_haze(Planet* planet)
     #if !PRESSURE_HAZE
     return {};
     #else
-    if (!show_clouds) return {};
+    if (!show_clouds || !planet) return {};
     double column_height = 0;
-    PressureHaze haze = planetary_pressure_scattering(planet, true, &column_height);
+    const auto local = planet->observer_atmosphere(viewer_eye_height);
+    PressureHaze haze = planet->pressure_scattering(true, &column_height, &local);
     if (!haze.active()) return haze;
     double high[3], low[3], umbra[3];
     atmosphere_colors(planet, high, low, umbra);
@@ -1188,7 +1196,7 @@ static std::pair<double, double> observer_surface_radii(CelestialObject* body, c
     if (!body->surf_map || uses_gaseous_map(body->type)) return {radial, radial};
     const double latitude = atan2(unit.y, hypot(unit.x, unit.z));
     const double longitude = atan2(-unit.x, unit.z);
-    return {radial, radial + body->surf_map->elevation_at_bilinear(latitude, longitude)};
+    return {radial, radial + static_cast<Planet*>(body)->exposed_elevation(latitude, longitude)};
 }
 
 static Point viewer_direction_to_body(CelestialObject* cel, Point direction)
@@ -1303,7 +1311,7 @@ int draw_sphere_gpu(CelestialObject* cel, double arad)
         }
     }
 
-    double atm_pressure = (whereami >= 0 && cels && cels[whereami] && uses_rocky_map(cels[whereami]->type)) ? ((Planet*)cels[whereami])->get_surface_pressure() : 0;
+    double atm_pressure = (whereami >= 0 && cels && cels[whereami] && uses_rocky_map(cels[whereami]->type)) ? observer_pressure(static_cast<Planet*>(cels[whereami])) : 0;
     double atm_yellowing = 0;
     if (atm_pressure && view_mode == vm_horizon)
     {
@@ -1673,7 +1681,16 @@ int draw_sphere(CelestialObject* cel, double arad)
     const bool planetary = cls == class_planet || cls == class_moon;
     const bool inside_surface = planetary && (d < cel->volumetric_mean_radius || took_off_from == cel->seqno)
         ? d < observer_surface_radii(cel, object_surface_axes(cel), d).second : d < cel->volumetric_mean_radius;
-    if (inside_surface || (cls == class_satellite && d < 100))
+    // The camera-to-body vector points along incoming motion. A launch can
+    // briefly overlap the rendered surface while already moving away from it.
+    const bool leaving = took_off_from == cel->seqno
+        && cel->tmprel.x * velocity.x + cel->tmprel.y * velocity.y + cel->tmprel.z * velocity.z <= 0;
+    if (planetary && inside_surface && whereami < 0 && view_mode == vm_spaceship && !leaving)
+    {
+        land_inside_world(*static_cast<Planet*>(cel));
+        return 0;
+    }
+    if ((cls == class_star && inside_surface) || (cls == class_satellite && d < 100))
     {
         if (velocity.magnitude() && took_off_from != cel->seqno)
         {
@@ -1700,55 +1717,13 @@ int draw_sphere(CelestialObject* cel, double arad)
                     velocity = Point(0,0,0);
                     return 0;
                 }
-                else
-                {
-                    Point rel = rotate3D(center - cel->tmprel, center, cel->location.equatorial_plane.v, cel->location.equatorial_plane.a);
-                    rel = rotate3D(rel, center, yaxis, cel->timeofday());
-
-                    bool dwh = false;
-                    if (cls == class_moon)
-                    {
-                        Moon *moon = (Moon*)cel;
-                        dwh = (moon->depth > zero_isnt_really_zero
-                            && moon->width > zero_isnt_really_zero
-                            && moon->height > zero_isnt_really_zero);
-                        if (dwh)
-                        {
-                            rel.x /= (moon->width * 0.5);
-                            rel.y /= (moon->height * 0.5);
-                            rel.z /= (moon->depth * 0.5);
-                        }
-                    }
-                    if (!dwh)
-                    {
-                        double obl = 1.0 - cel->effective_oblateness();
-                        if (obl > zero_isnt_really_zero)
-                        {
-                            rel.y /= obl;
-                        }
-                    }
-
-                    double hyp = sqrt(rel.x * rel.x + rel.z * rel.z);
-                    viewer_lat = (hyp || rel.y) ? atan2(rel.y, hyp) : 0;
-                    viewer_lon = (hyp > 0) ? atan2(-rel.x, rel.z) : 0;
-                    viewer_tz = 0;
-                    whereami = cel->seqno;
-                    viewer_locale = "";
-                    velocity = Point(0, 0, 0);
-                    view_mode = vm_horizon;
-                    show_localsys = true;
-                    altitude = 0;
-                    trackidx = -1;
-                    set_viewer_surface_location(true);
-                    return 0;
-                }
             }
         }
     }
     cel->drawnxmin = cel->drawnxmax = cel->drawnx;
     cel->drawnymin = cel->drawnymax = cel->drawny;
     if (sphresolution < 0.001/sphere_quality) sphresolution = 0.001/sphere_quality;
-    bool wireframe = (view_mode != vm_system) && (/* dragging || */ inside_surface);
+    bool wireframe = (view_mode != vm_system) && inside_surface && !leaving;
     if (whereami<0 || cels[whereami]->type != artificial) cel->onscreen = false;
 
     bool use_gpu_disc = false, use_gpu_ring = false;
@@ -1782,7 +1757,7 @@ int draw_sphere(CelestialObject* cel, double arad)
     std::vector<bool> tdvalid;
     ImU32 gc = IM_COL32(176, 170, 164, 255);
     ImU32 gm = IM_COL32(  0, 255,   0, 255);
-    double atm_pressure = (whereami >= 0 && uses_rocky_map(cels[whereami]->type)) ? ((Planet*)cels[whereami])->get_surface_pressure() : 0;
+    double atm_pressure = (whereami >= 0 && uses_rocky_map(cels[whereami]->type)) ? observer_pressure(static_cast<Planet*>(cels[whereami])) : 0;
     double atm_yellowing = 0;
     if (atm_pressure && view_mode == vm_horizon)
     {
@@ -3812,7 +3787,7 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         }
     }
 
-    double atm_pressure = (whereami >= 0 && uses_rocky_map(cels[whereami]->type)) ? ((Planet*)cels[whereami])->get_surface_pressure() : 0;
+    double atm_pressure = (whereami >= 0 && uses_rocky_map(cels[whereami]->type)) ? observer_pressure(static_cast<Planet*>(cels[whereami])) : 0;
     double atm_yellowing = 0;
     if (atm_pressure)
     {
@@ -4361,7 +4336,7 @@ void draw_galaxy_band()
             vtx.uv = ImVec2(u, v);
             if (airy_rock)
             {
-                double atm_pressure = ((Planet*)cels[whereami])->get_surface_pressure();
+                double atm_pressure = observer_pressure(static_cast<Planet*>(cels[whereami]));
                 double zenith_rad = find_3D_angle(pt, yaxis, center);
                 double atm_yellowing = Color::compute_atmospheric_yellowing(atm_pressure, zenith_rad);
                 Color ycol = Color::color_from_magnitude_indices(0, -bv_correction + atm_yellowing);
@@ -6288,7 +6263,7 @@ static void draw_planetary_rain(Planet *p)
     }
 
     // Candidate criteria: temperate planet with suitable atmospheric pressure
-    double p_surf = p->get_surface_pressure();
+    double p_surf = observer_pressure(p);
     if (p_surf < 611.0 || p_surf > 21800000.0)
     {
         return;
@@ -7535,7 +7510,7 @@ void draw_horizon()
                 };
                 const double far_range = fmin(fmax(60000.0, surface_range * 8.0), surface_radius * 0.15);
                 const double base_elevation = map->has_bump_data()
-                    ? map->elevation_at_bilinear(viewer_lat, viewer_lon) : 0.0;
+                    ? skyline_elevation(viewer_lat, viewer_lon) : 0.0;
                 static const auto directions = []()
                 {
                     std::array<std::array<double, 3>, terrain_columns> result;
@@ -11374,7 +11349,7 @@ void draw_sky_gradient()
     {
         Planet *p = (Planet*)cels[whereami];
         if (uses_gaseous_map(p->type)) return;
-        if (const double pressure = p->get_surface_pressure(); pressure > 0)
+        if (const double pressure = observer_pressure(p); pressure > 0)
         {
             float city_lights = 0;
             if (cels[whereami]->night_map)
@@ -11385,8 +11360,10 @@ void draw_sky_gradient()
 
             const double skylight = fmin(1, atmospheric_daylight() + starlight + 0.00125 * city_lights);
             const bool mineral = show_terrain && lavaworld_mineral_sky && p->type == lavaworld;
-            const double a = p->overcast ? 1.0 : fmin(1, mineral
-                ? pow(pressure, 0.08) * 0.82 + 0.20 : pow(pressure, 0.1) * skylight);
+            // Fade the sky as the column above the observer thins, even at noon.
+            const double column = std::min(1.0, pressure / p->get_surface_pressure());
+            const double a = column * (p->overcast ? 1.0 : fmin(1, mineral
+                ? pow(pressure, 0.08) * 0.82 + 0.20 : pow(pressure, 0.1) * skylight));
             // A nearly transparent atmosphere contributes very little glare, even with a bright Sun.
             sky_mag_shift = -10 * fmin(skylight, a);
             if (dragging) return;
@@ -12102,8 +12079,7 @@ bool draw_cloudy_sky()
     constexpr double cloud_height = 5000.0;
     const double eye_height = std::isfinite(viewer_eye_height) ? std::max(0.01, viewer_eye_height) : 1.75;
     const bool mapped_horizon = has_mapped_horizon(cel);
-    const double cloud_eye = eye_height + (mapped_horizon
-        ? cel->surf_map->elevation_at_bilinear(viewer_lat, viewer_lon) : 0.0);
+    const double cloud_eye = eye_height + p->exposed_elevation(viewer_lat, viewer_lon);
     const double scale = std::clamp(planet_radius * 0.001, 1200.0, 8000.0);
     const double observer = planet_radius + cloud_eye;
     const double shell = planet_radius + cloud_height;
@@ -12140,7 +12116,7 @@ bool draw_cloudy_sky()
         }
     }
     CelestialObject *sun_obj = p->get_light_center();
-    const double atm_pressure = p->get_surface_pressure();
+    const double atm_pressure = observer_pressure(p);
     const double zenith_rad = sun_obj ? find_3D_angle(sun_obj->viewrel, yaxis, center) : 0;
     double atm_yellowing = Color::compute_atmospheric_yellowing(atm_pressure, zenith_rad) * 3;
     if (p->overcast) atm_yellowing = false;

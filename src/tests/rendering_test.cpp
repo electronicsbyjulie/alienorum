@@ -15912,7 +15912,7 @@ TEST_F(RenderingRegressionTest, ImperialReadoutsConvertLocalMeasurementsAndKeepK
         double pressure = 0;
         char unit[16] = {};
         ASSERT_EQ(std::sscanf(reading.c_str(), "%lf%15s", &pressure, unit), 2) << text;
-        EXPECT_NEAR(pressure, 2, .05);
+        EXPECT_NEAR(pressure, 1.93, .01);
         EXPECT_STREQ(unit, "bar");
     };
 
@@ -16968,4 +16968,302 @@ TEST_F(RenderingRegressionTest, ObjectPanelLayoutIncludesContinuationLines)
     is_an_obj_under_cursor = comet->seqno;
     capture();
     EXPECT_TRUE(rows.locate("unbound") != rows.end());
+}
+
+TEST_F(RenderingRegressionTest, PlanetfallPressureSkyAndLaunchUseTheWaterline)
+{
+    class Relief : public SceneryTestMap
+    {
+        public:
+        Relief() { bump_data = new double[allocated]; }
+        void set_height(double height)
+        {
+            std::fill_n(bump_data, allocated, height);
+            touch_gen();
+        }
+    };
+    auto* world = surface();
+    delete world->surf_map;
+    auto* map = new Relief();
+    world->surf_map = map;
+    world->has_water = .5;
+    world->bump_has_bathymetry = true;
+    world->temperature = 288.15;
+    world->sidereal_rotational_period = oneday;
+    world->ensure_atmosphere()->surface_pressure = 101325;
+    set(statuswnd, true);
+    set(themes, std::vector<std::string>{"default"});
+    set(themes_selected_idx, 0);
+    set(iamhome, world->seqno);
+    set(whtbkgd, false);
+    set(sky_grad, std::map<int, RGB3>{});
+    set(sky_mag_shift, sky_mag_shift);
+    set(velocity, Point{});
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(viewer_locale, std::string());
+    set(here, world->location);
+    altitude = .5;
+    Readout fields;
+    const auto pressure = [&]()
+    {
+        panel_text([&]() { draw_status_window(ImGui::GetIO(), &fields); });
+        const auto text = fields.value("pressure");
+        EXPECT_NE(text.find("bar"), std::string::npos);
+        return std::strtod(text.c_str(), nullptr);
+    };
+    map->set_height(-8000);
+    const double deep = pressure();
+    EXPECT_NEAR(deep, 1.01304, .0001);
+    draw_sky_gradient();
+    ASSERT_FALSE(sky_grad.empty());
+    const int sea_blue = sky_grad.at(int(dispcy)).b;
+    const double sea_refraction = world->atmospheric_refraction(.1);
+    map->set_height(-20);
+    EXPECT_DOUBLE_EQ(pressure(), deep);
+    map->set_height(5000);
+    EXPECT_NEAR(pressure(), .54, .005);
+    draw_sky_gradient();
+    EXPECT_LT(sky_grad.at(int(dispcy)).b, sea_blue);
+    EXPECT_LT(world->atmospheric_refraction(.1), sea_refraction);
+    map->set_height(-1000);
+    world->has_water = 0;
+    EXPECT_NEAR(pressure(), 1.139, .003);
+    world->has_water = .5;
+    map->set_height(-8000);
+    altitude = half_pi;
+    process_key_cmd_char('+');
+    ASSERT_EQ(view_mode, vm_spaceship);
+    EXPECT_NEAR(here.distance_to(world->location), world->get_equatorial_radius() + viewer_eye_height, .01);
+    EXPECT_DOUBLE_EQ(pressure(), deep);
+    Point radial = here.local_position - world->location.local_position;
+    radial.scale(radial.magnitude() + 5000);
+    here.local_position = world->location.local_position + radial;
+    EXPECT_NEAR(pressure(), .54, .005);
+    EXPECT_DOUBLE_EQ(world->get_surface_pressure(), 101325);
+}
+
+TEST_F(RenderingRegressionTest, PressureUsesGeneratedWaterLevelAndIgnoresSubmergedRidges)
+{
+    auto* world = surface();
+    delete world->surf_map;
+    world->surf_map = new BumpySceneryTestMap();
+    world->surf_map->procedurally_generated = true;
+    world->m_bump_scale = 20000;
+    world->has_water = .75;
+    world->ensure_atmosphere()->surface_pressure = oneatm;
+    for (double longitude : {0.0, .5, 1.0, 1.5})
+    {
+        viewer_lon = longitude;
+        EXPECT_DOUBLE_EQ(world->exposed_elevation(0, longitude), 0);
+        EXPECT_DOUBLE_EQ(world->observer_atmosphere(0).pressure_pa, oneatm);
+    }
+    world->has_water = .25;
+    EXPECT_GT(world->exposed_elevation(0, 0), 4900);
+    EXPECT_LT(world->observer_atmosphere(0).pressure_pa, .6 * oneatm);
+    world->type = waterworld;
+    EXPECT_DOUBLE_EQ(world->observer_atmosphere(0).pressure_pa, oneatm);
+}
+
+TEST_F(RenderingRegressionTest, StatusPanelShowsLandElevationOrWaterDepthInLocalUnits)
+{
+    class Relief : public SceneryTestMap
+    {
+        public:
+        Relief() { bump_data = new double[allocated]; }
+        void elevation(double metres)
+        {
+            std::fill_n(bump_data, allocated, metres);
+            touch_gen();
+        }
+    };
+    auto* world = surface();
+    delete world->surf_map;
+    auto* map = new Relief();
+    world->surf_map = map;
+    world->has_water = .5;
+    world->bump_has_bathymetry = true;
+    world->ensure_atmosphere()->surface_pressure = oneatm;
+    world->sidereal_rotational_period = oneday;
+    set(statuswnd, true);
+    set(themes, std::vector<std::string>{"default"});
+    set(themes_selected_idx, 0);
+    set(use_imperial_units, false);
+    Readout rows;
+    const auto capture = [&]()
+    {
+        panel_text([&]() { draw_status_window(ImGui::GetIO(), &rows); });
+    };
+    map->elevation(304.8);
+    capture();
+    EXPECT_EQ(rows.value("elevation"), "304.8m");
+    EXPECT_TRUE(rows.value("depth").empty());
+    use_imperial_units = true;
+    capture();
+    EXPECT_EQ(rows.value("elevation"), "1000.0ft");
+    map->elevation(-3218.688);
+    capture();
+    EXPECT_EQ(rows.value("depth"), "2.00mi");
+    EXPECT_TRUE(rows.value("elevation").empty());
+    use_imperial_units = false;
+    capture();
+    EXPECT_EQ(rows.value("depth"), "3218.7m");
+    world->has_water = 0;
+    capture();
+    EXPECT_EQ(rows.value("elevation"), "-3218.7m");
+}
+
+TEST_F(RenderingRegressionTest, StatusPanelLayoutPlacesReliefImmediatelyAfterTemperature)
+{
+    auto* world = surface();
+    world->sidereal_rotational_period = oneday;
+    set(statuswnd, true);
+    set(themes, std::vector<std::string>{"default"});
+    set(themes_selected_idx, 0);
+    for (bool water : {false, true})
+    {
+        world->has_water = water ? 1 : 0;
+        Readout rows;
+        panel_text([&]() { draw_status_window(ImGui::GetIO(), &rows); });
+        check_panel_alignment(rows);
+        const auto temperature = rows.locate("temperature");
+        ASSERT_NE(temperature, rows.end());
+        const auto relief = rows.locate(water ? "depth" : "elevation");
+        ASSERT_NE(relief, rows.end());
+        EXPECT_EQ(relief, temperature + 1);
+        EXPECT_EQ(rows.locate("pressure"), relief + 1);
+    }
+}
+
+TEST_F(RenderingRegressionTest, ShallowTakeoffAndDownArrowLandAtFirstContact)
+{
+    auto* world = surface();
+    world->sidereal_rotational_period = oneday;
+    world->has_water = 1;
+    world->location.local_position = center;
+    set(here, world->location);
+    set(velocity, Point{});
+    set(trackidx, -1);
+    set(selected, -1);
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(viewer_locale, std::string());
+    set(viewer_tz, 0);
+    set(npdummy.location, CelestialLocation{});
+    set(npaz, 0.0);
+    set(vplane_mode, vplane_local);
+    set(show_localsys, true);
+    set(save_viewer_latlon, false);
+    set(spin, 0.0);
+    set(editing, false);
+    set(viewchanged, false);
+    invalidate_frame_objects();
+    const double radius = world->get_equatorial_radius();
+    auto& io = ImGui::GetIO();
+    for (double pitch : {0.0, .02})
+    {
+        altitude = pitch;
+        viewer_lat = viewer_lon = 0;
+        process_key_cmd_char('+');
+        ASSERT_EQ(view_mode, vm_spaceship);
+        advance_viewer(1.0 / target_frame_rate);
+        ASSERT_EQ(view_mode, vm_spaceship);
+        ASSERT_EQ(took_off_from, world->seqno);
+        EXPECT_GE(here.local_position.magnitude(), radius + viewer_eye_height);
+        io.AddKeyEvent(ImGuiKey_DownArrow, true);
+        ImGui::EndFrame();
+        ImGui::NewFrame();
+        process_keyboard_commands(io);
+        io.AddKeyEvent(ImGuiKey_DownArrow, false);
+        ImGui::EndFrame();
+        ImGui::NewFrame();
+        const Point start = here.local_position;
+        Point direction = velocity;
+        direction.scale(1);
+        const double inward = -(start.x*direction.x + start.y*direction.y + start.z*direction.z);
+        ASSERT_GT(inward, 0);
+        const double distance = inward - sqrt(inward*inward - (start.squared_magnitude() - radius*radius));
+        ASSERT_GT(distance, 0);
+        Point expected = start + direction * distance;
+        expected.scale(radius + viewer_eye_height);
+        advance_viewer(1.0 / target_frame_rate);
+        ASSERT_EQ(view_mode, vm_horizon);
+        EXPECT_EQ(whereami, world->seqno);
+        EXPECT_EQ(took_off_from, -1);
+        EXPECT_DOUBLE_EQ(velocity.magnitude(), 0);
+        EXPECT_LT(here.local_position.distance_to(expected), .01);
+    }
+}
+
+TEST_F(RenderingRegressionTest, LaunchOverlapAllowsOutwardMotionAndLandsOnReversal)
+{
+    auto* world = surface();
+    world->looked_for_maps = true;
+    world->sidereal_rotational_period = oneday;
+    const double radius = world->get_equatorial_radius();
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(here, world->location);
+    set(velocity, Point(1000, 0, -1));
+    set(took_off_from, world->seqno);
+    set(tookoff_countdown, 5);
+    set(viewer_locale, std::string());
+    set(selected, -1);
+    set(trackidx, -1);
+    set(npdummy.location, CelestialLocation{});
+    set(npaz, 0.0);
+    set(viewer_tz, 0);
+    set(vplane_mode, vplane_local);
+    set(spin, 0.0);
+    set(show_localsys, true);
+    set(save_viewer_latlon, false);
+    set(viewchanged, false);
+    system_bloom.assign(ncelobjs, 0);
+    set(bloomrad_cache, system_bloom.data());
+    world->tmprel = world->viewrel = Point(0, 0, radius - .01);
+    here.local_position -= world->tmprel;
+    impostor_begin_frame();
+    draw_sphere(world, half_pi);
+    ASSERT_EQ(whereami, -1);
+    ASSERT_EQ(view_mode, vm_spaceship);
+    velocity.z = 1;
+    draw_sphere(world, half_pi);
+    EXPECT_EQ(whereami, world->seqno);
+    EXPECT_EQ(view_mode, vm_horizon);
+    EXPECT_NEAR(here.distance_to(world->location), radius + viewer_eye_height, .001);
+}
+
+TEST_F(RenderingRegressionTest, FlightAcrossTwoWorldsInOneFrameLandsOnTheNearSideOfTheFirst)
+{
+    auto* sun = make_star();
+    auto* far = make_planet(sun, "Far");
+    auto* near = make_planet(sun, "Near");
+    far->volumetric_mean_radius = near->volumetric_mean_radius = 1000;
+    far->sidereal_rotational_period = near->sidereal_rotational_period = oneday;
+    far->location.local_position = Point(0, 0, 8000);
+    near->location.local_position = Point(0, 0, 3000);
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(here, CelestialLocation{});
+    set(velocity, Point(0, 0, 12000));
+    set(took_off_from, -1);
+    set(tookoff_countdown, 0);
+    set(selected, -1);
+    set(trackidx, -1);
+    set(viewer_eye_height, 2.0);
+    set(viewer_lat, 0.0);
+    set(viewer_lon, 0.0);
+    set(viewer_tz, 0);
+    set(viewer_locale, std::string());
+    set(npdummy.location, CelestialLocation{});
+    set(npaz, 0.0);
+    set(vplane_mode, vplane_local);
+    set(spin, 0.0);
+    set(show_localsys, true);
+    set(save_viewer_latlon, false);
+    set(viewchanged, false);
+    invalidate_frame_objects();
+    advance_viewer(1.0 / target_frame_rate);
+    ASSERT_EQ(whereami, near->seqno);
+    EXPECT_EQ(view_mode, vm_horizon);
+    EXPECT_NEAR(here.local_position.z, 1998, .001);
 }

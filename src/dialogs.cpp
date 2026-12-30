@@ -17,6 +17,8 @@
 #endif
 
 #include "dialogs.h"
+#include "classes/surfaceclimate.h"
+#include "classes/surfacenavigation.h"
 #include "classes/planetinference.h"
 #include "classes/planetobservations.h"
 #include "classes/alienorumid.h"
@@ -1020,6 +1022,26 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
 
     ImGui::Separator();
 
+    const auto show_pressure = [&](const AtmosphericSample& air)
+    {
+        const auto unit = pressure_display_unit(air.pressure_pa);
+        status.text({"pressure", "Pressure:"}, "%.6g %s", unit.from_base(air.pressure_pa), unit.symbol);
+        if (ImGui::IsItemHovered() && air.pressure_pa > 0)
+        {
+            ImGui::BeginTooltip();
+            ImGui::Text("Estimated air temperature %.1f K", air.temperature_k);
+            if (air.pressure_pa >= 611.657 && air.pressure_pa < water_critical_pressure_pa)
+                ImGui::Text("Pure water boils at %.1f K", surface_boiling_k(air.pressure_pa));
+            else ImGui::TextUnformatted(air.pressure_pa < 611.657
+                ? "Below the triple point of water" : "At or above the critical pressure of water");
+            ImGui::EndTooltip();
+        }
+    };
+    if (const auto air = departing_atmosphere())
+    {
+        status.text({"air_temperature", "Air temp.:"}, "%.1f K", air->temperature_k);
+        show_pressure(*air);
+    }
     if (whereami >= 0 && cels[whereami]->typeclass() != class_satellite)
     {
         ImGuiComboFlags cbovm_flags = 0;
@@ -1095,9 +1117,18 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
             sssg << std::fixed << std::setprecision(1) << kelvin << " K / "
                 << local_temperature_display(kelvin) << (use_imperial_units ? " F" : " C");
             status.text({"temperature", "Est. temp.:"}, "%s", sssg.str().c_str());
-            const double pressure = static_cast<Planet*>(cels[whereami])->get_surface_pressure();
-            const auto pressure_unit = pressure_display_unit(pressure);
-            status.text({"pressure", "Pressure:"}, "%.6g %s", pressure_unit.from_base(pressure), pressure_unit.symbol);
+            auto* world = static_cast<Planet*>(cels[whereami]);
+            if (!uses_gaseous_map(world->type))
+            {
+                const auto relief = surface_relief(*world, viewer_lat, viewer_lon);
+                const auto key = relief.water ? PanelKey{"depth", "Est. depth:"} : PanelKey{"elevation", "Est. elevation:"};
+                const double value = relief.water ? relief.depth : relief.elevation;
+                const auto unit = length_display_unit(value, metres);
+                if (relief.mapped) status.text(key, "%.*f %s", unit.base_per_unit == miles.base_per_unit ? 2 : 1,
+                    unit.from_base(value), unit.symbol);
+                else status.text(key, "Unknown");
+            }
+            show_pressure(world->observer_atmosphere(viewer_eye_height));
 
             CelestialObject *lcen = cels[whereami]->get_light_center();
             double lightalt = lcen ? lcen->Decl_as_radians(here)*fiftyseven : -90;

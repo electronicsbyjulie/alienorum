@@ -9,6 +9,13 @@
 
 namespace alienorum
 {
+    struct SurfaceRelief
+    {
+        double elevation = 0, depth = 0;
+        bool water = false, mapped = false;
+    };
+    SurfaceRelief surface_relief(Planet& world, double latitude, double longitude);
+
     class LocalSurfaceTile;
     class VegetationHabitat;
     double vegetation_cover_fraction(const RGB3& ground, const RGB3& foliage);

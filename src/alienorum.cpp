@@ -920,7 +920,7 @@ int main (int argc, char** argv)
             // Positioning updates
             vm = velocity.magnitude();
             vmfr = vm * target_frame_rate;
-            here.local_position += viewer_displacement(velocity, frame_dur);
+            advance_viewer(frame_dur);
             azimuth += spin;
 
             // Slow down to avoid zipping past tracked object

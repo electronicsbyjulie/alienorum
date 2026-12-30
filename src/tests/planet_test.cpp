@@ -6866,3 +6866,48 @@ TEST_F(PlanetClassificationEvidenceTest, ColdNitrogenAbsorptionRequiresAColumnAn
     world->mass = 2 * earth_mass;
     EXPECT_LT(temperature(150000), modeled);
 }
+
+TEST_F(PlanetAtmosphereTest, HydrostaticColumnMatchesTerrestrialPressureAndRespondsToEdits)
+{
+    auto* world = make_planet(make_star());
+    world->temperature = 288.15;
+    EXPECT_DOUBLE_EQ(world->atmosphere_at_height(5000).pressure_pa, 0);
+    EXPECT_EQ(world->atm, nullptr);
+    auto* air = world->ensure_atmosphere();
+    air->surface_pressure = 101325;
+    // Standard atmosphere checkpoints in Pa, allowing for the estimated lapse rate.
+    EXPECT_DOUBLE_EQ(world->atmosphere_at_height(0).pressure_pa, 101325);
+    EXPECT_NEAR(world->atmosphere_at_height(-1000).pressure_pa, 113930, 150);
+    EXPECT_NEAR(world->atmosphere_at_height(5000).pressure_pa, 54020, 250);
+    EXPECT_NEAR(world->atmosphere_at_height(10000).pressure_pa, 26436, 300);
+    EXPECT_NEAR(world->atmosphere_at_height(20000).pressure_pa, 5475, 150);
+    EXPECT_NEAR(world->atmosphere_at_height(5000).temperature_k, 255.65, .5);
+    const double reference = world->atmosphere_at_height(5000).pressure_pa;
+    air->surface_pressure /= 2;
+    EXPECT_NEAR(world->atmosphere_at_height(5000).pressure_pa, reference / 2, 40);
+    air->surface_pressure *= 2;
+    world->mass *= 2;
+    EXPECT_LT(world->atmosphere_at_height(5000).pressure_pa, 28000);
+    world->mass /= 2;
+    auto* gas = air->ensure_composition();
+    gas->H2_portion = 1;
+    EXPECT_GT(world->atmosphere_at_height(10000).pressure_pa, 92000);
+    gas->H2_portion = 0;
+    gas->CO2_portion = 1;
+    EXPECT_LT(world->atmosphere_at_height(10000).pressure_pa, 15000);
+    EXPECT_DOUBLE_EQ(air->surface_pressure, 101325);
+    EXPECT_DOUBLE_EQ(gas->CO2_portion, 1);
+}
+
+TEST_F(PlanetAtmosphereTest, LocalAirCanWarmInAnInversionWhilePressureDrops)
+{
+    auto* world = make_planet(make_star());
+    world->temperature = 288;
+    world->ensure_atmosphere()->surface_pressure = oneatm;
+    world->surface_air_gradient_k_m = -.05;
+    const auto air = world->atmosphere_at_height(5);
+    EXPECT_NEAR(air.temperature_k, 288.25, .001);
+    EXPECT_LT(air.pressure_pa, oneatm);
+    EXPECT_GT(air.pressure_pa, oneatm - 70);
+    EXPECT_LT(world->atmosphere_at_height(2000).temperature_k, 288);
+}
