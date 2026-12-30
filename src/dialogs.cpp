@@ -717,7 +717,6 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
     ImGui::SameLine();
     if (ImGui::Button("Find")) do_find();
 
-    status.text({"star_colors", "Color (Ctrl+J):"}, "%s", fancy_star_col ? "Pretty" : "Realistic");
     status.text({"zoom", "Zoom (*/):"}, "%.6f", zoom);
     status.text({"brightness", "Brghtns (B):"}, "%.6f", global_brightness);
 

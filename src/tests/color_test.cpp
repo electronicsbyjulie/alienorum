@@ -12,12 +12,6 @@
 using namespace alienorum;
 using json = nlohmann::json;
 
-class RealisticStarColorEnvironment : public ::testing::Environment
-{
-    void SetUp() override { fancy_star_col = false; }
-};
-static auto* realistic_star_color_environment = ::testing::AddGlobalTestEnvironment(new RealisticStarColorEnvironment());
-
 TEST(ColorTest, FalseColorAndFireRampsPackEightBitsPerChannel)
 {
     const auto pack = [](Color color)
@@ -46,12 +40,6 @@ TEST(ColorTest, FalseColorAndFireRampsPackEightBitsPerChannel)
 
 TEST(ColorTest, GlareUsesIndependentRedGreenIndex)
 {
-    struct Restore
-    {
-        bool saved = fancy_star_col;
-        ~Restore() { fancy_star_col = saved; }
-    } restore;
-    fancy_star_col = true;
     Star star;
     star.BV_color = .8;
     for (double vr : {0.0, .3, 1.2, -.2})
@@ -60,10 +48,12 @@ TEST(ColorTest, GlareUsesIndependentRedGreenIndex)
         const double offset = .15;
         Color expected = Color::color_from_magnitude_indices(2, star.BV_color + offset,
             (vr != 0 ? vr : star.BV_color) + offset);
-        Color stellar = Color::color_from_star(2, &star, star.BV_color + offset);
+        Color stellar = Color::color_from_star(2, &star, star.BV_color + offset, true);
+        const Color realistic = Color::color_from_star(2, &star, star.BV_color + offset, false);
         const Color fallback = Color::color_from_planet(2, &star, offset);
         EXPECT_NEAR(stellar.red / stellar.green, expected.red / expected.green, 1e-12);
-        EXPECT_NEAR(fallback.red / fallback.green, expected.red / expected.green, 1e-12);
+        EXPECT_NEAR(fallback.red / fallback.green, realistic.red / realistic.green, 1e-12);
+        EXPECT_NEAR(fallback.blue / fallback.green, realistic.blue / realistic.green, 1e-12);
         EXPECT_NEAR(stellar.blue / stellar.green, expected.blue / expected.green, 1e-12);
         EXPECT_NEAR(fallback.blue / fallback.green, expected.blue / expected.green, 1e-12);
         EXPECT_NEAR(stellar.luminance(), expected.luminance(), 1e-12);
@@ -859,33 +849,16 @@ TEST(StarColorModeTest, GreenWhiteDwarfReachesFullSpreadAndBrownDwarfStaysIdenti
     EXPECT_DOUBLE_EQ(brown_real.blue, brown_pretty.blue);
 }
 
-TEST(StarColorModeTest, TextureTintChangesModeWithoutRebuildingTheMap)
+TEST(StarColorModeTest, RealisticStellarTextureKeepsItsBakedColors)
 {
-    struct Restore
-    {
-        bool saved = fancy_star_col;
-        ~Restore() { fancy_star_col = saved; }
-    } restore;
     Star star;
     strcpy(star.spectral_type, "M4V");
     star.mass = .2*solar_mass;
     star.BV_color = 1.6;
-    const Color base = Color::color_from_star(0, &star, star.BV_color, false);
-    fancy_star_col = false;
     const Color neutral = Color::stellar_texture_tint(&star);
     EXPECT_DOUBLE_EQ(neutral.red, 1);
     EXPECT_DOUBLE_EQ(neutral.green, 1);
     EXPECT_DOUBLE_EQ(neutral.blue, 1);
-    fancy_star_col = true;
-    const Color tint = Color::stellar_texture_tint(&star);
-    Color baked = base;
-    baked.normalize(1);
-    baked.red *= tint.red; baked.green *= tint.green; baked.blue *= tint.blue;
-    Color expected = Color::color_from_star(0, &star, star.BV_color, true);
-    expected.normalize(1);
-    EXPECT_NEAR(baked.red, expected.red, 1e-12);
-    EXPECT_NEAR(baked.green, expected.green, 1e-12);
-    EXPECT_NEAR(baked.blue, expected.blue, 1e-12);
 }
 
 TEST(ColorTest, CompositedSkyLabelsMeetTheTextContrastThresholdOnBothBackgrounds)
@@ -921,4 +894,21 @@ TEST(ColorTest, CompositedSkyLabelsMeetTheTextContrastThresholdOnBothBackgrounds
         EXPECT_GE(worst, 4.5) << "white background " << white << ", input " << worst_input
             << ", packed foreground " << worst_output;
     }
+}
+
+TEST(StarColorModeTest, RealisticMiraTextureStillChangesColorWithPhase)
+{
+    Star star;
+    strcpy(star.spectral_type, "M5e");
+    star.variability_type = "M";
+    star.variability_period = 333.8 * oneday;
+    star.minmag = 3;
+    star.maxmag = 9;
+    star.apply_mira_pulsation(0);
+    star.apparent_magnitude = star.minmag;
+    const Color bright = Color::stellar_texture_tint(&star);
+    star.apply_mira_pulsation(.5);
+    star.apparent_magnitude = star.maxmag;
+    const Color faint = Color::stellar_texture_tint(&star);
+    EXPECT_GT(faint.red * bright.green, bright.red * faint.green);
 }

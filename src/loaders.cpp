@@ -1904,7 +1904,6 @@ void load_stuff()
         try { j.at( (std::string("Theme") + std::to_string(wkday)).c_str() ).get_to(viewer_theme); } catch(...) { ; }
         try { j.at("StarPoint").get_to(npointedstar); } catch(...) { ; }
         try { j.at("Gamma").get_to(viewer_gamma); global_gamma = viewer_gamma; } catch(...) { ; }
-        try { j.at("PrettyStarColors").get_to(fancy_star_col); } catch (...) { ; }
         const auto imperial = j.find("UseImperialUnits");
         if (imperial != j.end() && imperial->is_boolean()) imperial->get_to(use_imperial_units);
         try
@@ -2173,7 +2172,6 @@ bool save_user_json()
         j["Timezone"] = (int)(viewer_home_tz / 60);
         j["Theme"] = themes[themes_selected_idx];
         j["Gamma"] = global_gamma;
-        j["PrettyStarColors"] = fancy_star_col;
         j["UseImperialUnits"] = use_imperial_units;
         j["EyeHeight"] = viewer_eye_height * 100.0;
         j["ShowSkyWorldsOnPlanetfall"] = sky_worlds_on_planetfall;
@@ -2235,7 +2233,7 @@ namespace
         {"galaxy_labels", &label_galaxies}, {"galaxy_band", &show_galaxy_band},
         {"terrain", &show_terrain}, {"clouds", &show_clouds}, {"dynamic_ice", &dynamic_surface_ice},
         {"short_labels", &shortnames}, {"favorite_labels", &label_favestars},
-        {"actual_constellations", &draw_actual_conslines}, {"pretty_star_colors", &fancy_star_col},
+        {"actual_constellations", &draw_actual_conslines},
         {"white_background", &whtbkgd}, {"red_light", &redlight_mode}, {"earth_up", &satview_upsidedown},
         {"local_timestep", &local_tmstep}, {"tentative_exoplanets", &show_tentative_exoplanets},
         {"status_panel", &statuswnd}, {"info_panel", &objinfwnd}, {"system_explorer", &explorer},

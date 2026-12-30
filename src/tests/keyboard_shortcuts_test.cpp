@@ -199,7 +199,6 @@ TEST(KeyboardShortcutCompatibility, PreservesPublishedMenuLabelsAndKeys)
 "Open Scene…","Ctrl+Shift+O"
 "Orbits","Shift+O"
 "Populate Region...","Ctrl+P"
-"Pretty Star Colors","Ctrl+J"
 "Previous Theme","#"
 "RA/Dec Grid","G"
 "Realism Mode (no annotations)","!"

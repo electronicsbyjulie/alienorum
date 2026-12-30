@@ -254,15 +254,11 @@ Color Color::stellar_texture_tint(Star* star)
     if (!star) return Color(1, 1, 1);
     const bool mira = star->is_mira_variable() && star->mira_pulsation.is_object()
         && is_m_color_source(star);
-    if (!fancy_star_col && !mira) return Color(1, 1, 1);
-    Color reference = color_from_star(0, star, star->BV_color, false);
-    if (mira)
-    {
-        const Color linear = m_dwarf_linear_color(star->mira_pulsation.value("mean_temperature_K", star->temperature));
-        reference = Color(pow(wd_srgb_encode(linear.red), default_gamma),
-            pow(wd_srgb_encode(linear.green), default_gamma), pow(wd_srgb_encode(linear.blue), default_gamma));
-    }
-    Color desired = color_from_star(0, star, star->BV_color, fancy_star_col);
+    if (!mira) return Color(1, 1, 1);
+    const Color linear = m_dwarf_linear_color(star->mira_pulsation.value("mean_temperature_K", star->temperature));
+    Color reference(pow(wd_srgb_encode(linear.red), default_gamma),
+        pow(wd_srgb_encode(linear.green), default_gamma), pow(wd_srgb_encode(linear.blue), default_gamma));
+    Color desired = color_from_star(0, star, star->BV_color);
     reference.normalize(1); desired.normalize(1);
     return Color(desired.red/std::max(reference.red, 1e-9),
         desired.green/std::max(reference.green, 1e-9), desired.blue/std::max(reference.blue, 1e-9));

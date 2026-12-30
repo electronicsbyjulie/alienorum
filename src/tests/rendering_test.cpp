@@ -392,7 +392,6 @@ class RenderingRegressionTest : public UniverseFixture
         UniverseFixture::SetUp();
         // Reference images compare fixed instants; dedicated phase tests advance ice explicitly.
         set(dynamic_surface_ice, false);
-        set(fancy_star_col, false);
         if (!graphics)
         {
             GTEST_SKIP() << "An OpenGL display is unavailable; run with xvfb-run.";
@@ -3218,13 +3217,13 @@ TEST_F(RenderingRegressionTest, RingLightingTintsBothTexturesAndFallbackPixels)
 
 TEST_F(RenderingRegressionTest, HorizonGroundAndSceneryFollowTheOrbitalLightCenter)
 {
-    set(fancy_star_col, true);
     Planet* world = surface(true);
     world->ensure_atmosphere()->surface_pressure = 0;
     auto* host = static_cast<Star*>(world->get_light_center());
     const auto paint = [&](double index)
     {
         host->BV_color = index;
+        host->temperature = index < 0 ? 12000 : 3000;
         freeze_surface_time();
         return scenery();
     };
@@ -3235,6 +3234,7 @@ TEST_F(RenderingRegressionTest, HorizonGroundAndSceneryFollowTheOrbitalLightCent
     for (size_t index = 0; index < cool.size(); ++index) changes += cool[index].col != warm[index].col;
     EXPECT_GT(changes, 100);
     static_cast<Star*>(mycenobj)->BV_color = -2;
+    mycenobj->temperature = 12000;
     const auto unchanged = paint(2);
     ASSERT_EQ(warm.size(), unchanged.size());
     for (size_t index = 0; index < warm.size(); ++index) EXPECT_EQ(warm[index].col, unchanged[index].col);
@@ -3243,7 +3243,6 @@ TEST_F(RenderingRegressionTest, HorizonGroundAndSceneryFollowTheOrbitalLightCent
 TEST_F(RenderingRegressionTest, SkyMapCpuRingsFollowHostColor)
 {
     extern double sphresolution;
-    set(fancy_star_col, true);
     Star* source = make_star("Ring light");
     source->location.local_position = source->tmprel = Point(1e11, 1e11, -1e11);
     Planet* world = make_planet(source);
@@ -3265,6 +3264,7 @@ TEST_F(RenderingRegressionTest, SkyMapCpuRingsFollowHostColor)
     const auto paint = [&](double index)
     {
         source->BV_color = index;
+        source->temperature = index < 0 ? 12000 : 3000;
         draw_sphere(world, .1);
         std::array<unsigned long, 3> channels{};
         int vertices = 0;
@@ -3290,7 +3290,6 @@ TEST_F(RenderingRegressionTest, SkyMapCpuRingsFollowHostColor)
 
 TEST_F(RenderingRegressionTest, HorizonSkyFollowsHostColorInsteadOfSystemPrimary)
 {
-    set(fancy_star_col, true);
     set(sky_mag_shift, sky_mag_shift);
     Planet* world = surface();
     world->ensure_atmosphere()->surface_pressure = oneatm;
@@ -3298,6 +3297,7 @@ TEST_F(RenderingRegressionTest, HorizonSkyFollowsHostColorInsteadOfSystemPrimary
     const auto paint = [&](double index)
     {
         host->BV_color = index;
+        host->temperature = index < 0 ? 12000 : 3000;
         draw_sky_gradient();
         auto pixels = render();
         ImGui::NewFrame();
@@ -3307,12 +3307,12 @@ TEST_F(RenderingRegressionTest, HorizonSkyFollowsHostColorInsteadOfSystemPrimary
     const auto warm = paint(2);
     EXPECT_GT(image_difference(cool, warm), 100);
     static_cast<Star*>(mycenobj)->BV_color = -2;
+    mycenobj->temperature = 12000;
     EXPECT_EQ(paint(2), warm);
 }
 
 TEST_F(RenderingRegressionTest, HorizonCloudsFollowHostSpectrumAcrossColorEdits)
 {
-    set(fancy_star_col, true);
     Planet* world = surface();
     world->ensure_atmosphere()->surface_pressure = oneatm;
     world->cloud_map = new UniformCloudTestMap(255);
@@ -3324,6 +3324,7 @@ TEST_F(RenderingRegressionTest, HorizonCloudsFollowHostSpectrumAcrossColorEdits)
     const auto paint = [&](double index)
     {
         host->BV_color = index;
+        host->temperature = index < 0 ? 12000 : 3000;
         EXPECT_TRUE(draw_cloudy_sky());
         auto pixels = render();
         ImGui::NewFrame();
@@ -6578,9 +6579,13 @@ TEST_F(RenderingRegressionTest, HotDryGroundKeepsSingleGpuHazeTile)
 TEST_F(RenderingRegressionTest, MountainsSampleDifferentBiomesAlongTheirDepthAboveTheSeaHorizon)
 {
     Planet *world = surface(true);
-    set(fancy_star_col, true);
     set(bv_correction, 0.0);
     auto* source = static_cast<Star*>(world->get_light_center());
+    // Keep both map stripes at their exact RGB values under neutral illumination.
+    strcpy(source->spectral_type, "DA");
+    source->wd_color_valid = true;
+    source->wd_color_source = "Neutral test light";
+    source->wd_color_red = source->wd_color_green = source->wd_color_blue = 255;
     source->BV_color = source->VR_color = 0;
     delete world->surf_map;
     world->surf_map = new MountainBandsTestMap();
@@ -13122,7 +13127,7 @@ TEST_F(RenderingRegressionTest, StatusPanelShowsTheNamedDevDialAndItsCurrentValu
     };
 
     const auto hidden = capture_status();
-    EXPECT_FALSE(fields.value("star_colors").empty()) << hidden;
+    EXPECT_TRUE(fields.value("star_colors").empty()) << hidden;
     EXPECT_EQ(dial_value(), std::nullopt) << hidden;
     show_dev_dial = true;
     const auto shown = capture_status();
@@ -14020,19 +14025,54 @@ TEST_F(RenderingRegressionTest, GroundDetailFrameCostAt720p)
 }
 #endif
 
-TEST_F(RenderingRegressionTest, PrettyStarColorsShortcutTogglesTheSharedSetting)
+TEST_F(RenderingRegressionTest, PrettyStarColorsApplyOnlyToPointsOutsideTheObserversSystem)
 {
-    surface();
-    set(editing, false);
-    set(fancy_star_col, false);
-    process_key_cmd_ctrl_char('j');
-    EXPECT_TRUE(fancy_star_col);
-    EXPECT_TRUE(viewchanged);
-    process_key_cmd_ctrl_char('j');
-    EXPECT_FALSE(fancy_star_col);
+    auto* primary = make_star("Primary");
+    auto* star = make_star("Companion");
+    auto* remote = make_star("Remote");
+    star->cenobj = primary;
+    star->drawnx = dispcx;
+    star->drawny = dispcy;
+    double magnitudes[3] = {5, 2};
+    double angles[3] = {};
+    double bloom[3] = {};
+    bool discs[3] = {};
+    set(vmag_cache, static_cast<double*>(magnitudes));
+    set(angular_radius, static_cast<double*>(angles));
+    set(bloomrad_cache, static_cast<double*>(bloom));
+    set(discinstead, static_cast<bool*>(discs));
+    set(show_localsys, true);
+    set(show_labels, false);
+    set(lbl_localsys, false);
+    set(selected, -1);
+    set(global_brightness, 1.0);
+    set(sky_mag_shift, 0.0);
+    set(mycenobj, static_cast<CelestialObject*>(primary));
+    const auto paint = [&](Star* observer, double bv)
+    {
+        mycenobj = observer;
+        star->BV_color = bv;
+        EXPECT_TRUE(draw_single_object(star->seqno));
+        auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+    // At fixed temperature only the pretty palette follows the photometric index.
+    const auto local = paint(primary, -.3);
+    EXPECT_EQ(local, paint(primary, 1.6));
+    const auto distant = paint(remote, -.3);
+    EXPECT_EQ(distant, paint(nullptr, -.3));
+    EXPECT_GT(image_difference(distant, paint(remote, 1.6)), 0);
+    EXPECT_GT(image_difference(distant, local), 0);
+    EXPECT_EQ(local, paint(primary, -.3));
+    view_mode = vm_skymap;
+    angles[star->seqno] = 2 * _pi / dispcx;
+    const auto disc = paint(primary, -.3);
+    EXPECT_EQ(disc, paint(remote, 1.6));
+    EXPECT_GT(image_difference(disc, local), 0);
 }
 
-TEST_F(RenderingRegressionTest, PrettyStarColorsUpdateExistingCpuAndGpuDiscsWithoutRegeneration)
+TEST_F(RenderingRegressionTest, PrettyStarColorsLeaveCpuAndGpuDiscsRealistic)
 {
     Star* star = make_star("Palette test star", .2*solar_mass);
     strcpy(star->spectral_type, "M4V");
@@ -14052,20 +14092,20 @@ TEST_F(RenderingRegressionTest, PrettyStarColorsUpdateExistingCpuAndGpuDiscsWith
     set(myeq, 0.0);
     system_bloom.assign(2, 20);
     set(bloomrad_cache, system_bloom.data());
+    set(mycenobj, static_cast<CelestialObject*>(star));
     for (auto mode : {vm_spaceship, vm_skymap})
     {
         set(view_mode, mode);
-        fancy_star_col = false;
+        mycenobj = star;
         draw_sphere(star, _pi/6);
         const auto realistic = render();
         ImGui::NewFrame();
-        fancy_star_col = true;
+        mycenobj = nullptr;
         draw_sphere(star, _pi/6);
-        const auto pretty = render();
-        EXPECT_GT(image_difference(realistic, pretty), 0);
+        EXPECT_EQ(render(), realistic);
         EXPECT_EQ(star->surf_map->gen, generation);
         ImGui::NewFrame();
-        fancy_star_col = false;
+        mycenobj = star;
         draw_sphere(star, _pi/6);
         EXPECT_EQ(render(), realistic);
         ImGui::NewFrame();
@@ -14366,6 +14406,9 @@ TEST_F(RenderingRegressionTest, BrightObjectPhotometryAuditMeasuresDotsDiscsAndG
          {"TX Piscium", 5.10, 2.70}})
         cases.push_back({std::string(name) + " from Earth", magnitude, 0, bv, make_star(name)});
 
+    for (const auto& entry : cases)
+        if (entry.object->typeclass() == class_star) entry.object->cenobj = entry.object;
+
     const int width = 1280, height = 960;
     const auto gen_framebuffers = reinterpret_cast<PFNGLGENFRAMEBUFFERSPROC>(SDL_GL_GetProcAddress("glGenFramebuffers"));
     const auto bind_framebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(SDL_GL_GetProcAddress("glBindFramebuffer"));
@@ -14434,13 +14477,13 @@ TEST_F(RenderingRegressionTest, BrightObjectPhotometryAuditMeasuresDotsDiscsAndG
         const double srgb = i / 255.0;
         linear[i] = srgb <= .04045 ? srgb / 12.92 : std::pow((srgb + .055) / 1.055, 2.4);
     }
-    for (const bool pretty : {false, true})
+    for (const bool local : {false, true})
     {
-        fancy_star_col = pretty;
         for (const auto& entry : cases)
         {
             ImGui::NewFrame();
             auto* object = entry.object;
+            mycenobj = local ? object->cenobj : nullptr;
             const int index = object->seqno;
             object->drawnx = dispcx;
             object->drawny = dispcy;
@@ -14460,7 +14503,7 @@ TEST_F(RenderingRegressionTest, BrightObjectPhotometryAuditMeasuresDotsDiscsAndG
                 painted += pixels[i] || pixels[i + 1] || pixels[i + 2];
                 luminance += .2126 * linear[pixels[i]] + .7152 * linear[pixels[i + 1]] + .0722 * linear[pixels[i + 2]];
             }
-            std::cout << "PHOTOMETRY " << (pretty ? "pretty" : "realistic") << ", " << entry.name << ", "
+            std::cout << "PHOTOMETRY " << (local ? "local" : "remote") << ", " << entry.name << ", "
                 << entry.magnitude << ", " << entry.angle * zoom * dispcx << ", " << flare << ", "
                 << painted << ", " << luminance << '\n';
             EXPECT_LE(flare, max_flare) << entry.name;

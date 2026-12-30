@@ -3968,7 +3968,8 @@ static bool paint_single_object(int i, const BrighterLabelNeighbors* label_neigh
         if (view_mode == vm_model) appmag = fmin(3, appmag-5);
 
         Color col = cls == class_star
-            ? Color::color_from_star(appmag, (Star*)cels[i], cels[i]->BV_color + atm_yellowing)
+            ? Color::color_from_star(appmag, (Star*)cels[i], cels[i]->BV_color + atm_yellowing,
+                !mycenobj || !obj_is_localsys)
             : Color::color_from_planet(appmag, cels[i], planet_bv_correction + atm_yellowing);
 
         // Adjust for mesopic and scotopic color perception, e.g. dim red stars tend to look grayish.
@@ -6157,7 +6158,7 @@ struct GlintSource
 
 static Color water_light_color(CelestialObject* object)
 {
-    using Key = std::tuple<int, double, double, double, double, double, double, bool>;
+    using Key = std::tuple<int, double, double, double, double, double, double>;
     struct Entry
     {
         Key key;
@@ -6172,7 +6173,7 @@ static Color water_light_color(CelestialObject* object)
     if (cache)
     {
         key = {cls, object->BV_color, global_brightness, bv_correction, planet_bv_correction,
-            object->temperature, object->VR_color, fancy_star_col};
+            object->temperature, object->VR_color};
         const auto found = colors.find(object);
         if (found != colors.end() && found->second.key == key) return found->second.color;
     }
