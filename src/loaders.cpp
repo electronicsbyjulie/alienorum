@@ -1,3 +1,4 @@
+#include "debris_disks.h"
 #include "classes/browncatalog.h"
 #include "catalog_lock_trace.h"
 #include "performance_options.h"
@@ -2231,6 +2232,7 @@ namespace
         {"labels", &show_labels}, {"orbits", &show_orbits}, {"local_labels", &lbl_localsys},
         {"satellites", &show_sats}, {"axes", &show_axes}, {"local_system", &show_localsys},
         {"galaxy_labels", &label_galaxies}, {"galaxy_band", &show_galaxy_band},
+        {"debris_disks", &show_debris_disks},
         {"terrain", &show_terrain}, {"clouds", &show_clouds}, {"dynamic_ice", &dynamic_surface_ice},
         {"short_labels", &shortnames}, {"favorite_labels", &label_favestars},
         {"actual_constellations", &draw_actual_conslines},
@@ -2428,7 +2430,13 @@ bool open_scene(const std::string& path, std::string& error)
         std::array<bool, std::size(scene_flags)> flags;
         std::array<double, std::size(scene_values)> values;
         for (size_t i = 0; i < flags.size(); ++i)
-            flags[i] = document.at("visibility").at(scene_flags[i].first).get<bool>();
+        {
+            const auto& visibility = document.at("visibility");
+            // Scenes saved before the disk toggle always displayed the dust.
+            flags[i] = scene_flags[i].second == &show_debris_disks
+                ? visibility.value(scene_flags[i].first, true)
+                : visibility.at(scene_flags[i].first).get<bool>();
+        }
         for (size_t i = 0; i < values.size(); ++i)
             values[i] = scene_number(document.at("view").at(scene_values[i].first));
         if (document.at("view").at("zoom").get<double>() <= 0

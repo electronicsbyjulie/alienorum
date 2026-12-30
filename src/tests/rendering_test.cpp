@@ -17414,3 +17414,213 @@ TEST_F(RenderingRegressionTest, DebrisBeltProjectsWithAnEmptyCenterAndFiniteWidt
     }
     EXPECT_GT(lit, 100);
 }
+
+TEST_F(RenderingRegressionTest, NearbyDustIncludesResolvedAndInfraredSurveys)
+{
+    auto* star = make_star();
+    set(here, CelestialLocation{});
+    star->location = here;
+    star->right_ascension = star->declination = 0;
+    for (unsigned hd : {10700u, 20794u, 69830u, 102647u, 115617u, 142527u, 39060u})
+    {
+        SCOPED_TRACE(hd);
+        star->HD = hd;
+        star->has_disk = true;
+        star->disk_heliocen_inclination = half_pi;
+        star->disk_heliocen_node = half_pi;
+        invalidate_frame_objects();
+        ASSERT_TRUE(debris_belt(*star));
+        draw_debris_disks();
+        auto pixels = render();
+        ImGui::NewFrame();
+        int peak = 0, levels = 0;
+        for (int y = 0; y < render_height; ++y)
+        {
+            int red = pixels[4*(y*render_width + render_width/2)];
+            if (red > peak) ++levels;
+            peak = std::max(peak, red);
+        }
+        EXPECT_GT(peak, 0);
+        if (hd == 39060)
+        {
+            EXPECT_GT(levels, 6);
+            EXPECT_LT(peak, 120);
+        }
+    }
+    star->HD = 0;
+    star->HIP = 1368;
+    EXPECT_TRUE(debris_belt(*star));
+    star->HIP = 0;
+    EXPECT_FALSE(debris_belt(*star));
+    star->disk_inner_edge_sma = 20 * AU;
+    EXPECT_TRUE(debris_belt(*star));
+}
+
+TEST_F(RenderingRegressionTest, ZodiacalSkyBrightensAlongEclipticAndAtOpposition)
+{
+    auto* sun = make_star("Sun");
+    set(here, CelestialLocation{});
+    set(here.equatorial_plane, ICRF_to_ecliptic);
+    set(view_mode, vm_horizon);
+    set(sky_mag_shift, 0.0);
+    invalidate_frame_objects();
+    auto brightness = [&](double angle, double latitude)
+    {
+        sun->location = here;
+        sun->location.local_position = rotate3D(Point(0,0,-AU), center,
+            ICRF_to_ecliptic.v, -ICRF_to_ecliptic.a);
+        set(azimuth, angle * fiftyseventh);
+        set(altitude, latitude * fiftyseventh);
+        draw_debris_disks();
+        auto pixels = render();
+        ImGui::NewFrame();
+        return pixels[4*((render_height/2)*render_width + render_width/2)];
+    };
+    EXPECT_GT(brightness(0, 0), brightness(30, 0));
+    EXPECT_GT(brightness(90, 0), brightness(90, 60));
+    EXPECT_GT(brightness(150, 0), brightness(90, 0));
+    set(sky_mag_shift, -10.0);
+    EXPECT_EQ(brightness(150, 0), 0);
+}
+
+TEST_F(RenderingRegressionTest, EridaniDustRespondsToBrightnessKeysAcrossTheLocalEquator)
+{
+    auto* star = make_star("82 Eridani");
+    make_planet(star);
+    star->HD = 20794;
+    star->HIP = 15510;
+    star->absolute_magnitude = 5.35;
+    star->temperature = 5400;
+    star->BV_color = .71;
+    star->right_ascension = .872352;
+    star->declination = -.751708;
+    star->has_disk = true;
+    star->disk_heliocen_inclination = 50*fiftyseventh;
+    star->disk_heliocen_node = 4*fiftyseventh;
+    star->disk_inner_edge_sma = 3.7e12;
+    set(here, CelestialLocation{});
+    star->location = here;
+    set(here.equatorial_plane, system_plane_from_incl_and_node(50*fiftyseventh, 4*fiftyseventh,
+        Point::from_ra_dec(star->right_ascension, star->declination, 1, 0)));
+    invalidate_frame_objects();
+    set(global_brightness, default_brightness);
+    set(viewchanged, viewchanged);
+    auto contrast = [&]()
+    {
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0), ImVec2(192,108), IM_COL32(8,8,8,255));
+        draw_debris_disks();
+        auto pixels = render();
+        ImGui::NewFrame();
+        int total = 0;
+        for (int x : {24, 96, 168})
+        {
+            auto red = [&](int y) { return int(pixels[4*(render_width*y+x)]); };
+            EXPECT_EQ(red(10), 8);
+            total += red(54)-red(10);
+        }
+        return total;
+    };
+    const int normal = contrast();
+    EXPECT_GT(normal, 0);
+    for (int i = 0; i < 24; ++i) process_key_cmd_char('b');
+    const int brighter = contrast();
+    EXPECT_GT(brighter, 2*normal);
+    for (int i = 0; i < 32; ++i) process_key_cmd_char('B');
+    EXPECT_LT(contrast(), normal);
+}
+
+TEST_F(RenderingRegressionTest, ControlJHidesAndRestoresBothKindsOfDust)
+{
+    auto* sun = make_star("Sun");
+    auto* star = make_star("82 Eridani");
+    star->HD = 20794;
+    star->right_ascension = star->declination = 0;
+    set(here, CelestialLocation{});
+    set(show_debris_disks, true);
+    set(viewchanged, viewchanged);
+    set(global_brightness, 3.0);
+    for (auto* host : {sun, star})
+    {
+        sun->location = star->location = here;
+        (host == sun ? star : sun)->location.local_position.z = light_year;
+        host->location.local_position.z = -AU;
+        invalidate_frame_objects();
+        auto dust = [&]()
+        {
+            draw_debris_disks();
+            auto pixels = render();
+            ImGui::NewFrame();
+            int total = 0;
+            for (size_t i = 0; i < pixels.size(); i += 4) total += pixels[i];
+            return total;
+        };
+        int original = dust();
+        EXPECT_GT(original, 0);
+        process_key_cmd_ctrl_char('j');
+        EXPECT_EQ(dust(), 0);
+        process_key_cmd_ctrl_char('j');
+        EXPECT_EQ(dust(), original);
+    }
+}
+
+TEST_F(RenderingRegressionTest, ControlJSceneRestoresHiddenDustAndAcceptsOlderScenes)
+{
+    auto* sun = make_star("Sun");
+    auto* world = make_planet(sun);
+    world->sidereal_rotational_period = oneday;
+    std::vector<double> magnitudes(ncelobjs), sizes(ncelobjs), bloom(ncelobjs);
+    set(vmag_cache, magnitudes.data());
+    set(angular_radius, sizes.data());
+    set(bloomrad_cache, bloom.data());
+    set(mycenobj, static_cast<CelestialObject*>(sun));
+    set(whereami, world->seqno);
+    set(view_mode, vm_horizon);
+    set(vplane_mode, vplane_local);
+    set(selected, -1);
+    set(trackidx, -1);
+    set(JDnow, 2460419.25);
+    set(simnow, (JDnow - J2000) * oneday + J2000_TIME_T);
+    set(show_debris_disks, false);
+    const auto path = std::filesystem::temp_directory_path()
+        / ("alienorum-dust-" + std::to_string(micronow()) + ".scene");
+    std::string error;
+    ASSERT_TRUE(save_scene(path.string(), error)) << error;
+    show_debris_disks = true;
+    EXPECT_TRUE(open_scene(path.string(), error)) << error;
+    EXPECT_FALSE(show_debris_disks);
+    auto document = nlohmann::json::parse(std::ifstream(path));
+    EXPECT_EQ(document["visibility"].erase("debris_disks"), 1u);
+    std::ofstream(path) << document.dump();
+    EXPECT_TRUE(open_scene(path.string(), error)) << error;
+    EXPECT_TRUE(show_debris_disks);
+    std::filesystem::remove(path);
+}
+
+TEST_F(RenderingRegressionTest, DebrisCatalogRetainsLimitsMissingFieldsAndAlternateIdentifiers)
+{
+    auto* star = make_star();
+    star->HD = 105;
+    const auto* belt = debris_belt(*star);
+    ASSERT_NE(belt, nullptr);
+    EXPECT_TRUE(belt->widthLimit);
+    EXPECT_TRUE(belt->aspectLimit);
+    EXPECT_DOUBLE_EQ(belt->widthAU, 30);
+    EXPECT_DOUBLE_EQ(belt->aspect, .2);
+    star->HD = 16743;
+    ASSERT_TRUE(debris_belt(*star));
+    EXPECT_EQ(debris_belt(*star)->inclinationLimit, 1);
+    star->HD = 20794;
+    belt = debris_belt(*star);
+    ASSERT_NE(belt, nullptr);
+    EXPECT_TRUE(std::isnan(belt->aspect));
+    EXPECT_DOUBLE_EQ(belt->dustFraction, 1.6e-6);
+    star->HD = 0;
+    star->HIP = 15510;
+    EXPECT_EQ(debris_belt(*star), belt);
+    star->HIP = 0;
+    star->catalog_aliases.emplace_back("Fomalhaut C");
+    ASSERT_TRUE(debris_belt(*star));
+    EXPECT_DOUBLE_EQ(debris_belt(*star)->radiusAU, 26.4);
+    star->catalog_aliases.clear();
+    EXPECT_FALSE(debris_belt(*star));
+}

@@ -1,5 +1,5 @@
 // Set to 1 for 16 midpoint samples at half resolution on each axis.
-// At 0 use the full-resolution column length of an equivalent uniform belt.
+// At 0 use full-resolution three-point Gaussian quadrature per intersected side.
 #ifndef DEBRIS_16_SAMPLES
 #define DEBRIS_16_SAMPLES 0
 #endif
@@ -37,14 +37,55 @@ float scatter(float t)
     float d2 = max(dot(p,p), .01);
     float phase = 1.1225 + .7*dot(p,ray)*inversesqrt(d2);
     float flux = .8775 / (d2*phase*sqrt(phase));
-#ifdef SAMPLED
     float z = dot(p,pole);
     // REASONS Eq. 1. Scale height grows with cylindrical radius at fixed H/r.
     float r = max(.1,length(p-z*pole));
     vec2 u = vec2((r-1.0)/sigma, z/(h*r));
-    flux *= exp(-.5*dot(u,u))/r;
-#endif
+    // Taper the tails before the geometric clipping boundaries. A broad
+    // millimetre fit cannot be extrapolated all the way to the photosphere.
+    float taper = smoothstep(.10,.35,r) * (1.0-smoothstep(2.5,3.0,max(abs(u.x),abs(u.y))));
+    flux *= exp(-.5*dot(u,u))*taper/r;
     return flux;
+}
+
+#ifndef SAMPLED
+float integrate(float start, float span)
+{
+    if (span <= 0.0) return 0.0;
+    float mid = start + span*.5;
+    float delta = span*.387298335;
+    return span*(5.0*(scatter(mid-delta)+scatter(mid+delta))+8.0*scatter(mid))/18.0;
+}
+#endif
+
+// Smooth approximation to STScI TIR CRDS 2015-01 Table 1 at 1 au.
+// Each vector gives V magnitudes at ecliptic latitudes 0, 15, 30 and 60.
+// The antisolar rise is the gegenschein. Away from Earth's orbit the
+// distance and height attenuation are estimates for the inner dust cloud.
+float zodiacal(vec3 sun)
+{
+    float distanceAU = max(.1,length(sun));
+    float z = dot(sun,pole);
+    vec3 flatSun = sun-z*pole;
+    float b = dot(ray,pole);
+    vec3 flatRay = ray-b*pole;
+    float cosine = dot(flatRay,flatSun)/max(1.e-6,length(flatRay)*length(flatSun));
+    float angle = degrees(acos(clamp(cosine,-1.0,1.0)));
+    float lat = degrees(asin(min(1.0,abs(b))));
+    vec4 m = vec4(17.79,19.78,21.15,22.54);
+    m = mix(m,vec4(19.46,20.63,21.54,22.66),clamp((angle-15.0)/15.0,0.0,1.0));
+    m = mix(m,vec4(20.55,21.34,21.95,22.78),clamp((angle-30.0)/15.0,0.0,1.0));
+    m = mix(m,vec4(21.18,21.79,22.29,22.91),clamp((angle-45.0)/15.0,0.0,1.0));
+    m = mix(m,vec4(21.9155,22.24,22.65,23.12),clamp((angle-60.0)/30.0,0.0,1.0));
+    m = mix(m,vec4(22.26,22.48,22.82,23.23),clamp((angle-90.0)/30.0,0.0,1.0));
+    m = mix(m,vec4(22.32,22.52,22.78,23.20),clamp((angle-120.0)/30.0,0.0,1.0));
+    m = mix(m,vec4(22.04,22.32,22.63,23.15),smoothstep(150.0,180.0,angle));
+    float mag = mix(m.x,m.y,clamp(lat/15.0,0.0,1.0));
+    mag = mix(mag,m.z,clamp((lat-15.0)/15.0,0.0,1.0));
+    mag = mix(mag,m.w,clamp((lat-30.0)/30.0,0.0,1.0));
+    mag = mix(mag,23.23,clamp((lat-60.0)/30.0,0.0,1.0));
+    return pow(10.0,.4*(21.9155-mag))*exp(-5.0*abs(z)/distanceAU)
+        * (1.0-smoothstep(5.0,20.0,distanceAU))/pow(distanceAU,2.3);
 }
 
 float column()
@@ -55,19 +96,12 @@ float column()
     h = belt[1].w;
     vec2 xy = mix(belt[3].xy, belt[3].zw, uv);
     ray = normalize(vec3(xy.x, xy.y*belt[2].w, focal));
+    if (h == 0.0) return zodiacal(c);
     closest = cross(ray, cross(ray,c));
-#ifdef SAMPLED
     const float extent = 3.0;
-#else
-    // Same integrated mass as a unit-peak Gaussian along each axis.
-    const float extent = 1.253314;
-#endif
     float outerR = 1.0 + extent*sigma;
     float innerR = max(.10, 1.0 - extent*sigma);
-    float height = extent*h;
-#ifdef SAMPLED
-    height *= outerR;
-#endif
+    float height = extent*h*outerR;
     float limit = length(vec2(outerR,height));
     float lo = max(-limit,-dot(c,ray)), hi = limit;
     float z = dot(closest,pole), dz = dot(ray,pole);
@@ -115,7 +149,7 @@ float column()
     }
     return sum*len/16.0;
 #else
-    return front*scatter(lo+.5*front) + back*scatter(hi-.5*back);
+    return integrate(lo,front) + integrate(hi-back,back);
 #endif
 }
 
@@ -128,8 +162,12 @@ void main()
         return;
     }
 #endif
-    float density = column() / (2.506628*belt[1].w);
-    color = vec4(1.0-exp(-belt[2].rgb*density),0.0);
+    float density = column();
+    if (belt[1].w > 0.0) density /= 2.506628*belt[1].w;
+    // One common display response for zodiacal light and extrasolar dust.
+    vec3 light = belt[2].rgb*density;
+    // A soft toe keeps low-contrast dust above 8-bit quantization.
+    color = vec4(.065*log(vec3(1.0)+light)+.025*sqrt(light/(1.0+light)),0.0);
 }
 )GLSL";
 

@@ -12215,52 +12215,9 @@ bool draw_cloudy_sky()
     return false;
 }
 
-#include "debris_catalog.inc"
-
-const DebrisBelt* alienorum::debris_belt(Star& star)
-{
-    static const auto byHD = []
-    {
-        std::unordered_map<unsigned, const DebrisBelt*> index;
-        for (const auto& belt : debris_catalog) if (belt.hd) index.emplace(belt.hd, &belt);
-        return index;
-    }();
-    static const auto byName = []
-    {
-        std::unordered_map<std::string, const DebrisBelt*> index;
-        for (const auto& belt : debris_catalog) index.emplace(belt.id, &belt);
-        index.emplace("Gliese14", index.at("GJ14"));
-        index.emplace("Gl14", index.at("GJ14"));
-        index.emplace("FomalhautC", index.at("HD216956C"));
-        index.emplace("LP876-10", index.at("HD216956C"));
-        return index;
-    }();
-    if (star.multisys && star.get_component() == 'C')
-    {
-        auto* primary = star.multisys->get_member('A');
-        if (star.HD == 216956 || (primary && primary->HD == 216956)) return byName.at("HD216956C");
-    }
-    if (star.HD)
-    {
-        auto it = byHD.find(star.HD);
-        if (it != byHD.end()) return it->second;
-    }
-    auto match = [](const char* name) -> const DebrisBelt*
-    {
-        if (!name || !*name || !strchr("GTHFL", *name)) return nullptr;
-        std::string key;
-        for (; *name; ++name) if (*name != ' ') key += *name;
-        auto it = byName.find(key);
-        return it == byName.end() ? nullptr : it->second;
-    };
-    if (auto* belt = match(star.Gliese)) return belt;
-    if (auto* belt = match(star.name)) return belt;
-    for (const auto& alias : star.catalog_aliases) if (auto* belt = match(alias.c_str())) return belt;
-    return nullptr;
-}
-
 void draw_debris_disks()
 {
+    if (!show_debris_disks) return;
     if (view_mode != vm_spaceship && view_mode != vm_horizon) return;
     const double exposure = view_mode == vm_horizon ? pow(magnbase, sky_mag_shift) : 1.;
     if (exposure < .001 || !(zoom > 0 && dispcx > 0 && dispcy > 0)) return;
@@ -12275,17 +12232,21 @@ void draw_debris_disks()
         if (star->deleted) continue;
         auto relative = star->location - here;
         Point offset(relative);
-        const double radius = AU * belt->radiusAU;
+        const bool solar = belt == &zodiacal_cloud;
+        const double radius = belt == &inferred_belt ? star->disk_inner_edge_sma / (1 - .727/2)
+            : AU * belt->radiusAU;
+        if (solar && offset.magnitude() > 20 * AU) continue;
         if (offset.magnitude() > 2 * dispcx * zoom * radius) continue;
         const Point c = camera(offset * (1 / radius));
         // Median resolved FWHM/R and H/R from the sample for censored or absent values.
         double width = belt->widthAU / belt->radiusAU;
+        if (!std::isfinite(width)) width = .727;
         if (belt->widthLimit) width = std::min(width, .727);
         double h = belt->aspect;
         if (!std::isfinite(h)) h = .073;
         if (belt->aspectLimit) h = std::min(h, .073);
         const double s = width / 2.355;
-        const double bound = (1 + 3*s) * std::hypot(1., 3*h);
+        const double bound = solar ? 21 : (1 + 3*s) * std::hypot(1., 3*h);
         if (c.z <= -bound) continue;
         // Conservative projection of a bounding sphere, including off-axis views.
         auto bounds = [&](double x, double scale)
@@ -12313,12 +12274,23 @@ void draw_debris_disks()
         }
         const auto plane = system_plane_from_incl_and_node(inc, pa,
             Point::from_ra_dec(star->right_ascension, star->declination, 1, 0));
-        const Point pole = camera(rotate3D(Point(0, 1, 0), center, plane.v, -plane.a));
+        Point pole = solar ? ecliptic_north : rotate3D(Point(0, 1, 0), center, plane.v, -plane.a);
+        pole.scale(1);
+        pole = camera(pole);
         Color tint = Color::color_from_star(0, star, star->BV_color);
-        // Illustrative exposure. Normalize the integrated cross section by belt area,
-        // compress the dynamic range and let the shader apply path length and scattering.
-        double gain = .09 * pow(belt->dustFraction * 1e4 * belt->solarLuminosity
-            * pow(100 / belt->radiusAU, 2) * .25 / s, .35) * exposure;
+        // Flux per square arcsecond relative to V=21.9155 at solar quadrature
+        // (STScI TIR CRDS 2015-01). Approximate visible dust albedo of 0.1.
+        // For an optically thin annulus, f = integral(tau_abs dr / 2r).
+        double gain = exposure * global_brightness;
+        if (!solar)
+        {
+            const double f = std::isfinite(belt->dustFraction) ? belt->dustFraction : 1.e-5;
+            const double visual = std::isfinite(star->absolute_magnitude) && fabs(star->absolute_magnitude) < 30
+                ? pow(magnbase, 4.83 - star->absolute_magnitude) : belt->solarLuminosity;
+            const double tau = 2*f / (2.506628*s) * (.1/.9);
+            const double reference = pow(magnbase, 26.74 + 21.9155) / (4*_pi*206265.*206265.);
+            gain *= reference * tau * (std::isfinite(visual) ? visual : 1.) * pow(AU/radius, 2);
+        }
         gain /= std::max({tint.red, tint.green, tint.blue, 1.e-6});
         DebrisDraw draw;
         draw.zoom = zoom;

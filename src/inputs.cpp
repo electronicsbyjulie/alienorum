@@ -1,3 +1,4 @@
+#include "debris_disks.h"
 #include "catalog_lock_trace.h"
 #include <random>
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -765,6 +766,11 @@ void show_menu()
             }
             if (ImGui::MenuItem("Galaxy Labels", "K", label_galaxies)) { process_key_cmd_char('k'); menu_clicked = true; }
             if (ImGui::MenuItem("Galaxy Band", "Shift+K", show_galaxy_band)) { process_key_cmd_char('K'); menu_clicked = true; }
+            if (ImGui::MenuItem("Dust and Debris Disks", "Ctrl+J", show_debris_disks))
+            {
+                process_key_cmd_ctrl_char('j');
+                menu_clicked = true;
+            }
             if (ImGui::MenuItem("Satellites", "J", show_sats)) { process_key_cmd_char('j'); menu_clicked = true; }
             if (ImGui::MenuItem("Unconfirmed and Controversial Planets", "F8", show_tentative_exoplanets))
             {
@@ -1023,7 +1029,7 @@ void process_key_cmd_char(char c)
         global_brightness = default_brightness;
         global_gamma = viewer_gamma;
         neighb_rthresh = 25 * light_year;
-        show_consln = show_grid = show_labels = lbl_localsys = show_localsys = show_sats = statuswnd = objinfwnd = label_galaxies = show_galaxy_band = true;
+        show_consln = show_grid = show_labels = lbl_localsys = show_localsys = show_sats = statuswnd = objinfwnd = label_galaxies = show_galaxy_band = show_debris_disks = true;
         show_orbits = shortnames = false;
         cbolbls_selected_idx = lbltype_brightest;
         appmagn_lblcut = 2.5;
@@ -1380,6 +1386,11 @@ void process_key_cmd_ctrl_char(char c)
 
     switch (c)
     {
+        case 'j':
+            show_debris_disks = !show_debris_disks;
+            viewchanged = true;
+            break;
+
         case 'C':
         {
             request_cloud_regeneration(cloud_refresh_target());
@@ -1565,7 +1576,7 @@ void process_keyboard_commands(ImGuiIO& io)
             const char command = (io.KeyShift ? 'A' : 'a') + i;
             const bool opens_scene_dialog = command == 'O' || command == 'S';
             if (opens_scene_dialog && io.KeyMods != (ImGuiMod_Ctrl | ImGuiMod_Shift)) continue;
-            if (ImGui::IsKeyPressed(key, !opens_scene_dialog)) process_key_cmd_ctrl_char(command);
+            if (ImGui::IsKeyPressed(key, !opens_scene_dialog && command != 'j')) process_key_cmd_ctrl_char(command);
         }
         for (i = 0; i < 10; i++)
         {

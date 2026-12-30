@@ -1,3 +1,4 @@
+#include "../debris_disks.h"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -163,6 +164,7 @@ TEST(KeyboardShortcutCompatibility, PreservesPublishedMenuLabelsAndKeys)
 "Decrease Gamma","~"
 "Default Annotations","1"
 "Delete Object","Del"
+"Dust and Debris Disks","Ctrl+J"
 "Dynamically Update Surface Ice","Ctrl+Shift+I"
 "Earth-Up (for satellites)","Shift+J"
 "Ecliptic","Ctrl+E"
@@ -2029,4 +2031,20 @@ TEST_F(AppInteractionEvents, ShallowLaunchClearsTheSurfaceWithAndAgainstRotation
         else EXPECT_EQ(took_off_from, world->seqno);
         viewer_lon = 0;
     }
+}
+
+TEST_F(KeyboardShortcutEvents, ControlJTogglesDustWithoutChangingSatellitesOrBrightness)
+{
+    auto* sun = make_star("Sun");
+    make_planet(sun);
+    const bool before = show_debris_disks, satellites = show_sats, changed = viewchanged;
+    const double brightness = global_brightness;
+    press(ImGuiKey_J, true);
+    EXPECT_EQ(show_debris_disks, !before);
+    EXPECT_EQ(show_sats, satellites);
+    EXPECT_EQ(global_brightness, brightness);
+    press(ImGuiKey_J, true);
+    EXPECT_EQ(show_debris_disks, before);
+    show_debris_disks = before;
+    viewchanged = changed;
 }

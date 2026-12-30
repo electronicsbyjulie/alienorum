@@ -1,3 +1,8 @@
+#include "../debris_disks.h"
+#include "alienorumid.h"
+#include <deque>
+#include <sstream>
+#include <unordered_map>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -429,4 +434,118 @@ void CatalogReader::prepare_stellar_chemistry()
     duplicate_abundance_gaia.clear();
     for (int i = 0; !abort_load && cels && i < ncelobjs; ++i)
         if (cels[i] && cels[i]->typeclass() == class_star) apply_stellar_abundances(static_cast<Star*>(cels[i]));
+}
+
+namespace
+{
+    bool read_belt(std::istream& row, DebrisBelt& belt)
+    {
+        auto read = [&](double& value, int& limit)
+        {
+            std::string field;
+            if (!(row >> field)) return false;
+            limit = 0;
+            if (field == "?")
+            {
+                value = NAN;
+                return true;
+            }
+            if (field.front() == '<' || field.front() == '>')
+            {
+                limit = field.front() == '<' ? -1 : 1;
+                field.erase(0, 1);
+            }
+            return parse_numeric_value(field, value);
+        };
+        int width, height, plain;
+        if (!read(belt.radiusAU, plain) || plain || !(belt.radiusAU > 0)
+            || !read(belt.widthAU, width) || width > 0 || belt.widthAU <= 0
+            || !read(belt.aspect, height) || height > 0 || belt.aspect <= 0
+            || !read(belt.inclination, belt.inclinationLimit) || belt.inclination < 0 || belt.inclination > 180
+            || !read(belt.positionAngle, plain) || plain
+            || !read(belt.solarLuminosity, plain) || plain || belt.solarLuminosity < 0
+            || !read(belt.dustFraction, plain) || plain || belt.dustFraction < 0 || belt.dustFraction > 1)
+            return false;
+        belt.widthLimit = width < 0;
+        belt.aspectLimit = height < 0;
+        return true;
+    }
+
+    struct DebrisCatalog
+    {
+        // The frame registry retains pointers to these entries.
+        std::deque<DebrisBelt> belts;
+        std::unordered_map<std::string, const DebrisBelt*> names;
+        std::unordered_map<uint64_t, const DebrisBelt*> hd, hip;
+
+        DebrisCatalog()
+        {
+            const char* path = "catalogs/debris_disks.dat";
+            std::ifstream input(path);
+            if (!input)
+            {
+                std::cerr << "Cannot open " << path << '\n';
+                return;
+            }
+            std::string line;
+            for (int n = 1; std::getline(input, line); ++n)
+            {
+                std::istringstream row(line.substr(0, line.find('#')));
+                std::string id;
+                if (!(row >> id)) continue;
+                DebrisBelt belt{};
+                if (!read_belt(row, belt) || names.count(normalized(id)))
+                {
+                    std::cerr << path << ':' << n << " invalid or duplicate belt " << id << '\n';
+                    continue;
+                }
+                const auto* entry = &belts.emplace_back(belt);
+                do
+                {
+                    names.emplace(normalized(id), entry);
+                    if (const auto number = identifier(id, "hd")) hd.emplace(number, entry);
+                    if (const auto number = identifier(id, "hip")) hip.emplace(number, entry);
+                }
+                while (row >> id);
+            }
+        }
+
+        const DebrisBelt* named(const std::string& id) const
+        {
+            if (id.empty()) return nullptr;
+            auto it = names.find(normalized(id));
+            return it == names.end() ? nullptr : it->second;
+        }
+    };
+}
+
+const DebrisBelt* alienorum::debris_belt(Star& star)
+{
+    if (is_catalog_sun(star)) return &zodiacal_cloud;
+    static const DebrisCatalog catalog;
+    if (star.multisys)
+    {
+        const char component = star.get_component();
+        auto* primary = star.multisys->get_member('A');
+        const unsigned system = primary && primary->HD ? primary->HD : star.HD;
+        if (component && system)
+        {
+            if (auto* belt = catalog.named("HD" + std::to_string(system) + component)) return belt;
+        }
+    }
+    if (star.HD)
+    {
+        auto it = catalog.hd.find(star.HD);
+        if (it != catalog.hd.end()) return it->second;
+    }
+    if (star.HIP)
+    {
+        auto it = catalog.hip.find(star.HIP);
+        if (it != catalog.hip.end()) return it->second;
+    }
+    if (auto* belt = catalog.named(star.Gliese)) return belt;
+    if (auto* belt = catalog.named(star.name)) return belt;
+    for (const auto& alias : star.catalog_aliases) if (auto* belt = catalog.named(alias)) return belt;
+    // A companion orbit alone also sets has_disk. Require independent dust evidence.
+    return star.disk_inner_edge_sma > 0 ? &inferred_belt : nullptr;
 }

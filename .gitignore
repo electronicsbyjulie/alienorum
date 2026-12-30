@@ -48,6 +48,7 @@ views
 # Keep the bundled cool-giant model visible while catalog caches stay ignored.
 !/catalogs/
 /catalogs/*
+!/catalogs/debris_disks.dat
 !/catalogs/giant_reflectance.json
 !/catalogs/planet_observations.json
 !/catalogs/nearby_components.json

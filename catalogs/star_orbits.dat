@@ -115,8 +115,8 @@ HD13445                 Gliese 86 B             3e+9            234.2       126.
 # https://upload.wikimedia.org/wikipedia/commons/8/84/Fomalhaut_Dusty_Debris_Disk_%28MIRI_Compass_Image%29.png
 # https://en.wikipedia.org/wiki/Fomalhaut#/media/File:NASA's_Hubble_Reveals_Rogue_Planetary_Orbit_For_Fomalhaut_B.jpg
 # Le Bouquin et al. (2009), https://arxiv.org/abs/0904.1688, measured spin PA 65 deg.
-# Use the disk inclination for the spin inclination.
-HD216956                (stellar rotation)                      335         65.6?
+# Adopt the disk plane for the estimated spin within the measured PA uncertainty of 3 degrees.
+HD216956                (stellar rotation)                      337.9?      65.6?
 # Stellar inclination from Bourrier et al. (2021), https://arxiv.org/abs/2110.14214.
 HD3167                  (stellar rotation)                                  111.6
 # WASP-33 stellar inclination from the same fit as the planet's 108.19 deg spin-orbit angle.
