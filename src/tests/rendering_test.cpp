@@ -17169,7 +17169,7 @@ TEST_F(RenderingRegressionTest, ShallowTakeoffAndDownArrowLandAtFirstContact)
         advance_viewer(1.0 / target_frame_rate);
         ASSERT_EQ(view_mode, vm_spaceship);
         ASSERT_EQ(took_off_from, world->seqno);
-        EXPECT_GE(here.local_position.magnitude(), radius + viewer_eye_height);
+        EXPECT_GE(here.local_position.magnitude(), radius + viewer_eye_height - 1e-6);
         io.AddKeyEvent(ImGuiKey_DownArrow, true);
         ImGui::EndFrame();
         ImGui::NewFrame();
@@ -17182,9 +17182,14 @@ TEST_F(RenderingRegressionTest, ShallowTakeoffAndDownArrowLandAtFirstContact)
         direction.scale(1);
         const double inward = -(start.x*direction.x + start.y*direction.y + start.z*direction.z);
         ASSERT_GT(inward, 0);
-        const double distance = inward - sqrt(inward*inward - (start.squared_magnitude() - radius*radius));
-        ASSERT_GT(distance, 0);
-        Point expected = start + direction * distance;
+        // A constant descent angle traces a logarithmic spiral.
+        const double r = start.magnitude();
+        const Point up = start * (1 / r);
+        const double sine = inward / r;
+        Point tangent = direction + up * sine;
+        const double sweep = log(r / radius) * tangent.magnitude() / sine;
+        tangent.scale(1);
+        Point expected = up * cos(sweep) + tangent * sin(sweep);
         expected.scale(radius + viewer_eye_height);
         advance_viewer(1.0 / target_frame_rate);
         ASSERT_EQ(view_mode, vm_horizon);

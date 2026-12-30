@@ -185,7 +185,7 @@ namespace
         double time = 0;
         double light_time = 0;
         double radius_at_launch = 0, height_at_launch = 0;
-        bool spaceship = false;
+        bool spaceship = false, follow_curvature = false;
     };
 
     SurfaceDeparture departure;
@@ -239,7 +239,66 @@ namespace
         viewchanged = true;
     }
 
-    void check_flight_path(Planet& world, const Point& start, const Point& travel, Contact& first)
+    // Transport the flight direction and camera together along a great circle.
+    // Height is relative to the reference ellipsoid, so terrain can still be hit.
+    struct SurfaceArc
+    {
+        Planet* body = nullptr;
+        Point up, axis, axes;
+        double height = 0, rise = 0, radius = 0;
+
+        double sweep(double fraction) const
+        {
+            // Integrate horizontal speed divided by the changing flight radius.
+            const double change = fraction * rise / radius;
+            const double factor = change == 0 ? 1 : log1p(std::max(-.999999, change)) / change;
+            return fraction * axis.magnitude() / radius * factor;
+        }
+
+        double datum(Point direction) const
+        {
+            return 1 / normalized_axes(body_coordinates(*body, direction), axes).magnitude();
+        }
+
+        Point offset(double fraction) const
+        {
+            const Point radial = rotate3D(up, center, axis, sweep(fraction));
+            return radial * std::max(.001, datum(radial) + height + rise * fraction);
+        }
+
+        void turn() const
+        {
+            const Point forward = to_viewer_plane(Point(sin(azimuth_correction), 0, cos(azimuth_correction)), -1);
+            const double angle = sweep(1);
+            const Point radial = rotate3D(up, center, axis, angle);
+            velocity = rotate3D(velocity, center, axis, angle);
+            here.equatorial_plane = align_points_3d(radial, yaxis, center);
+            const Point reference = to_viewer_plane(rotate3D(forward, center, axis, angle));
+            azimuth_correction = atan2(reference.x, reference.z);
+        }
+    };
+
+    SurfaceArc flight_arc(const Point& travel)
+    {
+        if (!departure.follow_curvature || vplane_mode != vplane_local || took_off_from < 0
+            || took_off_from >= ncelobjs || cels[took_off_from] != departure.body
+            || departure.body->deleted || velocity.magnitude() * target_frame_rate >= speed_of_light) return {};
+        SurfaceArc arc;
+        arc.body = static_cast<Planet*>(departure.body);
+        arc.axes = object_surface_axes(arc.body);
+        auto relative = here - arc.body->location;
+        const Point start(relative);
+        const double radius = start.magnitude();
+        if (!(radius > 0 && std::min({arc.axes.x, arc.axes.y, arc.axes.z}) > 0)) return {};
+        arc.up = start * (1 / radius);
+        arc.height = radius - arc.datum(arc.up);
+        arc.rise = travel.x * arc.up.x + travel.y * arc.up.y + travel.z * arc.up.z;
+        arc.axis = compute_normal(center, arc.up, travel);
+        arc.radius = radius;
+        return arc;
+    }
+
+    void check_flight_path(Planet& world, const Point& start, const Point& travel, Contact& first, const SurfaceArc& arc)
     {
         const auto dot = [](Point a, Point b) { return a.x*b.x + a.y*b.y + a.z*b.z; };
         const Point axes = object_surface_axes(&world);
@@ -259,7 +318,8 @@ namespace
         Contact hit{&world};
         const auto clearance = [&](double t)
         {
-            const Point local = origin + direction * t;
+            const Point local = arc.body == &world
+                ? body_coordinates(world, arc.offset(t)) : origin + direction * t;
             const Point unit = normalized_axes(local, axes);
             const double length = unit.magnitude();
             hit.latitude = atan2(unit.y, hypot(unit.x, unit.z));
@@ -310,17 +370,25 @@ void advance_viewer(double elapsed_seconds)
     const Point travel = viewer_displacement(velocity, elapsed_seconds);
     if (whereami < 0 && view_mode == vm_spaceship && travel.squared_magnitude() > 0)
     {
+        const auto arc = flight_arc(travel);
+        const Point displacement = arc.body ? arc.offset(1) - arc.offset(0) : travel;
         Contact first;
         for (int index : frame_active_world_candidates())
         {
             auto* world = static_cast<Planet*>(cels[index]);
             if (world->deleted || spaceship_launch_protected(world)) continue;
             auto offset = here - world->location;
-            check_flight_path(*world, Point(offset), travel, first);
+            check_flight_path(*world, Point(offset), displacement, first, arc);
         }
         if (first.body)
         {
             land(first);
+            return;
+        }
+        if (arc.body)
+        {
+            here.local_position += displacement;
+            arc.turn();
             return;
         }
     }
@@ -358,9 +426,11 @@ void begin_surface_departure()
     auto* body = cels[whereami];
     const double radius = here.distance_to(body->location);
     departure = {body, body->location, simnow, radius / speed_of_light, radius};
-    if (body->typeclass() == class_planet || body->typeclass() == class_moon)
-        departure.height_at_launch = static_cast<Planet*>(body)->exposed_elevation(viewer_lat, viewer_lon)
-            + std::max(.01, viewer_eye_height);
+    if (body->typeclass() != class_planet && body->typeclass() != class_moon) return;
+    departure.height_at_launch = static_cast<Planet*>(body)->exposed_elevation(viewer_lat, viewer_lon)
+        + std::max(.01, viewer_eye_height);
+    departure.follow_curvature = altitude <= 15 * fiftyseventh;
+    if (departure.follow_curvature) vplane_mode = vplane_local;
 }
 
 std::optional<AtmosphericSample> departing_atmosphere()

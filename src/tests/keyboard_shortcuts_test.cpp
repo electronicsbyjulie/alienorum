@@ -1961,7 +1961,7 @@ TEST_F(AppInteractionEvents, ShallowLaunchClearsTheSurfaceWithAndAgainstRotation
 
     for (bool orbital : {false, true})
     for (double sign : {-1.0, 1.0})
-    for (double pitch : {0.0, .1 * fiftyseventh})
+    for (double pitch : {0.0, .1 * fiftyseventh, 15 * fiftyseventh, 15.01 * fiftyseventh})
     {
         SCOPED_TRACE(::testing::Message() << (orbital ? "orbit" : "rotation") << " sign " << sign << " pitch " << pitch);
         whereami = world->seqno;
@@ -1984,20 +1984,49 @@ TEST_F(AppInteractionEvents, ShallowLaunchClearsTheSurfaceWithAndAgainstRotation
         const double along = velocity.x*motion.x + velocity.y*motion.y + velocity.z*motion.z;
         ASSERT_GT(along, .9 * velocity.magnitude() * motion.magnitude());
         double prior = viewer_eye_height;
+        double elapsed = 0;
+        const double speed = velocity.magnitude() * target_frame_rate;
         for (int frame = 0; frame < 370; ++frame)
         {
             const double step = frame < 10 ? 1.0 / target_frame_rate : .1;
+            elapsed += step;
             advance_viewer(step);
             simnow += step;
             compute_object_draw_coordinates();
             ASSERT_EQ(view_mode, vm_spaceship) << frame;
             ASSERT_EQ(whereami, -1) << frame;
             const double clearance = here.distance_to(world->location) - world->get_equatorial_radius();
-            ASSERT_GT(clearance, prior) << frame;
+            if (pitch <= 15 * fiftyseventh && prior < 63000)
+            {
+                ASSERT_NEAR(clearance, viewer_eye_height + elapsed * speed * sin(pitch), .05) << frame;
+                auto relative = here - world->location;
+                Point down = to_viewer_plane(center - Point(relative));
+                down.scale(1);
+                ASSERT_LT(down.distance_to(Point(0, -1, 0)), 1e-7) << frame;
+                const Point local_motion = to_viewer_plane(velocity);
+                ASSERT_NEAR(local_motion.y / velocity.magnitude(), sin(pitch), 1e-7) << frame;
+                const double heading = azimuth + azimuth_correction;
+                ASSERT_NEAR(local_motion.x / velocity.magnitude(), sin(heading) * cos(pitch), 1e-7) << frame;
+                ASSERT_NEAR(local_motion.z / velocity.magnitude(), cos(heading) * cos(pitch), 1e-7) << frame;
+            }
+            else
+            {
+                ASSERT_GT(clearance, prior) << frame;
+                if (pitch > 15 * fiftyseventh && frame == 20)
+                {
+                    const double straight = hypot(world->get_equatorial_radius() + viewer_eye_height
+                        + elapsed * speed * sin(pitch), elapsed * speed * cos(pitch));
+                    EXPECT_NEAR(clearance, straight - world->get_equatorial_radius(), .05);
+                }
+            }
             prior = clearance;
         }
-        EXPECT_GT(prior, 65000);
-        EXPECT_EQ(took_off_from, -1);
+        if (pitch > fiftyseventh)
+        {
+            EXPECT_GT(prior, 65000);
+            EXPECT_EQ(took_off_from, -1);
+        }
+        else EXPECT_EQ(took_off_from, world->seqno);
         viewer_lon = 0;
     }
 }
