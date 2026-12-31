@@ -1,3 +1,4 @@
+#include "sky_brightness.h"
 #include "performance_options.h"
 #include "classes/galaxygeometry.h"
 #include "classes/serial.h"
@@ -4232,6 +4233,8 @@ bool draw_single_object(int i)
     return paint_single_object(i, nullptr);
 }
 
+double sky_brightness = default_brightness;
+
 void draw_galaxy_band()
 {
     if (!show_galaxy_band || inside_galaxy_idx < 0)
@@ -4287,11 +4290,10 @@ void draw_galaxy_band()
     double az = azimuth + azimuth_correction;
     double alt = altitude;
 
-    float bg_mult = global_brightness * 0.25f;
+    float bg_mult = sky_brightness * 0.25f;
 
     bg_mult = fmin(1.0, pow(bg_mult, global_inverse_gamma));
 
-    double invrootzoom = 1.0 / sqrt(zoom);
     for (int j = 0; j <= N_lat; j++)
     {
         float v = (float)j / (float)N_lat;
@@ -4309,7 +4311,7 @@ void draw_galaxy_band()
             edge_fade = t * t * (3.0 - 2.0 * t);
         }
 
-        int alpha = (int)(255.0 * edge_fade * sky_factor * std::min(1.0, bg_mult * invrootzoom ));
+        int alpha = (int)(255.0 * edge_fade * sky_factor * bg_mult);
         if (alpha < 0)
         {
             alpha = 0;
@@ -12217,8 +12219,8 @@ bool draw_cloudy_sky()
 
 void draw_debris_disks()
 {
-    if (!show_debris_disks) return;
-    if (view_mode != vm_spaceship && view_mode != vm_horizon) return;
+    if (!show_debris_disks || !show_localsys) return;
+    if (view_mode != vm_spaceship && view_mode != vm_horizon && view_mode != vm_skymap) return;
     const double exposure = view_mode == vm_horizon ? pow(magnbase, sky_mag_shift) : 1.;
     if (exposure < .001 || !(zoom > 0 && dispcx > 0 && dispcy > 0)) return;
     auto camera = [](Point p)
@@ -12281,7 +12283,7 @@ void draw_debris_disks()
         // Flux per square arcsecond relative to V=21.9155 at solar quadrature
         // (STScI TIR CRDS 2015-01). Approximate visible dust albedo of 0.1.
         // For an optically thin annulus, f = integral(tau_abs dr / 2r).
-        double gain = exposure * global_brightness;
+        double gain = exposure * sky_brightness;
         if (!solar)
         {
             const double f = std::isfinite(belt->dustFraction) ? belt->dustFraction : 1.e-5;

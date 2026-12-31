@@ -1,3 +1,4 @@
+#include "sky_brightness.h"
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "classes/planetnames.h"
 #include <tuple>
@@ -2057,7 +2058,10 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
         }
         if (!sat_low_orbit && i >= 0 && cels[i]->typeclass() != class_satellite && view_mode != vm_system)
         {
-            show(brightness, PanelKey{"magnitude", "Mag:"}, "%.2f", lmag);
+            if (!std::isfinite(lmag) || std::abs(lmag) >= 1e28 ||
+                (object->typeclass() == class_star && !(object->absolute_magnitude < 1e28)))
+                show(brightness, PanelKey{"magnitude", "Mag:"}, "%s", "unavailable");
+            else show(brightness, PanelKey{"magnitude", "Mag:"}, "%.2f", lmag);
             ImGui::Separator();
         }
 
@@ -4451,7 +4455,7 @@ void draw_system_explorer(ImGuiIO& io)
             viewer_locale = "";
             set_viewer_location_and_plane();
             selected = trackidx = -1;
-            global_brightness = default_brightness;
+            sky_brightness = global_brightness = default_brightness;
             zoom = 1;
             viewchanged = true;
         }
@@ -4697,7 +4701,7 @@ void draw_stellar_neighborhood(ImGuiIO &io)
                 const CelestialObject* observer = whereami >= 0 ? cels[whereami] : nullptr;
                 const double m = s != observer && r >= (observer ? observer->volumetric_mean_radius : 0)
                     ? s->viewer_magnitude(vantage) : NAN;
-                if (std::isfinite(m))
+                if (std::isfinite(m) && std::abs(m) < 1e28)
                 {
                     line << setprecision(4) << ((m>=0) ? "+" : "-") << string_format("%05.2f", fabs(m));
                 }
@@ -4777,7 +4781,7 @@ void draw_stellar_neighborhood(ImGuiIO &io)
         viewer_locale = "";
         set_viewer_location_and_plane();
         selected = trackidx = -1;
-        global_brightness = default_brightness;
+        sky_brightness = global_brightness = default_brightness;
         zoom = 1;
         viewchanged = true;
     }
@@ -5369,7 +5373,7 @@ void draw_favestars_window(ImGuiIO & io)
             viewer_locale = "";
             set_viewer_location_and_plane();
             selected = trackidx = -1;
-            global_brightness = default_brightness;
+            sky_brightness = global_brightness = default_brightness;
             zoom = 1;
             viewchanged = true;
         }

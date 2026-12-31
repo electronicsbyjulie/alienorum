@@ -1,3 +1,4 @@
+#include "sky_brightness.h"
 #include "debris_disks.h"
 #include "classes/browncatalog.h"
 #include "catalog_lock_trace.h"
@@ -2247,7 +2248,7 @@ namespace
         {"azimuth", &azimuth}, {"altitude", &altitude}, {"zoom", &zoom},
         {"system_yaw", &system_view_yaw}, {"system_pitch", &system_view_pitch}, {"map_scale", &sclk_scale},
         {"latitude", &viewer_lat}, {"longitude", &viewer_lon}, {"timezone", &viewer_tz},
-        {"eye_height", &viewer_eye_height}, {"brightness", &global_brightness}, {"gamma", &global_gamma},
+        {"eye_height", &viewer_eye_height}, {"brightness", &global_brightness}, {"sky_brightness", &sky_brightness}, {"gamma", &global_gamma},
         {"apparent_label_limit", &appmagn_lblcut}, {"absolute_label_limit", &absmagn_lblcut},
         {"label_distance", &distance_lblcut}, {"local_label_mass", &lbllsys_mass_lim},
         {"neighborhood_radius", &neighb_rthresh}
@@ -2438,7 +2439,15 @@ bool open_scene(const std::string& path, std::string& error)
                 : visibility.at(scene_flags[i].first).get<bool>();
         }
         for (size_t i = 0; i < values.size(); ++i)
-            values[i] = scene_number(document.at("view").at(scene_values[i].first));
+        {
+            const auto& view = document.at("view");
+            // Older scenes stored one combined brightness for stars and diffuse light.
+            const char* key = scene_values[i].first;
+            if (scene_values[i].second == &sky_brightness && !view.contains(key)) key = "brightness";
+            values[i] = scene_number(view.at(key));
+            if (scene_values[i].second == &sky_brightness && values[i] < 0)
+                throw std::runtime_error("Negative sky brightness.");
+        }
         if (document.at("view").at("zoom").get<double>() <= 0
             || document.at("view").at("gamma").get<double>() <= 0
             || std::abs(document.at("view").at("latitude").get<double>()) > half_pi)

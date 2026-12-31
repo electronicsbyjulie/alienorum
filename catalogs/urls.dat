@@ -1,5 +1,5 @@
 # stars
-# The CfA mirror serves general catalogs over HTTPS. NAOJ serves the journal tables over HTTP.
+# HGCA uses the author's fixed EDR3 release. Other stellar tables use VizieR mirrors.
 Gliese          catalog.dat.gz              https://vizier.cfa.harvard.edu/ftp/cats/V/70A/catalog.dat.gz
 CNS5            cns5.dat                    http://vizier.nao.ac.jp/vizier/ftp/cats/J/A+A/670/A19/cns5.dat
 Uranometria     catalog.dat                 https://vizier.cfa.harvard.edu/ftp/cats/V/135A/catalog.dat
@@ -8,16 +8,17 @@ Hipparcos       hip_main.dat                https://vizier.cfa.harvard.edu/ftp/c
 Hipparcos       h_dm_com.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/I/239/h_dm_com.dat.gz
 Hipparcos       hip_dm_o.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/I/239/hip_dm_o.dat.gz
 Hipparcos       hip_va_1.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/I/239/hip_va_1.dat.gz
-GAIA            catalog.dat.gz              http://vizier.nao.ac.jp/vizier/ftp/cats/J/ApJS/254/42/catalog.dat.gz
-PASTEL          pastel.dat.gz               https://vizier.cfa.harvard.edu/ftp/cats/B/pastel/pastel.dat.gz
+GAIA            HGCA_vEDR3.fits             https://raw.githubusercontent.com/t-brandt/orvara/764dae85c90c030431ebf5c722ce32e3729b28ba/HGCA_vEDR3.fits
+XHIP            main.dat.gz                 https://vizier.china-vo.org/ftp/cats/V/137D/main.dat.gz
+PASTEL          pastel.dat.gz               https://vizier.china-vo.org/ftp/cats/B/pastel/pastel.dat.gz
 GCVS            gcvs_cat.dat.gz             https://vizier.cfa.harvard.edu/ftp/cats/B/gcvs/gcvs_cat.dat.gz
 GCVS            crossid.dat.gz              https://vizier.cfa.harvard.edu/ftp/cats/B/gcvs/crossid.dat
 # Wright et al. (2011), J/ApJ/743/48: rotation periods, with exact HD/HIP/GJ identities.
-StellarRotation catalog.dat                 http://vizier.nao.ac.jp/vizier/ftp/cats/J/ApJ/743/48/catalog.dat
-StellarRotation refs.dat                    http://vizier.nao.ac.jp/vizier/ftp/cats/J/ApJ/743/48/refs.dat
+StellarRotation catalog.dat                 https://vizier.china-vo.org/ftp/cats/J/ApJ/743/48/catalog.dat
+StellarRotation refs.dat                    https://vizier.china-vo.org/ftp/cats/J/ApJ/743/48/refs.dat
 GOSSS           main.dat                    https://vizier.cfa.harvard.edu/ftp/cats/III/274/main.dat
-WD              catalog.dat.gz              https://vizier.cfa.harvard.edu/ftp/cats/B/wd/catalog.dat.gz
-WD              names.dat.gz                https://vizier.cfa.harvard.edu/ftp/cats/B/wd/names.dat.gz
+WD              catalog.dat.gz              https://vizier.china-vo.org/ftp/cats/B/wd/catalog.dat.gz
+WD              names.dat.gz                https://vizier.china-vo.org/ftp/cats/B/wd/names.dat.gz
 
 # multi star systems
 CCDM            ccdm.dat.gz                 https://vizier.cfa.harvard.edu/ftp/cats/I/274/ccdm.dat.gz

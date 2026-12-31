@@ -8245,3 +8245,153 @@ TEST_F(CatalogParsingTest, PlanetObservationsReachCatalogPhotometryAndMissingTra
     EXPECT_NE(planet->temperature, 1163);
     delete_the_universe();
 }
+
+TEST_F(CatalogParsingTest, SupersededPhotocentresCannotCreateStarsOrLockPlanes)
+{
+    CatalogReader reader;
+    for (const char* prefix : {" 78459|   77.9996", " 56528|  500.2892", " 91009|  114.0199"})
+    {
+        auto* primary = make_star();
+        primary->HIP = atoi(prefix);
+        std::string row = hip_atlas_orbit;
+        row.replace(0, 17, prefix);
+        int offset = ncelobjs;
+        EXPECT_FALSE(reader.load_Hipparcos_orbit_line(row.c_str(), cels, MAX_CELOBJS, offset));
+        EXPECT_EQ(primary->multisys, nullptr);
+        EXPECT_FALSE(primary->lock_system_plane);
+        EXPECT_EQ(ncelobjs, offset);
+    }
+    delete_the_universe();
+}
+
+TEST_F(CatalogParsingTest, PhotocentreIsThePrimaryOrbitInTheFaintCompanionLimit)
+{
+    Star::load_main_seq_dat();
+    CatalogReader reader;
+    auto* primary = make_star();
+    primary->HIP = 17847;
+    std::string row = hip_atlas_orbit;
+    // A 1 AU relative orbit with masses 1 and 0.25 has a 0.2 AU
+    // primary orbit (20 mas at 10 pc) and a period of sqrt(0.8) years.
+    row.replace(7, 10, "  326.6940");
+    row.replace(30, 8, "   20.00");
+    int offset = ncelobjs;
+    ASSERT_TRUE(reader.load_Hipparcos_orbit_line(row.c_str(), cels, MAX_CELOBJS, offset));
+    auto* secondary = primary->multisys->get_member('B');
+    ASSERT_TRUE(secondary);
+    EXPECT_NEAR(secondary->mass / solar_mass, .25, .001);
+    EXPECT_NEAR(secondary->orbit->semimajor_axis / AU, 1, .001);
+    EXPECT_GT(secondary->absolute_magnitude, 8);
+    EXPECT_LT(secondary->absolute_magnitude, 99);
+    EXPECT_GT(secondary->apparent_magnitude, 99);
+    delete_the_universe();
+}
+
+TEST_F(StellarDownloadTest, GaiaFitsPreservesMissingVelocityAndReadsBigEndianColumns)
+{
+    std::filesystem::create_directories("catalogs/GAIA");
+    std::ofstream catalog("catalogs/GAIA/HGCA_vEDR3.fits", std::ios::binary);
+    catalog.seekp(2880);
+    catalog << "NAXIS1  =                  172  NAXIS2  =               115346";
+    catalog.seekp(4 * 2880);
+    unsigned char row[172]{};
+    row[3] = 2;
+    row[28] = 0x7f;
+    row[29] = 0xc0; // missing RV
+    row[44] = 0x41;
+    row[45] = 0xc8; // 25 mas
+    row[56] = 0xbf;
+    row[57] = 0x80; // -1 mas/yr
+    catalog.write(reinterpret_cast<char*>(row), sizeof(row));
+    catalog.seekp(4 * 2880 + 115346 * 172 - 1);
+    catalog.put(0);
+    catalog.close();
+    Star target;
+    target.HIP = 2;
+    target.apparent_magnitude = 6;
+    target.radial_velocity = 1234;
+    CelestialObject* stars[] = {&target, nullptr};
+    CatalogReader reader;
+    ASSERT_EQ(reader.apply_gaia_astrometry(stars), 1);
+    EXPECT_NEAR(target.distance / parsec, 40, .001);
+    EXPECT_DOUBLE_EQ(target.radial_velocity, 1234);
+    EXPECT_NEAR(target.proper_motion_decl * oneyear * fiftyseven * 3600000, -1, .001);
+}
+
+TEST_F(StellarDownloadTest, FixedWidthXhipRetainsMeasuredZeroAndItsError)
+{
+    std::filesystem::create_directories("catalogs/XHIP");
+    std::string row(298, ' ');
+    row.replace(0, 6, "   234");
+    row.replace(286, 12, " 0.00|0.08|A");
+    std::ofstream("catalogs/XHIP/main.dat") << row << '\n';
+    auto* target = make_star("Iron reference");
+    target->HIP = 234;
+    Reader reader;
+    reader.fail = true;
+    reader.prepare_stellar_chemistry();
+    EXPECT_DOUBLE_EQ(target->metallicity, 0);
+    EXPECT_DOUBLE_EQ(target->metallicity_error_upper, .08);
+    EXPECT_DOUBLE_EQ(target->metallicity_error_lower, -.08);
+    EXPECT_EQ(target->metallicity_ratio, MetallicityRatio::FeH);
+}
+
+TEST_F(StellarRotationTest, RelativeOrbitRequiresIndependentSeparationForDynamicalMass)
+{
+    auto* primary = target(99990);
+    auto* secondary = make_star("Orbit secondary", 0);
+    secondary->make_companion_of(primary, 'B');
+    secondary->spectral_type[0] = 0;
+    secondary->temperature = secondary->volumetric_mean_radius = 0;
+    secondary->absolute_magnitude = 1e29;
+    secondary->orbit->semimajor_axis = AU;
+    std::string row(111, ' ');
+    row.replace(0, 7, "HD99990");
+    row.replace(24, 15, "Orbit secondary");
+    row.replace(48, 9, "326.6940d");
+    CatalogReader reader;
+    std::ofstream("catalogs/star_orbits.dat") << row << '\n';
+    reader.read_star_orbits_dat(cels);
+    EXPECT_DOUBLE_EQ(secondary->mass, 0);
+    EXPECT_GT(secondary->absolute_magnitude, 99);
+    row.replace(100, 3, "1AU");
+    std::ofstream("catalogs/star_orbits.dat") << row << '\n';
+    reader.read_star_orbits_dat(cels);
+    EXPECT_NEAR(secondary->mass / solar_mass, .25, .001);
+    EXPECT_LT(secondary->absolute_magnitude, 99);
+}
+
+TEST_F(StellarRotationTest, RebuildRestoresPublishedIdentityWithoutRevivingOldCompanion)
+{
+    CatalogReader reader;
+    auto* host = target(143761);
+    host->HIP = 78459;
+    host->alienorumid = "5y CrB x1";
+    host->gaia_source_id = 1323427759184545536ULL;
+    host->gaia_g_magnitude = 5.2328;
+    auto* old = make_star("Rejected companion");
+    old->make_companion_of(host, 'B');
+    ASSERT_EQ(reader.write_condensed_star_cat({}), 3);
+    std::filesystem::rename(reader.get_condensed_starcat_name(), "catalogs/soles_alienorum.dat.previous");
+    delete_the_universe();
+    make_star("Sol");
+    auto* replacement = make_star("Rho Coronae Borealis");
+    replacement->HIP = 78459;
+    ASSERT_EQ(reader.write_condensed_star_cat({}), 2);
+    EXPECT_EQ(replacement->alienorumid, "5y CrB x1");
+    EXPECT_EQ(replacement->gaia_source_id, 1323427759184545536ULL);
+    EXPECT_DOUBLE_EQ(replacement->gaia_g_magnitude, 5.2328);
+    EXPECT_EQ(replacement->multisys, nullptr);
+}
+
+TEST_F(StellarRotationTest, NestedOrbitUsesOnePublishedComponentLetter)
+{
+    auto* primary = make_star("Component C");
+    primary->alienorumid = "6y Cnc x38 C";
+    primary->set_component('A', primary);
+    auto* secondary = make_star("Component B");
+    secondary->make_companion_of(primary, 'B');
+    restore_catalog_component_ids();
+    EXPECT_EQ(secondary->alienorumid, "6y Cnc x38 B");
+    EXPECT_EQ(secondary->orbit->center, primary);
+}

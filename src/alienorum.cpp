@@ -1,3 +1,4 @@
+#include "sky_brightness.h"
 #include "catalog_lock_trace.h"
 #include "snapshot_io.h"
 #include "snapshot_frame.h"
@@ -901,7 +902,7 @@ int main (int argc, char** argv)
                 view_mode = vm_horizon;
                 show_localsys = true;
                 zoom = 1;
-                global_brightness = default_brightness;
+                sky_brightness = global_brightness = default_brightness;
             }
 
             if (earth_clouds_shown)

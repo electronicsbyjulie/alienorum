@@ -1,5 +1,5 @@
-// Set to 1 for 16 midpoint samples at half resolution on each axis.
-// At 0 use full-resolution three-point Gaussian quadrature per intersected side.
+// Set to 1 for up to 16 samples at half resolution on each axis.
+// At 0 use full-resolution six-point quadrature per intersected side.
 #ifndef DEBRIS_16_SAMPLES
 #define DEBRIS_16_SAMPLES 0
 #endif
@@ -48,15 +48,61 @@ float scatter(float t)
     return flux;
 }
 
-#ifndef SAMPLED
-float integrate(float start, float span)
-{
-    if (span <= 0.0) return 0.0;
-    float mid = start + span*.5;
-    float delta = span*.387298335;
-    return span*(5.0*(scatter(mid-delta)+scatter(mid+delta))+8.0*scatter(mid))/18.0;
-}
+// Gauss-Legendre nodes and weights mapped to [0,1]. Each side has its
+// own nodes so no sample jumps across the cavity when the camera moves.
+#ifdef SAMPLED
+const int count = 8;
+const vec2 nodes[8] = vec2[8](
+    vec2(.01985507,.05061427), vec2(.10166676,.11119052),
+    vec2(.23723380,.15685332), vec2(.40828268,.18134189),
+    vec2(.59171732,.18134189), vec2(.76276620,.15685332),
+    vec2(.89833324,.11119052), vec2(.98014493,.05061427));
+#else
+const int count = 6;
+const vec2 nodes[6] = vec2[6](
+    vec2(.03376524,.08566225), vec2(.16939531,.18038079), vec2(.38069041,.23395697),
+    vec2(.61930959,.23395697), vec2(.83060469,.18038079), vec2(.96623476,.08566225));
 #endif
+
+float integrate(float start, float end)
+{
+    if (end <= start) return 0.0;
+    vec3 p = closest + start*ray, q = closest + end*ray;
+    vec2 z = vec2(dot(p,pole),dot(q,pole));
+    vec2 radii = vec2(length(p-z.x*pole), length(q-z.y*pole));
+
+    // Radius along a chord is convex. The chord between the two endpoint
+    // heights bounds the flared layer, even when the ray grazes its edge.
+    vec2 heights = 3.0*h*radii;
+    float lo = 0.0, hi = 1.0;
+    for (int i=0; i<2; ++i)
+    {
+        vec2 margin = heights + (i == 0 ? z : -z);
+        if (max(margin.x,margin.y) <= 0.0) return 0.0;
+        if (margin.x < 0.0) lo = margin.x/(margin.x-margin.y);
+        if (margin.y < 0.0) hi = margin.x/(margin.x-margin.y);
+    }
+    if (hi <= lo) return 0.0;
+    float base = mix(start,end,lo);
+    float span = (end-start)*(hi-lo);
+    // Sample more densely near the inner edge where the scale height
+    // shrinks and the incident light changes fastest. Include dt/du.
+    float ratio = mix(radii.x,radii.y,hi)/max(.1,mix(radii.x,radii.y,lo));
+    float rate = log(ratio);
+    float sum = 0.0;
+    for (int i=0; i<count; ++i)
+    {
+        float u = nodes[i].x, weight = nodes[i].y;
+        if (abs(rate) > .001)
+        {
+            float scale = exp(rate*u);
+            u = (scale-1.0)/(ratio-1.0);
+            weight *= rate*scale/(ratio-1.0);
+        }
+        sum += weight*scatter(base+span*u);
+    }
+    return span*sum;
+}
 
 // Smooth approximation to STScI TIR CRDS 2015-01 Table 1 at 1 au.
 // Each vector gives V magnitudes at ecliptic latitudes 0, 15, 30 and 60.
@@ -136,21 +182,7 @@ float column()
         hi = min(hi, split+span);
         gap = sqrt(max(0.0,(innerR*innerR-r2)/a));
     }
-    float front = max(0.0, min(hi,split-gap)-lo);
-    float back = max(0.0, hi-max(lo,split+gap));
-    float len = front+back;
-    if (len <= 0.0) return 0.0;
-#ifdef SAMPLED
-    float sum = 0.0;
-    for (int i=0; i<16; ++i)
-    {
-        float t = len*(float(i)+.5)/16.0;
-        sum += scatter(t < front ? lo+t : hi-len+t);
-    }
-    return sum*len/16.0;
-#else
-    return integrate(lo,front) + integrate(hi-back,back);
-#endif
+    return integrate(lo,min(hi,split-gap)) + integrate(max(lo,split+gap),hi);
 }
 
 void main()

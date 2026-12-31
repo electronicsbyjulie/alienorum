@@ -1,3 +1,4 @@
+#include "sky_brightness.h"
 #include "fictionalstars_ui.h"
 #include "dialogs.h"
 #include "classes/fictionalstars.h"
@@ -368,7 +369,7 @@ bool fictional_visit_center(const FictionalGalaxy& galaxy, const FictionalRegion
     set_viewer_location_and_plane();
     selected = trackidx = -1;
     zoom = 1;
-    global_brightness = default_brightness;
+    sky_brightness = global_brightness = default_brightness;
     viewchanged = true;
     refresh_star_visibilities();
     return true;

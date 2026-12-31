@@ -212,6 +212,9 @@ void CatalogReader::download_catalogs(bool hih)
 
         fs::path dest_unzipped(destfname);
         if (dest_unzipped.extension() == ".gz") dest_unzipped.replace_extension();
+        if (dest_unzipped.filename() == "HGCA_vEDR3.fits" &&
+            (fs::exists("catalogs/GAIA/catalog.dat") || fs::exists("catalogs/GAIA/catalog.dat.gz") ||
+             fs::exists("catalogs/GAIA/hgca_edr3.dat") || fs::exists("catalogs/GAIA/hgca_edr3.dat.gz"))) continue;
         if (!fs::exists(destfname) && !fs::exists(dest_unzipped))
         {
             if (radio_silence) continue;
@@ -975,6 +978,26 @@ int CatalogReader::read_BrightStars_catalog(CelestialObject **cels, int max)
     return num_read;
 }
 
+static void apply_orbital_mass(Star& star, double mass, const char* method, bool assume_dwarf = true)
+{
+    if (!(mass > 0) || !std::isfinite(mass) || star.mass > 0) return;
+    star.mass = mass;
+    star.stellar_parameters["mass_solar_estimated"] = true;
+    star.stellar_parameters["mass_method"] = method;
+    if (!assume_dwarf || star.is_white_dwarf()) return;
+    if (!(star.volumetric_mean_radius > 0))
+    {
+        if (mass <= .075 * solar_mass) star.volumetric_mean_radius = jupiter_radius;
+        else
+        {
+            const double index = Star::get_mseqidx_from_mass(mass / solar_mass);
+            star.volumetric_mean_radius = Star::interpolate_mseq_rad(index) * solar_radius;
+            if (!(star.temperature > 0)) star.temperature = Star::interpolate_mseq_temp(index);
+        }
+    }
+    estimate_catalog_absolute_magnitude(star, false, true);
+}
+
 bool CatalogReader::load_Hipparcos_orbit_line(const char* buffer, CelestialObject** cels, int max, int& offset)
 {
     char field[32];
@@ -984,6 +1007,15 @@ bool CatalogReader::load_Hipparcos_orbit_line(const char* buffer, CelestialObjec
     //   1-  6  I6    ---      HIP      Identifier (HIP)                         (D01)
     read_field_onebased(buffer, 1, 6, field);
     HIP = atoi(field);
+
+    // Reject only the superseded photocentre fits, before creating a component
+    // or locking the system plane. Keep independent binary solutions (BY Dra AB).
+    // Rho CrB: CHARA Paper 38 and Fulton et al. 2016. Gl 433: Delfosse et al.
+    // 2013. BY Dra: Boden & Lane 2001.
+    read_field_onebased(buffer, 8, 17, field);
+    const double days = atof(field);
+    if ((HIP == 78459 && days == 77.9996) || (HIP == 56528 && days == 500.2892) ||
+        (HIP == 91009 && days == 114.0199)) return false;
 
     Star* A = nullptr;
     if (hipcache && HIP <= MAX_HIP)
@@ -1029,8 +1061,7 @@ bool CatalogReader::load_Hipparcos_orbit_line(const char* buffer, CelestialObjec
     s->epoch = A->epoch;
 
     //   8- 17  F10.4 d        P        Orbital period                           (DO2)
-    read_field_onebased(buffer, 8, 17, field);
-    s->orbit->period = atof(field) * oneday;
+    s->orbit->period = days * oneday;
 
     //  19- 29  F11.4 d        T       *Time of periastron passage (JD-2440000)  (DO3)
     read_field_onebased(buffer, 19, 29, field);
@@ -1085,20 +1116,31 @@ bool CatalogReader::load_Hipparcos_orbit_line(const char* buffer, CelestialObjec
     s->obliquity = 0;
     s->equinox = 0;
 
-    s->distance_known = true;
-    // Orbital elements supply no visual photometry; preserve measured or unknown V.
-    if (s->absolute_magnitude > 1e28)
+    s->distance_known = A->distance_known;
+    const double p = s->orbit->period;
+    const double axis = s->orbit->photocentric_semimajor_axis;
+    if (!(s->mass > 0) && (s->spectral_type[0] || s->is_bv_observed)) s->estimate_mass();
+    if (!(s->mass > 0) && A->mass > 0 && A->distance_known && axis > 0 && p > 0)
     {
-        s->absolute_magnitude = A->absolute_magnitude + 1;      // garbage number
+        // With negligible secondary light the photocentre traces the primary.
+        // Solve a1^3 (2 pi / P)^2 / G = M2^3 / (M1 + M2)^2.
+        const double f = axis * axis * axis * 4 * _pi * _pi / (G * p * p);
+        if (std::isfinite(f) && f > 0)
+        {
+            double low = 0, high = f + 2 * A->mass;
+            for (int k = 0; k < 64; ++k)
+            {
+                const double mid = (low + high) / 2;
+                const double fraction = mid / (A->mass + mid);
+                if (mid * fraction * fraction < f) low = mid;
+                else high = mid;
+            }
+            apply_orbital_mass(*s, high, "Hipparcos photocentre, negligible companion light", high < A->mass);
+        }
     }
-
-    const double primary_mass = A->mass > 0 ? A->mass : A->estimate_mass();
-    const double companion_mass = s->mass > 0 ? s->mass : s->estimate_mass();
-    if (s->orbit->period > 0 && primary_mass + companion_mass > 0)
-    {
-        const double p = s->orbit->period;
-        s->orbit->semimajor_axis = std::cbrt(G * (primary_mass + companion_mass) * p * p / (4 * _pi * _pi));
-    }
+    estimate_catalog_absolute_magnitude(*s, false, s->mass > 0 && s->mass < A->mass);
+    if (p > 0 && A->mass > 0 && s->mass > 0)
+        s->orbit->semimajor_axis = std::cbrt(G * (A->mass + s->mass) * p * p / (4 * _pi * _pi));
 
     return true;
 }
@@ -1424,7 +1466,6 @@ int CatalogReader::read_Hipparcos_catalog(CelestialObject **cels, int max)
                 s->apparent_magnitude = atof(field);
                 double intrinsic_brightness = pow(magnbase, -s->apparent_magnitude) * pow(fmax(AU, s->distance) / parsec / 10, 2);
                 s->absolute_magnitude = -log(intrinsic_brightness) * invlogmagnbase;
-                if (A && (s->absolute_magnitude < A->absolute_magnitude)) s->absolute_magnitude = A->absolute_magnitude + 1;
             }
         }
         num_read++;
@@ -2402,6 +2443,28 @@ int alienorum::CatalogReader::read_WD_catalog(CelestialObject **objects, int max
         if (temperature > 0) record.temperature.offer(temperature, 1);
         color_astrometry[record.id] = gaia;
     }
+    // Retain previously matched Gaia parallaxes for legacy white dwarfs if
+    // the WD service is offline. Only match a current, exact WD identifier.
+    if (gaia_index.empty())
+    {
+        std::ifstream previous("catalogs/soles_alienorum.dat.previous");
+        for (std::string row; std::getline(previous, row);)
+        {
+            if (row.size() < 655 || row.compare(472, 3, "WDJ")) continue;
+            const auto id = trim(row.substr(455, 12));
+            const auto found = records.find(wd_identifier_key(id));
+            if (id.empty() || found == records.end() || found->second.id != id || color_astrometry.count(id)) continue;
+            WdGaiaRow gaia;
+            gaia.name = trim(row.substr(472, 40));
+            gaia.source = std::strtoull(row.substr(513, 20).c_str(), nullptr, 10);
+            gaia.parallax = std::atof(row.substr(213, 11).c_str()) * fiftyseven * 3600000;
+            if (!gaia.source || !(gaia.parallax > 0) || !wd_j2000_coordinates(gaia.name, gaia.ra, gaia.dec)) continue;
+            gaia.g = std::atof(row.substr(534, 18).c_str());
+            gaia.pmra = std::atof(row.substr(177, 11).c_str()) * oneyear * fiftyseven * 3600000 * cos(gaia.dec);
+            gaia.pmdec = std::atof(row.substr(189, 11).c_str()) * oneyear * fiftyseven * 3600000;
+            color_astrometry.emplace(id, gaia);
+        }
+    }
     std::map<std::string, const WdGaiaRow*> gaia_matches;
     std::unordered_map<uint64_t, int> gaia_uses;
     std::unordered_map<uint64_t, std::string> color_owners;
@@ -2942,13 +3005,8 @@ int CatalogReader::read_CCDM_catalog(CelestialObject **cels, int max)
         if (!(s->orbit->semimajor_axis > 0))
             s->orbit->semimajor_axis = asep * A->distance / 206264.806;
 
-        // Figure the absolute magnitude
-        if (s->distance_known)
-        {
-            double intrinsic_brightness = pow(magnbase, -s->apparent_magnitude) * pow(fmax(AU, s->distance) / parsec / 10, 2);
-            s->absolute_magnitude = -log(intrinsic_brightness) * invlogmagnbase;
-        }
-        if (A && (s->absolute_magnitude < A->absolute_magnitude)) s->absolute_magnitude = A->absolute_magnitude + 1;
+        if (s->distance_known && s->distance > 0 && std::abs(s->apparent_magnitude) < 99)
+            s->absolute_magnitude = s->apparent_magnitude - 5 * log10(s->distance / (10 * parsec));
 
         // TODO: For systems where both members are not already loaded,
         // can load additional members.
@@ -3136,10 +3194,12 @@ int CatalogReader::read_SB9_catalog(CelestialObject **cels, int max)
 
         //  52- 57  F6.3  mag     mag2    ? Magnitude of component 2
         read_field_onebased(buffer, 52, 57, field);
-        if (atof(field)) B->apparent_magnitude = atof(field);
-        double intrinsic_brightness = pow(magnbase, -B->apparent_magnitude) * pow(fmax(AU, B->distance) / parsec / 10, 2);
-        if (B->absolute_magnitude > 1e28) B->absolute_magnitude = -log(intrinsic_brightness) * invlogmagnbase;
-        if (A && (B->absolute_magnitude < A->absolute_magnitude)) B->absolute_magnitude = A->absolute_magnitude + 1;
+        double measured;
+        if (parse_numeric_value(field, measured))
+        {
+            B->apparent_magnitude = measured;
+            if (B->distance > 0) B->absolute_magnitude = measured - 5 * log10(B->distance / (10 * parsec));
+        }
 
         //  93-102  A10   ---     Sp2     MK Spectral type component 2
         read_field_onebased(buffer, 93, 102, field);
@@ -3147,8 +3207,11 @@ int CatalogReader::read_SB9_catalog(CelestialObject **cels, int max)
         if (found < 0) B->estimate_BV();
 
         B->gotta_be_named_something();
-        B->estimate_radius();
-        B->estimate_mass();
+        if (B->spectral_type[0] || B->is_bv_observed)
+        {
+            if (!(B->mass > 0)) B->estimate_mass();
+            if (!(B->volumetric_mean_radius > 0)) B->estimate_radius();
+        }
     }
     fclose(fp);
 
@@ -3209,6 +3272,7 @@ int CatalogReader::read_SB9_catalog(CelestialObject **cels, int max)
         // 124-133  F10.5 km/s    K1      ? Velocity amplitude of primary
         read_field_onebased(buffer, 124, 133, field);
         f = atof(field);
+        const double K1 = f;
         B->orbit->semimajor_axis = (13751000 / oneday)              // convert to m/s
                                    * sqrt(1.0 - B->orbit->eccentricity*B->orbit->eccentricity)
                                    * f
@@ -3223,6 +3287,14 @@ int CatalogReader::read_SB9_catalog(CelestialObject **cels, int max)
                                     * sqrt(1.0 - B->orbit->eccentricity*B->orbit->eccentricity)
                                     * f
                                     * B->orbit->period;
+
+        // Both velocity amplitudes share sin(i), so their ratio is independent
+        // of inclination. The projected separation alone cannot give total mass.
+        auto* primary = B->orbit->center;
+        if (primary && primary->mass > 0 && !(B->mass > 0) && K1 > 0 && f > 0)
+        {
+            apply_orbital_mass(*B, primary->mass * K1 / f, "SB9 velocity ratio and primary mass");
+        }
 
         num_read++;
         if (offset >= (max-1))
@@ -5865,6 +5937,9 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
             }
         }
 
+        // The sequential B label denotes 19 Lyn Ab in star_orbits.dat.
+        // The separately resolved HD 57102 cannot be the 2.26-day inner object.
+        if (A->HD == 57103 && s && s->HD == 57102 && bdyname == "19 Lyn B") s = nullptr;
         if (s == A)
         {
             ++numfails;
@@ -6083,6 +6158,7 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
         if (last == 'y') f = atof(field) * oneyear;
         else if (last == 'd') f = atof(field) * oneday;
         else f = atof(field);
+        const double supplied_period = f;
         if (f && s->orbit) s->orbit->period = f;
 
         read_field_onebased(buffer, 89, 99, field);
@@ -6098,6 +6174,15 @@ int CatalogReader::read_star_orbits_dat(CelestialObject **cels, int first_host)
         else if (last == 's') f = atof(field) * (AU / parsec) * A->distance;
         else f = atof(field);
         if (f && s->orbit) s->orbit->semimajor_axis = f;
+        // Use only a relative axis and period supplied together on this row.
+        // A previously computed axis would just reproduce the assumed mass.
+        if (f > 0 && supplied_period > 0 && A->mass > 0 && !(s->mass > 0) &&
+            (last != 's' || A->distance_known))
+        {
+            const double total = 4 * _pi * _pi * f * f * f / (G * supplied_period * supplied_period);
+            apply_orbital_mass(*s, total - A->mass, "Relative stellar orbit and primary mass");
+        }
+
 
         read_field_onebased(buffer, 113, 123, field);
         if (parse_numeric_value(field, f)) s->orbit->eccentricity = f;
@@ -6702,18 +6787,31 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
             << std::fixed << std::setprecision(2) << value;
         return out.str();
     };
-    if (s->alienorumid.size() <= 14 || !has_catalog_hash(s->alienorumid) ||
-        !valid_alienorum_id(s->alienorumid))
-        put(1, 14, s->alienorumid);
+    // Orbit paths may have several component letters in memory. Published
+    // identifiers use a single letter. ORB1 retains the immediate parent.
+    auto published_id = s->alienorumid;
+    const auto length = published_id.size();
+    if (length >= 4 && published_id[length - 4] == ' ' && published_id[length - 2] == ' ' &&
+        valid_alienorum_id(published_id.substr(0, length - 2)) &&
+        published_id[length - 3] >= 'B' && published_id[length - 3] <= 'Z' &&
+        published_id.back() >= 'B' && published_id.back() <= 'Z')
+        published_id.erase(length - 4, 2);
+    if (published_id.size() <= 14 || !has_catalog_hash(published_id) || !valid_alienorum_id(published_id))
+        put(1, 14, published_id);
     put(16, 54, s->name);
     put(56, 65, s->RA_as_hms(0));
     put(67, 75, s->Decl_as_degms());
     put(77, 82, magnitude(s->apparent_magnitude));
     put(84, 98, s->spectral_type);
-    if (!s->BV_color && !s->is_bv_observed && s->WD.empty()) s->estimate_BV(s->estimate_temperature());
-    if (!s->UB_color && s->WD.empty()) s->estimate_UB(s->estimate_temperature());
-    put(100, 105, magnitude(s->BV_color));
-    put(107, 112, magnitude(s->UB_color));
+    // A default solar colour would become a measured colour on reload.
+    if (s->is_bv_observed || s->BV_color || s->UB_color || s->spectral_type[0] ||
+        s->temperature > 0 || s->absolute_magnitude < 99)
+    {
+        if (!s->BV_color && !s->is_bv_observed && s->WD.empty()) s->estimate_BV(s->estimate_temperature());
+        if (!s->UB_color && s->WD.empty()) s->estimate_UB(s->estimate_temperature());
+        put(100, 105, magnitude(s->BV_color));
+        put(107, 112, magnitude(s->UB_color));
+    }
     if (s->HD) put(114, 119, std::to_string(s->HD));
     if (s->HIP) put(121, 126, std::to_string(s->HIP));
     if (s->HR) put(128, 133, std::to_string(s->HR));
@@ -6789,7 +6887,7 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
     put(570, 601, provenance_column(s->wd_color_source));
     put(603, 634, provenance_column(s->wd_temperature_source));
     put(636, 655, std::to_string(s->wd_color_revision));
-    append_extended_catalog_ids(line, s->alienorumid, parent_id);
+    append_extended_catalog_ids(line, published_id, parent_id);
     if (!extensions) return line;
     const auto link_key = [](const Star* object)
     {
@@ -7058,11 +7156,78 @@ void alienorum::reconcile_catalog_companion_photometry(Star& star)
     }
 }
 
+// During a source rebuild, an earlier release may be retained alongside the
+// inputs as soles_alienorum.dat.previous. Its published IDs and Gaia G data
+// are absent from the astrometry tables. Never import its component graph.
+static void recover_published_star_fields()
+{
+    std::ifstream previous("catalogs/soles_alienorum.dat.previous");
+    if (!previous) return;
+    std::unordered_map<std::string, Star*> names;
+    std::unordered_map<uint32_t, Star*> hips, henry_draper;
+    const auto unique = [](auto& index, const auto& key, Star* star)
+    {
+        auto [it, inserted] = index.emplace(key, star);
+        if (!inserted) it->second = nullptr;
+    };
+    for (int i = 0; cels[i]; ++i)
+    {
+        if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
+        auto* star = static_cast<Star*>(cels[i]);
+        if (star->HIP) unique(hips, star->HIP, star);
+        if (star->HD) unique(henry_draper, star->HD, star);
+        if (*star->name) unique(names, std::string(star->name), star);
+    }
+    for (std::string row; std::getline(previous, row);)
+    {
+        if (row.size() < 655 || row[0] == '#' || row.compare(468, 3, "SC2")) continue;
+        const uint32_t hip = std::atoi(row.substr(120, 6).c_str());
+        const uint32_t hd = std::atoi(row.substr(113, 6).c_str());
+        auto* star = hip && hips.count(hip) ? hips.at(hip) : nullptr;
+        if (!star && !hip && hd && henry_draper.count(hd)) star = henry_draper.at(hd);
+        if (!star)
+        {
+            const auto match = names.find(trim(row.substr(15, 39)));
+            if (match == names.end() || !match->second) continue;
+            star = match->second;
+            if ((hip && star->HIP != hip) || (hd && star->HD != hd)) continue;
+        }
+        const auto extended = extended_catalog_ids(row).first;
+        const auto id = extended.empty() ? trim(row.substr(0, 14)) : std::string(extended);
+        if (star->alienorumid.empty() && valid_alienorum_id(id)) star->alienorumid = id;
+        const auto gaia = std::strtoull(row.substr(513, 20).c_str(), nullptr, 10);
+        if (gaia && (!star->gaia_source_id || star->gaia_source_id == gaia))
+        {
+            // A census magnitude without a source ID may belong to a nearby
+            // component. Prefer the measured G paired with this Gaia identity.
+            const bool paired = star->gaia_source_id == gaia;
+            star->gaia_source_id = gaia;
+            double magnitude;
+            if ((!paired || star->gaia_g_magnitude >= 99) && parse_numeric_value(row.substr(534, 18), magnitude) &&
+                std::abs(magnitude) < 99) star->gaia_g_magnitude = magnitude;
+        }
+        if (!star->stellar_parameters.contains("pastel_temperature"))
+        {
+            const auto pos = row.find(" PAR1 ", 655);
+            std::string encoded;
+            if (pos == std::string::npos || !(std::istringstream(row.substr(pos + 6)) >> std::quoted(encoded))) continue;
+            const auto parameters = json::parse(encoded, nullptr, false);
+            const int kelvin = std::atoi(row.substr(268, 6).c_str());
+            if (kelvin > 0 && parameters.contains("pastel_temperature"))
+            {
+                star->temperature = kelvin;
+                star->stellar_parameters["pastel_temperature"] = parameters.at("pastel_temperature");
+            }
+        }
+    }
+}
+
 int alienorum::CatalogReader::write_condensed_star_cat(ConsBins cb)
 {
     load_brown_dwarf_supplement();
     finalize_brown_catalog();
     reconcile_catalog_star_copies();
+    recover_published_star_fields();
     restore_catalog_component_ids();
     int i, n, written = 0;
     char c;
@@ -7329,13 +7494,6 @@ int alienorum::CatalogReader::apply_gaia_astrometry(CelestialObject** cels)
         path = "catalogs" _FILESLASH "GAIA" _FILESLASH "hgca_edr3.dat";
     }
 
-    FILE* fp = fopen(path.c_str(), "r");
-    if (!fp)
-    {
-        std::cerr << "Notice: Gaia astrometry catalog not available (" << path << ")." << std::endl;
-        return 0;
-    }
-
     struct GaiaAstRecord
     {
         uint64_t source_id = 0;
@@ -7349,8 +7507,64 @@ int alienorum::CatalogReader::apply_gaia_astrometry(CelestialObject** cels)
 
     std::vector<GaiaAstRecord> gaia_table(MAX_HIP + 1);
 
+    // Brandt's pinned HGCA vEDR3 FITS release has a primary header and a
+    // three-block BINTABLE header. Columns 1–11 use big-endian J,K,D,D,E,E,8A,E,E,E,E.
+    const bool binary = !file_exists(path.c_str());
+    if (binary) path = "catalogs/GAIA/HGCA_vEDR3.fits";
+    FILE* fp = fopen(path.c_str(), "rb");
+    if (!fp)
+    {
+        std::cerr << "Gaia astrometry catalog unavailable (" << path << ")." << std::endl;
+        return 0;
+    }
+    if (binary)
+    {
+        char header[4 * 2880];
+        unsigned char row[172];
+        if (fread(header, 1, sizeof(header), fp) != sizeof(header) ||
+            std::string_view(header + 2880, sizeof(header) - 2880).find("NAXIS1  =                  172") == std::string_view::npos ||
+            std::string_view(header + 2880, sizeof(header) - 2880).find("NAXIS2  =               115346") == std::string_view::npos)
+        {
+            fclose(fp);
+            std::cerr << "Unexpected HGCA vEDR3 table layout." << std::endl;
+            return 0;
+        }
+        const auto integer = [&](int offset, int bytes)
+        {
+            uint64_t value = 0;
+            for (int i = 0; i < bytes; ++i) value = (value << 8) | row[offset + i];
+            return value;
+        };
+        const auto real = [&](int offset)
+        {
+            const uint32_t bits = integer(offset, 4);
+            float value;
+            memcpy(&value, &bits, sizeof(value));
+            return value;
+        };
+        for (int i = 0; i < 115346; ++i)
+        {
+            if (fread(row, 1, sizeof(row), fp) != sizeof(row))
+            {
+                fclose(fp);
+                std::cerr << "Incomplete HGCA vEDR3 table." << std::endl;
+                return 0;
+            }
+            const auto hip = integer(0, 4);
+            if (!hip || hip > MAX_HIP || !(real(44) > 0)) continue;
+            auto& record = gaia_table[hip];
+            record.source_id = integer(4, 8);
+            record.plx_mas = real(44);
+            record.pm_ra = real(52);
+            record.pm_dec = real(56);
+            record.rv_kms = real(28);
+            record.has_rv = std::isfinite(record.rv_kms);
+            record.valid = true;
+        }
+    }
+
     char buffer[1024];
-    while (fgets(buffer, sizeof(buffer), fp))
+    while (!binary && fgets(buffer, sizeof(buffer), fp))
     {
         if (buffer[0] == '#' || buffer[0] == '\n' || buffer[0] == '\r')
         {
@@ -8216,14 +8430,16 @@ int alienorum::CatalogReader::read_condensed_star_cat()
 
         read_field_onebased(buffer, 245, 255, field);
         s->mass = atof(field) * solar_mass;
-        if (s->mass < jupiter_mass) s->mass = s->estimate_mass();
+        const bool can_calibrate = s->spectral_type[0] || s->is_bv_observed || s->absolute_magnitude < 99;
+        if (s->mass < jupiter_mass && can_calibrate && !(s->mass > 0 && s->stellar_parameters.contains("mass_method")))
+            s->mass = s->estimate_mass();
 
         read_field_onebased(buffer, 257, 267, field);
         s->volumetric_mean_radius = atof(field) * solar_radius;
         if (!(s->volumetric_mean_radius > 0) || !std::isfinite(s->volumetric_mean_radius) ||
             (!s->is_white_dwarf() && s->volumetric_mean_radius < 0.5 * jupiter_radius))
         {
-            s->volumetric_mean_radius = s->estimate_radius();
+            if (can_calibrate) s->volumetric_mean_radius = s->estimate_radius();
         }
 
         read_field_onebased(buffer, 269, 274, field);

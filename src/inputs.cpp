@@ -1,3 +1,4 @@
+#include "sky_brightness.h"
 #include "debris_disks.h"
 #include "catalog_lock_trace.h"
 #include <random>
@@ -924,8 +925,8 @@ void process_key_cmd_char(char c)
         open_app_dialog(addcelwnd);
         break;
 
-        case 'b': global_brightness *= 1.1; viewchanged = true; break;
-        case 'B': global_brightness *= 0.9; viewchanged = true; break;
+        case 'b': sky_brightness *= 1.1; global_brightness *= 1.1; viewchanged = true; break;
+        case 'B': sky_brightness *= 0.9; global_brightness *= 0.9; viewchanged = true; break;
         case 'c': show_consln = !show_consln; break;
         case 'C': cbolbls_selected_idx = lbltype_sunlike; show_labels = true; break;
         case 'd': step_simulation_time(daystep); break;
@@ -981,7 +982,7 @@ void process_key_cmd_char(char c)
             if (whereami >= 0 && cels[whereami] == cels[whereami]->cenobj) cbolbls_selected_idx = lbltype_brightest;
             set_viewer_location_and_plane();
             selected = trackidx = -1;
-            global_brightness = default_brightness;
+            sky_brightness = global_brightness = default_brightness;
             viewer_locale = "";
             zoom = global_brightness = 1;
         }
@@ -1026,7 +1027,7 @@ void process_key_cmd_char(char c)
         viewer_locale = "";
         save_viewer_latlon = true;
         set_viewer_location_and_plane();
-        global_brightness = default_brightness;
+        sky_brightness = global_brightness = default_brightness;
         global_gamma = viewer_gamma;
         neighb_rthresh = 25 * light_year;
         show_consln = show_grid = show_labels = lbl_localsys = show_localsys = show_sats = statuswnd = objinfwnd = label_galaxies = show_galaxy_band = show_debris_disks = true;
@@ -1219,7 +1220,7 @@ void process_key_cmd_char(char c)
         case '!': show_consln = show_grid = show_labels = label_favestars = lbl_localsys = show_orbits = label_galaxies = show_axes = false; break;
         case '%':
         zoom = 1;
-        global_brightness = default_brightness;
+        sky_brightness = global_brightness = default_brightness;
         viewchanged = true;
         if (view_mode == vm_skymap || is_surface_map_view(view_mode)) altitude = 0;
         break;
@@ -1941,7 +1942,7 @@ void process_key_shift_F9()
 {
     process_key_cmd_char('1');
     zoom = 1;
-    global_brightness = 1;
+    sky_brightness = global_brightness = 1;
     show_clouds = show_terrain = false;         // Performance fix.
     go_to_tonight();
 }
@@ -2039,7 +2040,7 @@ bool apply_object_search_action(const ObjectSearchMatch& match, ObjectSearchActi
             viewer_locale.clear();
             set_viewer_location_and_plane();
             selected = trackidx = -1;
-            global_brightness = default_brightness;
+            sky_brightness = global_brightness = default_brightness;
             zoom = 1;
             viewchanged = true;
             break;

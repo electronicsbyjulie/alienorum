@@ -622,9 +622,9 @@ double CelestialObject::viewer_magnitude(CelestialLocation seen_from)
         throw 0xbadc0de;
     }
     double r = seen_from.distance_to(location) / parsec / 10;
-    double intrinsic = pow(magnbase, -absolute_magnitude);
-    double apparent = intrinsic / (r*r);
-    return -log(apparent) * invlogmagnbase;
+    if (!(r > 0) || !std::isfinite(r) || !std::isfinite(absolute_magnitude) || absolute_magnitude >= 1e28)
+        return 1e29;
+    return absolute_magnitude + 5 * log10(r);
 }
 
 double CelestialObject::distance_from_magnitudes(double apparent, double absolute)

@@ -1,3 +1,4 @@
+#include "../sky_brightness.h"
 #include "../debris_disks.h"
 #include "../classes/planetinference.h"
 #include "../classes/planetobservations.h"
@@ -17623,4 +17624,135 @@ TEST_F(RenderingRegressionTest, DebrisCatalogRetainsLimitsMissingFieldsAndAltern
     EXPECT_DOUBLE_EQ(debris_belt(*star)->radiusAU, 26.4);
     star->catalog_aliases.clear();
     EXPECT_FALSE(debris_belt(*star));
+}
+
+TEST_F(RenderingRegressionTest, ExtendedSkyKeepsManualBrightnessWhenZooming)
+{
+    auto* host = make_star("Beta Pictoris");
+    host->HD = 39060;
+    host->absolute_magnitude = 2.42;
+    host->right_ascension = host->declination = 0;
+    host->has_disk = true;
+    host->disk_heliocen_inclination = host->disk_heliocen_node = half_pi;
+    Galaxy* galaxy = new Galaxy();
+    strcpy(galaxy->name, "Milky Way");
+    galaxy->volumetric_mean_radius = 50000 * light_year;
+    galaxy->tmprel = Point(0, 0, 26000 * light_year);
+    append_cel(galaxy);
+    set(inside_galaxy_idx, galaxy->seqno);
+    set(show_galaxy_band, true);
+    set(show_debris_disks, true);
+    set(here, CelestialLocation{});
+    host->location = here;
+    invalidate_frame_objects();
+    set(global_brightness, default_brightness);
+    set(sky_brightness, default_brightness);
+    set(viewchanged, viewchanged);
+    set(scrollhold, scrollhold);
+    auto measure = [&]()
+    {
+        draw_galaxy_band();
+        int band = 0;
+        for (auto& vertex : ImGui::GetBackgroundDrawList()->VtxBuffer)
+            band = std::max(band, int(vertex.col >> IM_COL32_A_SHIFT));
+        render();
+        ImGui::NewFrame();
+        draw_debris_disks();
+        auto pixels = render();
+        ImGui::NewFrame();
+        return std::pair<int,int>{band, pixels[(54*192+96)*4]};
+    };
+    auto normal = measure();
+    ASSERT_GT(normal.first, 0);
+    ASSERT_GT(normal.second, 0);
+    for (int i=0; i<12; ++i) process_key_cmd_char('*');
+    ASSERT_GT(zoom, 3);
+    auto magnified = measure();
+    EXPECT_EQ(magnified.first, normal.first);
+    EXPECT_NEAR(magnified.second, normal.second, 1);
+    for (int i=0; i<10; ++i) process_key_cmd_char('b');
+    auto bright = measure();
+    EXPECT_GT(bright.first, normal.first);
+    EXPECT_GT(bright.second, normal.second);
+    for (int i=0; i<10; ++i) process_key_cmd_char('/');
+    auto reduced = measure();
+    EXPECT_EQ(reduced.first, bright.first);
+    EXPECT_NEAR(reduced.second, bright.second, 1);
+    process_key_cmd_char('%');
+    EXPECT_EQ(measure(), normal);
+}
+
+TEST_F(RenderingRegressionTest, BetaPictorisDustAgreesWithDenseIntegrationThroughTheInnerCavity)
+{
+    // A tilted view from inside a broad belt. Compare with uniform steps in
+    // camera distance, independently of GPU clipping, remapping and quadrature.
+    const double sigma = 92.0 / (105 * 2.355), aspect = .069;
+    for (double tilt : {.09, .32})
+    {
+        double ny = cos(tilt), nz = sin(tilt);
+        DebrisDraw belt;
+        belt.zoom = 1;
+        belt.parameters = {0, 0, .8f, float(sigma), 0, float(ny), float(nz), float(aspect),
+            12, 12, 12, .5625f, -1, -1, 1, 1};
+        queue_debris(belt);
+        auto pixels = render();
+        ImGui::NewFrame();
+        auto smooth = [](double t)
+        {
+            t = std::clamp(t, 0., 1.);
+            return t*t*(3-2*t);
+        };
+        double total = 0, worst = 0;
+        int rays = 0;
+        for (int y = 3; y < 108; y += 2)
+        {
+            for (int x = 96; x < 190; x += 4)
+            {
+                Point ray((x+.5-96)/96, (y+.5-54)/96, 1);
+                ray.scale(1);
+                double light = 0;
+                constexpr double step = 4./4096;
+                for (int k = 0; k < 4096; ++k)
+                {
+                    double t = (k+.5)*step;
+                    double px = ray.x*t, py = ray.y*t, pz = ray.z*t-.8;
+                    double r = sqrt(px*px + pow(py*nz-pz*ny, 2));
+                    if (r <= .1) continue;
+                    double u = fabs(r-1)/sigma, v = fabs(py*ny+pz*nz)/(aspect*r);
+                    if (u >= 3 || v >= 3) continue;
+                    double d2 = r*r + pow(py*ny+pz*nz, 2);
+                    double phase = 1.1225 + .7*(t-.8*ray.z)/sqrt(d2);
+                    double taper = smooth((r-.1)/.25)*smooth((3-std::max(u,v))/.5);
+                    light += .8775*exp(-.5*(u*u+v*v))*taper/(r*d2*pow(phase,1.5));
+                }
+                light *= step*12/(sqrt(2*_pi)*aspect);
+                double expected = 255*(.065*log1p(light)+.025*sqrt(light/(1+light)));
+                double error = fabs(pixels[(y*192+x)*4]-expected);
+                total += error;
+                worst = std::max(worst, error);
+                ++rays;
+            }
+        }
+        EXPECT_LT(total/rays, 1.0) << tilt;
+        EXPECT_LT(worst, 6.0) << tilt;
+    }
+}
+
+TEST_F(RenderingRegressionTest, ObjectPanelReportsMissingStellarMagnitude)
+{
+    make_star("Observer");
+    auto* host = make_star("Unmeasured companion");
+    host->absolute_magnitude = 1e29;
+    host->location.system_center = Point(10 * parsec, 0, 0);
+    set(view_mode, vm_spaceship);
+    set(is_an_obj_under_cursor, host->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(objinfwnd, true);
+    surface_magnitudes.assign(ncelobjs, host->viewer_magnitude(here));
+    EXPECT_TRUE(std::isfinite(surface_magnitudes.back()));
+    set(vmag_cache, surface_magnitudes.data());
+    Readout fields;
+    draw_objinf_window(ImGui::GetIO(), &fields);
+    EXPECT_EQ(fields.value("magnitude"), "unavailable");
 }

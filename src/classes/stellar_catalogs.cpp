@@ -239,7 +239,24 @@ void CatalogReader::prepare_stellar_chemistry()
         for (auto& row : table["rows"]) row["st_metratio"] = "[Fe/H]";
         apply_metals(table["rows"], "exoplanet.eu");
     }
-    if (snapshot("catalogs/XHIP/stellar_metallicity.json", vizier,
+    // The fixed-width XHIP table remains usable when the TAP service is offline.
+    const std::string xhip = "catalogs/XHIP/stellar_metallicity.json";
+    if (!std::filesystem::exists(xhip) && !abort_load)
+    {
+        std::ifstream source("catalogs/XHIP/main.dat");
+        json rows = json::array();
+        for (std::string line; std::getline(source, line);)
+        {
+            if (line.size() < 298) continue;
+            double hip, value, error;
+            if (!parse_numeric_value(line.substr(0, 6), hip) || !parse_numeric_value(line.substr(286, 5), value)) continue;
+            json row = {{"HIP", hip}, {"[Fe/H]", value}, {"q_[Fe/H]", line.substr(297, 1)}};
+            if (parse_numeric_value(line.substr(292, 4), error)) row["e_[Fe/H]"] = error;
+            rows.push_back(std::move(row));
+        }
+        if (!rows.empty()) save_snapshot(xhip, {{"schema", 1}, {"source", "V/137D/main.dat"}, {"rows", std::move(rows)}});
+    }
+    if (snapshot(xhip, vizier,
         "select HIP,Comp,\"[Fe/H]\",\"e_[Fe/H]\",\"q_[Fe/H]\" from \"V/137D/XHIP\" where \"[Fe/H]\" is not null", 50000, table))
     {
         for (const auto& row : table["rows"])
