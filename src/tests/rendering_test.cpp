@@ -17756,3 +17756,66 @@ TEST_F(RenderingRegressionTest, ObjectPanelReportsMissingStellarMagnitude)
     draw_objinf_window(ImGui::GetIO(), &fields);
     EXPECT_EQ(fields.value("magnitude"), "unavailable");
 }
+
+TEST_F(RenderingRegressionTest, SnapshotNamesTrackedPlanetFromObserver)
+{
+    auto* observer = make_star("Beta Pictoris");
+    auto* sun = make_star("Sun");
+    auto* saturn = make_planet(sun, "Saturn");
+    set(view_mode, vm_spaceship);
+    set(viewer_locale, std::string());
+    set(whereami, observer->seqno);
+    set(trackidx, saturn->seqno);
+    set(selected, sun->seqno);
+    EXPECT_EQ(snapshot_basename(), "Saturn from Beta Pictoris");
+    observer->local_name = "Bet Pic";
+    EXPECT_EQ(snapshot_basename(), "Saturn from Bet Pic");
+    whereami = -1;
+    EXPECT_EQ(snapshot_basename(), "Saturn from space");
+}
+
+TEST_F(RenderingRegressionTest, InterstellarRingZoomLeavesSkyOutsideTheEllipseUntouched)
+{
+    const double distance = 64.04083 * light_year;
+    const double magnification = 1303090003.874164;
+    const auto capture = [&](bool rings)
+    {
+        impostor_begin_frame();
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0),
+            ImVec2(render_width, render_height), IM_COL32(80, 81, 84, 255));
+        if (rings)
+        {
+            RingImpostorInput input{};
+            input.cz = distance;
+            input.inner_r = 60268000;
+            input.outer_r = 137000000;
+            input.normal[1] = .8;
+            input.normal[2] = .6;
+            input.oblateness = .098;
+            input.fallback_color = IM_COL32(225, 208, 192, 255);
+            input.amt_lit = 1;
+            input.light_dir[2] = -1;
+            EXPECT_TRUE(queue_ring_impostor(input, magnification, dispcx, dispcy, dispcx));
+        }
+        auto pixels = render();
+        ImGui::NewFrame();
+        return pixels;
+    };
+    const auto sky = capture(false);
+    const auto rings = capture(true);
+    const double scale = magnification * dispcx / distance;
+    int lit = 0, leaked = 0;
+    for (int y = 0; y < render_height; ++y)
+    {
+        for (int x = 0; x < render_width; ++x)
+        {
+            const double radius = std::hypot(x + .5 - dispcx, (y + .5 - dispcy) / .6);
+            const size_t pixel = (y * render_width + x) * 4;
+            if (rings[pixel] == sky[pixel]) continue;
+            if (radius > 137000000 * scale + 2 || radius < 60268000 * scale - 2) ++leaked;
+            if (rings[pixel] > sky[pixel]) ++lit;
+        }
+    }
+    EXPECT_GT(lit, 300);
+    EXPECT_EQ(leaked, 0);
+}

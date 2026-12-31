@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <SDL.h>
 #include <SDL_opengl.h>
 
@@ -11,6 +12,8 @@ extern bool redlight_mode;
 
 namespace alienorum
 {
+    std::string snapshot_basename();
+
     inline bool draw_snapshot_scene(bool, bool, bool splash)
     {
         return !splash;

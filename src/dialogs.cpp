@@ -18,6 +18,7 @@
 #endif
 
 #include "dialogs.h"
+#include "snapshot_frame.h"
 #include "classes/surfaceclimate.h"
 #include "classes/surfacenavigation.h"
 #include "classes/planetinference.h"
@@ -722,6 +723,7 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
 
     status.text({"zoom", "Zoom (*/):"}, "%.6f", zoom);
     status.text({"brightness", "Brghtns (B):"}, "%.6f", global_brightness);
+    status.text({"gamma", "Gamma (`):"}, "%.6f", get_gamma());
 
     /* flagstr = (std::string)"Gamma (`): " + std::to_string(get_gamma());
     ImGui::Text("%s", flagstr.c_str()); */
@@ -732,13 +734,6 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
         + std::string(redlight_mode ? "ON" : "OFF");
     ImGui::Text("%s", flagstr.c_str());
 
-    flagstr = (std::string)"Obj info (N): "
-        + std::string(objinfwnd ? "ON" : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
-
-    flagstr = (std::string)"Status (S): "
-        + std::string(statuswnd ? "ON" : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
 
     flagstr = (std::string)"RA/Decl (G): "
         + std::string(show_grid ? "ON" : "OFF");
@@ -762,6 +757,10 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
     ImGui::Separator();*/
 
     status.text({"labels", "Labels (L):"}, "%s", show_labels ? (shortnames ? "SHORT" : "ON") : "OFF");
+    status.text({"labels", "Orbits (Sh+O):"}, "%s", show_orbits ? (show_localsys ? "ON" : "(hidden)") : "OFF");
+    status.text({"labels", "RA/Decl (G):"}, "%s", show_grid ? "ON" : "OFF");
+    status.text({"labels", "Cons ln (C):"}, "%s", show_consln ? (draw_actual_conslines ? "ON" : "(hidden)") : "OFF");
+    status.text({"labels", "Redlight (Sh+R):"}, "%s", redlight_mode ? "ON" : "OFF");
 
     // Pass in the preview value visible before opening the combo (it could technically be different contents or not pulled from items[])
     ImGuiComboFlags cbolbls_flags = 0;
@@ -5658,3 +5657,36 @@ void draw_app_window_template(ImGuiIO& io)
         is_mouse_over_window = true;
 }
 #endif
+
+std::string alienorum::snapshot_basename()
+{
+    std::string subject;
+    if (trackidx >= 0) subject = cels[trackidx]->name;
+    else if (selected >= 0) subject = cels[selected]->name;
+    else if (biggest_cel && biggest_cel->onscreen && bigcel_sz >= 4 &&
+        view_mode != vm_skymap && !is_surface_map_view(view_mode) && view_mode != vm_system)
+        subject = biggest_cel->name;
+
+    const bool map = view_mode == vm_skymap || view_mode == vm_system;
+    const int origin = map && trackidx >= 0 ? trackidx : whereami;
+    std::string location = "snapshot";
+    if (view_mode == vm_system && mycenobj) location = std::string(mycenobj->name) + ".system";
+    else if (origin >= 0)
+    {
+        auto* body = cels[origin];
+        location = body->name;
+        if (view_mode == vm_spaceship)
+        {
+            if (!viewer_locale.empty()) location = viewer_locale;
+            else if (body->typeclass() == class_star && !static_cast<Star*>(body)->local_name.empty())
+                location = static_cast<Star*>(body)->local_name;
+        }
+    }
+    else if (!subject.empty()) location = "space";
+
+    if (view_mode == vm_skymap) location += ".skymap";
+    if (view_mode == vm_sunclock) location += ".sunclock";
+    if (view_mode == vm_bumpmap) location += ".bumpmap";
+    if (view_mode == vm_thermal) location += ".thermal";
+    return subject + (!subject.empty() && !map ? " from " : "") + location;
+}

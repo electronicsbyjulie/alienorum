@@ -1237,33 +1237,7 @@ int main (int argc, char** argv)
             // Format the time into a stringstream
             std::stringstream shnapsot_fname;
 
-            int nameidx = trackidx;
-            if (nameidx < 0) nameidx = whereami;
-
-            std::string snapname = (nameidx >= 0)
-                ? ((view_mode == vm_system) ? (std::string(mycenobj->name) + std::string(".system")) : cels[nameidx]->name)
-                : "snapshot"
-                ;
-
-            std::string subject
-                = (trackidx >= 0)
-                ? cels[trackidx]->name
-                : ( (selected >= 0)
-                    ? cels[selected]->name
-                    : ((biggest_cel && biggest_cel->onscreen && (bigcel_sz >= 4) && (view_mode != vm_skymap && !is_surface_map_view(view_mode) && view_mode != vm_system))
-                        ? std::string(biggest_cel->name) // + std::string(".")
-                        : std::string("")
-                        ));
-
-            if (view_mode == vm_skymap) snapname += ".skymap";
-            if (view_mode == vm_sunclock) snapname += ".sunclock";
-            if (view_mode == vm_bumpmap) snapname += ".bumpmap";
-            if (view_mode == vm_thermal) snapname += ".thermal";
-
-            shnapsot_fname << snapdir << _FILESLASH
-                << subject
-                << ((subject.size() && snapname.size() && view_mode != vm_skymap && view_mode != vm_system) ? " from " : "")
-                << snapname << "." 
+            shnapsot_fname << snapdir << _FILESLASH << snapshot_basename() << "."
                 << std::put_time(std::localtime(&time_t_now), "%Y%m%d.%H%M%S") 
                 << ".png";
 

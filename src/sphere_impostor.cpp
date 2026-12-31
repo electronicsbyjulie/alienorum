@@ -1569,15 +1569,20 @@ void main()
         "    float s = dot(vNormal, vCenter) / denom;\n"
         "    if (s <= 0.0) discard;\n"              // ring-plane hit is behind the camera
         "\n"
-        "    vec3 p = dirN * s;\n"
-        "    vec3 rel = p - vCenter;\n"
+        // Intersect relative to the planet. At interstellar distances the
+        // ring depth is smaller than a float ULP at the camera distance.
+        "    vec3 offset = dir * vCenter.z - vCenter;\n"
+        "    vec3 rel = offset - dirN * (dot(vNormal, offset) / denom);\n"
         "    float ringDist = length(rel);\n"
-        "    float dR = clamp(fwidth(ringDist), 1e-6, max(1e-6, 0.5 * (uVisibleOuter - vRhoInner)));\n"
+        // Radii are in units of camera distance. A fixed floor spreads
+        // sub-microradian rings across the entire bounding rectangle.
+        "    float edgeFloor = 1e-6 * vRhoInner;\n"
+        "    float dR = clamp(fwidth(ringDist), edgeFloor, max(edgeFloor, 0.5 * (uVisibleOuter - vRhoInner)));\n"
         "    float ringCoverage = clamp(min((ringDist - vRhoInner) / dR, (uVisibleOuter - ringDist) / dR) + 0.5, 0.0, 1.0);\n"
         "    if (ringCoverage <= 0.0) discard;\n"
         "\n"
         "    vec3 dirS = dirN + vNormal * (dot(dirN, vNormal) * (vInvFlatten - 1.0));\n"
-        "    vec3 cenS = vCenter + vNormal * (dot(vCenter, vNormal) * (vInvFlatten - 1.0));\n"
+        "    vec3 cenS = -rel;\n"
         "    float dirSLen = length(dirS);\n"
         "    vec3 dirSN = dirS / dirSLen;\n"
         "    float tca = dot(cenS, dirSN);\n"
@@ -1586,13 +1591,13 @@ void main()
         "    if (vRhoInner < 0.999)\n"
         "    {\n"
         "        float dPlanet = sqrt(max(0.0, d2));\n"
-        "        float dP = max(fwidth(dPlanet), 1e-6);\n"
+        "        float dP = max(fwidth(dPlanet), edgeFloor);\n"
         "        float unoccluded = clamp((dPlanet - vRhoInner) / dP + 0.5, 0.0, 1.0);\n"
         "        if (unoccluded < 1.0)\n"
         "        {\n"
         "            float thc = sqrt(max(0.0, vRhoInner*vRhoInner - min(d2, vRhoInner*vRhoInner)));\n"
         "            float tSphereNear = (tca - thc) / dirSLen;\n"
-        "            if (tSphereNear > 0.0 && tSphereNear < s)\n"
+        "            if (tSphereNear > -s && tSphereNear < 0.0)\n"
         "            {\n"
         "                if (unoccluded <= 0.0) discard;\n"
         "                ringCoverage *= unoccluded;\n"
@@ -1636,7 +1641,7 @@ void main()
         "    if (vSelfLuminous > 0.5) isDay = 1.0;\n"
         "    else\n"
         "    {\n"
-        "        vec3 toCenter = vCenter - p;\n"
+        "        vec3 toCenter = -rel;\n"
         "        float tl = dot(toCenter, vLightDir);\n"
         "        vec3 perp2 = toCenter - vLightDir * tl;\n"
         "        float d2shadow = dot(perp2, perp2);\n"
@@ -1716,7 +1721,10 @@ void main()
         "    dvec3 p = dirN * s;\n"
         "    dvec3 rel = p - cen;\n"
         "    double ringDist = length(rel);\n"
-        "    float dR = clamp(fwidth(float(ringDist)), 1e-6, max(1e-6, 0.5 * float(double(uVisibleOuter) - rhoInner)));\n"
+        // Radii are in units of camera distance. A fixed floor spreads
+        // sub-microradian rings across the entire bounding rectangle.
+        "    float edgeFloor = 1e-6 * vRhoInner;\n"
+        "    float dR = clamp(fwidth(float(ringDist)), edgeFloor, max(edgeFloor, 0.5 * float(double(uVisibleOuter) - rhoInner)));\n"
         "    float ringCoverage = clamp(min(float(ringDist - rhoInner) / dR, float(double(uVisibleOuter) - ringDist) / dR) + 0.5, 0.0, 1.0);\n"
         "    if (ringCoverage <= 0.0) discard;\n"
         "\n"
@@ -1738,7 +1746,7 @@ void main()
         "    if (rhoInner < 0.999lf)\n"
         "    {\n"
         "        float dPlanet = float(sqrt(max(0.0lf, d2)));\n"
-        "        float dP = max(fwidth(dPlanet), 1e-6);\n"
+        "        float dP = max(fwidth(dPlanet), edgeFloor);\n"
         "        float unoccluded = clamp((dPlanet - float(rhoInner)) / dP + 0.5, 0.0, 1.0);\n"
         "        if (unoccluded < 1.0)\n"
         "        {\n"
@@ -1846,10 +1854,13 @@ void main()
         // mipmaps. Falls back to the original float shader on hardware without
         // GL_ARB_gpu_shader_fp64 -- older Intel integrated GPUs mainly -- so unsupported
         // hardware sees exactly today's behavior rather than losing rings outright.
-        if (!try_build_ring_program(kRingFragmentShaderSrcDouble)
+        // Some drivers crash compiling an unsupported extension instead of
+        // returning a compile error. Check before submitting the shader.
+        const bool fp64 = SDL_GL_ExtensionSupported("GL_ARB_gpu_shader_fp64");
+        if ((!fp64 || !try_build_ring_program(kRingFragmentShaderSrcDouble))
             && !try_build_ring_program(kRingFragmentShaderSrc))
         {
-            std::cerr << "Ring impostor: shader build failed (both double and float variants)." << std::endl;
+            std::cerr << "Ring impostor: no usable shader variant." << std::endl;
             s_ring_gl_failed = true;
             return;
         }
