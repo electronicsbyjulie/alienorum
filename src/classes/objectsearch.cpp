@@ -1,5 +1,4 @@
 #include "objectsearch.h"
-#include "alienorumid.h"
 #include "planet.h"
 #include "star.h"
 #include "cons.h"
@@ -84,10 +83,8 @@ namespace
             };
             for (const auto& alias : star.catalog_aliases) add_identity(names, alias);
             for (const std::string& alias : {star.local_name, std::string(star.Bayer), std::string(star.Flamsteed),
-                std::string(star.Gliese), star.alienorumid, star.WD, star.gaia_wd_name, star.CCDM})
+                std::string(star.Gliese), star.WD, star.gaia_wd_name, star.CCDM})
                 add_identity(names, alias);
-            const auto catalog_id = catalog_id_key(star.alienorumid);
-            if (catalog_id != star.alienorumid) add_identity(names, catalog_id);
             for (const auto& identifier : {std::make_pair("HD", star.HD), std::make_pair("HIP", star.HIP)})
             {
                 if (!identifier.second) continue;
@@ -294,7 +291,7 @@ std::string alienorum::object_search_key(const std::string& input)
 ObjectSearchResponse alienorum::search_objects(const std::string& query, size_t display_limit)
 {
     ObjectSearchResponse response;
-    const std::string key = object_search_key(catalog_id_key(trim(query)));
+    const std::string key = object_search_key(trim(query));
     if (key.empty()) return response;
     std::lock_guard<std::recursive_mutex> lock(catalog_mutex);
     if (!cels) { response.state = ObjectSearchState::absent; return response; }

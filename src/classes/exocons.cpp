@@ -273,10 +273,6 @@ namespace alienorum
         {
             return trim(s->Gliese);
         }
-        if (s->alienorumid.size())
-        {
-            return trim(s->alienorumid);
-        }
         return "";
     }
 
@@ -293,14 +289,6 @@ namespace alienorum
         if (s->Gouldcons[0])
         {
             std::string c = s->Gouldcons;
-            if (ExoConsGenerator::find_iau_def(c))
-            {
-                return c;
-            }
-        }
-        if (s->alienorumid.size())
-        {
-            std::string c = cons_from_alienorumid(s->alienorumid);
             if (ExoConsGenerator::find_iau_def(c))
             {
                 return c;

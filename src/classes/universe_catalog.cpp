@@ -246,7 +246,7 @@ namespace
                 if (star.orbit && star.orbit->center && star.orbit->center->typeclass() == class_star)
                 {
                     const Star* parent = static_cast<Star*>(star.orbit->center);
-                    row.parent_id = parent->user_added ? "U" + digest(object_key(star.orbit->center)).substr(0, 13) : parent->alienorumid;
+                    row.parent_id = parent->user_added ? "U" + digest(object_key(star.orbit->center)).substr(0, 13) : parent->catalog_number;
                 }
                 if (star.catalog_frame.is_object() && star.catalog_frame.value("anchor", false)) row.center_rank = 0;
                 if (star.fictional_origin.is_object())
@@ -457,10 +457,10 @@ namespace
             formatted.right_ascension = record.at("RA").get<double>() * fiftyseventh;
             formatted.declination = record.at("decl").get<double>() * fiftyseventh;
             formatted.distance = record.at("dist").get<double>() * light_year;
-            formatted.alienorumid = "U" + digest(row.key).substr(0, 13);
+            formatted.catalog_number = "U" + digest(row.key).substr(0, 13);
             Star parent_columns;
             parent_columns.seqno = -1;
-            parent_columns.alienorumid = row.parent_id;
+            parent_columns.catalog_number = row.parent_id;
             if (formatted.orbit && !row.parent_id.empty()) formatted.orbit->center = &parent_columns;
             const std::string line = CatalogReader::format_condensed_star_line(&formatted, false);
             output << line << " FIC2 " << std::quoted(compact_star_state(row, line, header).dump()) << '\n';

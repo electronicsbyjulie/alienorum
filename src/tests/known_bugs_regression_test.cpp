@@ -9,8 +9,6 @@
 #include <sstream>
 #include <unordered_map>
 #include <gtest/gtest.h>
-#include "../classes/alienorumid.h"
-#include "../classes/catalog_id_fields.h"
 #include "../classes/objectsearch.h"
 #include "../classes/browncatalog.h"
 #include "../classes/cat.h"
@@ -96,7 +94,7 @@ namespace
             published_ids.clear();
             for (int index = 0; cels[index]; ++index)
             {
-                published_ids.push_back(static_cast<const Star*>(cels[index])->alienorumid);
+                published_ids.push_back(static_cast<const Star*>(cels[index])->catalog_number);
             }
             ExactStarSearchIndex lookup;
             std::map<int, std::vector<int>> planet_ids;
@@ -222,9 +220,9 @@ TEST_F(KnownCatalogRegression, SessionChecklistStarsResolveInUserSearch)
 {
     for (const char* query : {
         "Proxima Centauri", "Rigil Kentaurus", "Toliman", "TOI-3835", "WD0743-336",
-        "WD0512+326", "HIP 85605", "WISE J0855-0714", "Atlas", "3b Tau x4 B",
-        "Xi Ursae Majoris", "HD93359 D", "Proxima b", "7r Lep x3", "6w Pup x4",
-        "8r Com x27 C", "5o Lib x0b D", "9o Vir x519 B", "WD0204-306", "WD0325+263",
+        "WD0512+326", "HIP 85605", "WISE J0855-0714", "Atlas", "27    Tau B",
+        "Xi Ursae Majoris", "HD93359 D", "Proxima b", "GJ 229", "GJ 9200",
+        "GJ   499 C", "GJ   570 D", "GJ   576 B", "WD0204-306", "WD0325+263",
         "WD0858-220", "WD0509+168", "WD2159-754", "HIP 86961", "HIP 86963",
         "Epsilon Ceti", "Kappa Fornacis", "HD 254229", "HD 198477", "GJ 3331 A",
         "GJ 3728 B", "G 123-45", "G 194-47", "VHS 1256-1257", "2MASS J0213+3648"})
@@ -300,7 +298,7 @@ TEST_F(KnownCatalogRegression, FamousStarsHaveOnePhysicalIdentityAcrossEveryCata
         Star& star = *static_cast<Star*>(cels[index]);
         auto& values = aliases[index];
         values = star.catalog_aliases;
-        for (const auto& alias : {std::string(star.name), star.local_name, star.alienorumid,
+        for (const auto& alias : {std::string(star.name), star.local_name,
             std::string(star.Bayer), std::string(star.Flamsteed), std::string(star.Gliese), star.WD, star.gaia_wd_name})
             if (!alias.empty()) values.push_back(alias);
         const char component = star.get_component();
@@ -462,116 +460,9 @@ TEST_F(KnownCatalogRegression, BakedCatalogKeepsOneStarPerVerifiedCrossIdentific
     }
 }
 
-TEST(SolesCatalogRegression, AlienorumIdSuffixAfterConstellationStartsWithx)
-{
-    std::ifstream catalog("catalogs/soles_alienorum.dat");
-    ASSERT_TRUE(catalog.is_open());
-    size_t row = 0, checked = 0, violations = 0;
-    std::ostringstream examples;
-    for (std::string line; std::getline(catalog, line);)
-    {
-        ++row;
-        if (line.empty() || line.front() == '#') continue;
-        const auto extended = extended_catalog_ids(line).first;
-        const std::string id = trim(extended.empty() ? line.substr(0, 14) : std::string(extended));
-        if (id.empty()) continue;
-        ++checked;
-        const auto constellation = id.find(' ');
-        if (constellation == std::string::npos) continue;
-        const auto separator = id.find(' ', constellation + 1);
-        if (separator == std::string::npos) continue;
-        const auto suffix = id.find_first_not_of(' ', separator + 1);
-        if (suffix == std::string::npos || id[suffix] == 'x') continue;
-        if (suffix + 1 == id.size() && id[suffix] >= 'B' && id[suffix] <= 'Z') continue;
-        if (++violations <= 6) examples << "\nRow " << row << ": " << id;
-    }
-    ASSERT_TRUE(catalog.eof());
-    ASSERT_GT(checked, 0u);
-    EXPECT_EQ(violations, 0u) << examples.str();
-}
-
-TEST_F(KnownCatalogRegression, VisibleAlienorumIdsFollowTheDocumentedFormat)
-{
-    const std::regex format(R"((V|-[1-9][0-9]?|[0-9]|[1-9][0-9])[bcwyorp] [A-Z][A-Za-z]{2}( x[0-9a-f]+)?( [B-Z])?)");
-    size_t numbered = 0, blank = 0;
-    for (int index = 0; cels[index]; ++index)
-    {
-        const auto& object = *cels[index];
-        const auto shown = shown_alienorum_id(object);
-        if (object.typeclass() != class_star)
-        {
-            EXPECT_TRUE(shown.empty()) << object.name;
-            continue;
-        }
-        const auto& star = static_cast<const Star&>(object);
-        EXPECT_EQ(shown, star.alienorumid) << star.name;
-        if (index == 0 && is_catalog_sun(star))
-        {
-            EXPECT_EQ(shown, "-26");
-            continue;
-        }
-        if (shown.empty()) ++blank;
-        else
-        {
-            ++numbered;
-            EXPECT_TRUE(std::regex_match(shown.begin(), shown.end(), format)) << star.name << ' ' << shown;
-        }
-    }
-    EXPECT_GT(numbered, 100000u);
-    EXPECT_GT(blank, 1000u);
-
-    Star sample;
-    for (const char* bad : {"p-deadbeef", "U2eb4935ee7abc", "-26", "10p Vel 1", "4r Qqq", "4r Ori 0",
-        "4r Ori x", "4r Ori xg", "4r Ori x4 C D"})
-    {
-        sample.alienorumid = bad;
-        EXPECT_TRUE(shown_alienorum_id(sample).empty()) << bad;
-    }
-    sample.alienorumid = "6c And 17 B";
-    EXPECT_EQ(shown_alienorum_id(sample), sample.alienorumid);
-    sample.alienorumid = "6c And x0 B";
-    EXPECT_TRUE(shown_alienorum_id(sample).empty());
-    EXPECT_TRUE(shown_alienorum_id(Planet()).empty());
-}
-
-TEST_F(KnownCatalogRegression, CetusVariableAndNumericBinsUseUniquePublishedHashes)
-{
-    const int first = find_object("36 G. Cet", true, 9e29, 1);
-    const int second = find_object("Mira", true, 9e29, 1);
-    ASSERT_GE(first, 0);
-    ASSERT_GE(second, 0);
-    EXPECT_LT(static_cast<Star*>(cels[first])->right_ascension, static_cast<Star*>(cels[second])->right_ascension);
-    EXPECT_EQ(shown_alienorum_id(*cels[first]), "Vr Cet x6");
-    EXPECT_EQ(shown_alienorum_id(*cels[second]), "Vr Cet xb");
-    EXPECT_EQ(find_object("Vr Cet x6", true, 9e29, 1), first);
-    EXPECT_EQ(find_object("Vr Cet xb", true, 9e29, 1), second);
-    const int separate_bin = find_object("74 G. Cet", true, 9e29, 1);
-    ASSERT_GE(separate_bin, 0);
-    EXPECT_EQ(shown_alienorum_id(*cels[separate_bin]), "5r Cet xfd");
-    EXPECT_EQ(find_object("5r Cet xfd", true, 9e29, 1), separate_bin);
-
-    for (const std::string prefix : {"Vr Cet", "6r Cet"})
-    {
-        std::set<std::string> suffixes;
-        for (int index = 0; cels[index]; ++index)
-        {
-            const auto* object = cels[index];
-            if (object->deleted || object->typeclass() != class_star) continue;
-            const auto id = shown_alienorum_id(*object);
-            if (id.compare(0, prefix.size() + 1, prefix + " ") != 0) continue;
-            const auto suffix = id.substr(prefix.size() + 1);
-            if (suffix.find(' ') != std::string_view::npos) continue;
-            EXPECT_TRUE(suffix.size() > 1 && suffix.front() == 'x' &&
-                suffix.find_first_not_of("0123456789abcdef", 1) == std::string_view::npos) << id;
-            EXPECT_TRUE(suffixes.emplace(suffix).second) << id;
-        }
-        EXPECT_GE(suffixes.size(), 2u) << prefix;
-    }
-}
-
 TEST_F(KnownCatalogRegression, SearchBoxFindsPublishedGouldNames)
 {
-    const int target = find_object("Vr Cet x6", true, 9e29, 1);
+    const int target = find_object("HIP 1728", true, 9e29, 1);
     ASSERT_GE(target, 0);
     for (const char* query : {"36 G. Ceti", "36 G. Cet", "36 G Cet", "36g cet", "36 cet"})
     {
@@ -654,7 +545,7 @@ TEST_F(KnownCatalogRegression, Live82EridaniContainsExactlyTheConfirmedCatalogOr
         EXPECT_LT(find_object(extra, false, 9e29, 0), 0) << extra;
 }
 
-TEST_F(KnownCatalogRegression, PurpleIdentifiersPreserveStellarRanksAndSourcePhotometry)
+TEST_F(KnownCatalogRegression, BrownCatalogPreservesSourcePhotometry)
 {
     const int teegarden_index = find_object("Teegarden's Star", true, 9e29, 0);
     const int brown_index = find_object("Luhman 16 A", true, 9e29, 0);
@@ -668,36 +559,15 @@ TEST_F(KnownCatalogRegression, PurpleIdentifiersPreserveStellarRanksAndSourcePho
     ASSERT_GE(ab_dor_ca_index, 0);
     auto* teegarden = static_cast<Star*>(cels[teegarden_index]);
     auto* brown = static_cast<Star*>(cels[brown_index]);
-    auto* companion = static_cast<Star*>(cels[companion_index]);
-    const auto* ab_dor_a = static_cast<const Star*>(cels[ab_dor_a_index]);
     const auto* ab_dor_ca = static_cast<const Star*>(cels[ab_dor_ca_index]);
     ASSERT_EQ(std::floor(brown->apparent_magnitude), 22.0);
     EXPECT_NEAR(teegarden->mass / solar_mass, .097, 1e-9);
     EXPECT_DOUBLE_EQ(teegarden->apparent_magnitude, 15.13);
     EXPECT_DOUBLE_EQ(ab_dor_ca->apparent_magnitude, 1e29);
     EXPECT_DOUBLE_EQ(ab_dor_ca->temperature, 0);
-    ASSERT_FALSE(ab_dor_a->alienorumid.empty());
-    const std::string ab_dor_ca_id = ab_dor_a->alienorumid + " B";
-    std::map<Star*, std::string> published;
-    for (int index = 0; cels[index]; ++index)
-    {
-        if (cels[index]->typeclass() != class_star || cels[index]->deleted) continue;
-        auto* star = static_cast<Star*>(cels[index]);
-        if (!star->alienorumid.empty()) published.emplace(star, star->alienorumid);
-    }
-    brown->alienorumid = "p-0000000000";
-    companion->alienorumid = "p-0000000000 B";
     finalize_brown_catalog();
-    EXPECT_TRUE(brown->alienorumid.empty());
-    EXPECT_TRUE(companion->alienorumid.empty());
     EXPECT_EQ(find_object("Luhman 16 A", true, 9e29, 0), brown_index);
     EXPECT_EQ(find_object("Luhman 16 B", true, 9e29, 0), companion_index);
-    EXPECT_TRUE(teegarden->alienorumid.empty());
-    EXPECT_EQ(shown_alienorum_id(*ab_dor_ca), ab_dor_ca_id);
-    finalize_brown_catalog();
-    EXPECT_TRUE(brown->alienorumid.empty());
-    EXPECT_TRUE(companion->alienorumid.empty());
-    for (const auto& [star, previous] : published) EXPECT_EQ(star->alienorumid, previous) << star->name;
 }
 
 TEST_F(KnownCatalogRegression, DefaultNeighborhoodAgreesWithPublishedNearestStars)
@@ -876,7 +746,7 @@ TEST_F(KnownCatalogRegression, CatalogSearchNamesUseKeyboardCharactersOrDocument
         {
             const auto& star = static_cast<const Star&>(object);
             for (const auto& value : {star.local_name, std::string(star.Bayer), std::string(star.Flamsteed),
-                std::string(star.Gliese), star.alienorumid, star.WD, star.gaia_wd_name, star.CCDM}) check(value);
+                std::string(star.Gliese), star.WD, star.gaia_wd_name, star.CCDM}) check(value);
             for (const auto& value : star.catalog_aliases) check(value);
         }
         else if (object.typeclass() == class_planet || object.typeclass() == class_moon)
@@ -1025,50 +895,6 @@ TEST_F(KnownCatalogRegression, ObservedStellarCompanionsLinkToTheirOwnPrimaryAft
         EXPECT_EQ(current, primary) << "Following the companion's orbit did not reach its primary";
     };
     for (const auto& pair : pairs) check(pair);
-}
-
-TEST_F(KnownCatalogRegression, ExoplanetImportsPreservePublishedIdsAndCompanionsInheritPrimaryIds)
-{
-    set_center_objects();
-    size_t published_primaries = 0;
-    size_t bright_imported_primaries = 0;
-    size_t numbered_companions = 0;
-    size_t faint_or_unknown_companions = 0;
-    for (size_t index = 0; cels[index]; ++index)
-    {
-        if (cels[index]->deleted || cels[index]->typeclass() != class_star) continue;
-        auto* star = static_cast<Star*>(cels[index]);
-        const char component = star->get_component();
-        const Star* primary = component > 'A' ? star->multisys->get_member('A') : nullptr;
-        const bool published = index < published_ids.size();
-        if (published && (!primary || primary->deleted || !published_ids[index].empty()))
-        {
-            EXPECT_EQ(star->alienorumid, published_ids[index]) << star->name;
-        }
-        if (!primary || primary->deleted)
-        {
-            if (published)
-            {
-                if (!published_ids[index].empty()) ++published_primaries;
-            }
-            else
-            {
-                EXPECT_TRUE(star->alienorumid.empty()) << star->name;
-                if (std::isfinite(star->apparent_magnitude) && star->apparent_magnitude < 10)
-                    ++bright_imported_primaries;
-            }
-            continue;
-        }
-        if (primary->alienorumid.empty()) continue;
-        ++numbered_companions;
-        if (!(star->apparent_magnitude < 10)) ++faint_or_unknown_companions;
-        EXPECT_EQ(shown_alienorum_id(*star), primary->alienorumid + " " + component)
-            << star->name << " in " << primary->name;
-    }
-    EXPECT_GT(published_primaries, 100000u);
-    EXPECT_GT(bright_imported_primaries, 0u);
-    EXPECT_GT(numbered_companions, 1000u);
-    EXPECT_GT(faint_or_unknown_companions, 0u);
 }
 
 TEST_F(KnownCatalogRegression, LowercaseLatinBayerAliasesResolveToPublishedStars)

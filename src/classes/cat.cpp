@@ -1,5 +1,4 @@
 #include "browncatalog.h"
-#include "alienorumid.h"
 #include "catalog_id_fields.h"
 #include "../catalog_lock_trace.h"
 #include "numeric.h"
@@ -6737,18 +6736,12 @@ static std::string star_orbits_signature()
             hash *= 1099511628211ULL;
         }
     }
-    return "systems7-" + std::to_string(hash);
-}
-
-static std::string baked_star_identity_key(std::string_view key)
-{
-    if (key.substr(0, 2) == "I:") return "I:" + catalog_id_key(key.substr(2));
-    return std::string(key);
+    return "rows1-" + std::to_string(hash);
 }
 
 static std::string baked_star_link_key(const json& key)
 {
-    if (key.is_string()) return baked_star_identity_key(key.get_ref<const std::string&>());
+    if (key.is_string()) return key.get<std::string>();
     const int index = key.get<int>();
     return index < 0 ? std::string() : "N:" + std::to_string(index);
 }
@@ -6787,17 +6780,7 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
             << std::fixed << std::setprecision(2) << value;
         return out.str();
     };
-    // Orbit paths may have several component letters in memory. Published
-    // identifiers use a single letter. ORB1 retains the immediate parent.
-    auto published_id = s->alienorumid;
-    const auto length = published_id.size();
-    if (length >= 4 && published_id[length - 4] == ' ' && published_id[length - 2] == ' ' &&
-        valid_alienorum_id(published_id.substr(0, length - 2)) &&
-        published_id[length - 3] >= 'B' && published_id[length - 3] <= 'Z' &&
-        published_id.back() >= 'B' && published_id.back() <= 'Z')
-        published_id.erase(length - 4, 2);
-    if (published_id.size() <= 14 || !has_catalog_hash(published_id) || !valid_alienorum_id(published_id))
-        put(1, 14, published_id);
+    put(1, 14, s->catalog_number);
     put(16, 54, s->name);
     put(56, 65, s->RA_as_hms(0));
     put(67, 75, s->Decl_as_degms());
@@ -6836,9 +6819,8 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
     if (s->orbit)
     {
         const Orbit &orbit = *s->orbit;
-        if (orbit.center) parent_id = static_cast<Star*>(orbit.center)->alienorumid;
-        if (parent_id.size() <= 14 || !has_catalog_hash(parent_id) || !valid_alienorum_id(parent_id))
-            put(287, 300, std::string(parent_id));
+        if (orbit.center) parent_id = static_cast<Star*>(orbit.center)->catalog_number;
+        put(287, 300, std::string(parent_id));
         if (orbit.period) put(302, 313, number(orbit.period / oneday, 5));
         if (orbit.semimajor_axis) put(315, 326, number(orbit.semimajor_axis / AU, 5));
         if (orbit.eccentricity) put(328, 339, number(orbit.eccentricity, 5, false));
@@ -6887,15 +6869,16 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
     put(570, 601, provenance_column(s->wd_color_source));
     put(603, 634, provenance_column(s->wd_temperature_source));
     put(636, 655, std::to_string(s->wd_color_revision));
-    append_extended_catalog_ids(line, published_id, parent_id);
     if (!extensions) return line;
     const auto link_key = [](const Star* object)
     {
+        if (!object->catalog_number.empty()) return "I:" + object->catalog_number;
         if (cels && object->seqno >= 0 && object->seqno < MAX_CELOBJS && cels[object->seqno] == object)
             return "N:" + std::to_string(object->seqno);
-        return object->alienorumid.empty() ? "D:" + std::string(object->name) : "I:" + object->alienorumid;
+        return "D:" + std::string(object->name);
     };
     std::ostringstream identity;
+    if (*s->constellation) identity << " CON1 " << std::quoted(s->constellation);
     identity << " SID1 " << std::quoted(link_key(s));
     line += identity.str();
     if (s->stellar_abundances.is_object() && !s->stellar_abundances.empty())
@@ -6960,7 +6943,7 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
             rotation(s->location.orbital_plane), rotation(s->location.equatorial_plane),
             s->obliquity, s->equinox, s->disk_heliocen_inclination, s->disk_heliocen_node,
             s->disk_inner_edge_sma, s->rot_heliocen_incl, s->rot_heliocen_node,
-            s->sidereal_rotational_period, nullptr, s->orbit ? s->orbit->center_name : std::string()});
+            s->sidereal_rotational_period, nullptr, s->orbit && !s->orbit->center ? s->orbit->center_name : std::string()});
         if (s->orbit)
         {
             state[15] = json::array({s->orbit->period, s->orbit->semimajor_axis,
@@ -6977,7 +6960,6 @@ std::string alienorum::CatalogReader::format_condensed_star_line(Star* s, bool e
         extra << " ORB1 " << std::quoted(state.dump());
         line += extra.str();
     }
-    if (s->alienorumid.empty() || purple_catalog_id(s->alienorumid) || s->epoch != catalog_j2000)
     {
         const json position = json::array({s->right_ascension, s->declination, s->epoch, s->distance_known});
         std::ostringstream extra;
@@ -7089,8 +7071,6 @@ static void reconcile_catalog_star_copies()
         auto* original = originals.front();
         if (original->deleted || original->user_added || original->user_edited ||
             copy->HD || copy->HIP || copy->HR || copy->gaia_source_id) continue;
-        if (has_catalog_hash(copy->alienorumid) && catalog_id_key(copy->alienorumid) !=
-            catalog_id_key(original->alienorumid)) continue;
         if (duplicate_group_members.count(copy) && candidate_group_members.at(copy) == original)
         {
             // Keep the canonical group's authorship and orbital hierarchy.
@@ -7157,7 +7137,7 @@ void alienorum::reconcile_catalog_companion_photometry(Star& star)
 }
 
 // During a source rebuild, an earlier release may be retained alongside the
-// inputs as soles_alienorum.dat.previous. Its published IDs and Gaia G data
+// inputs as soles_alienorum.dat.previous. Its Gaia G measurements
 // are absent from the astrometry tables. Never import its component graph.
 static void recover_published_star_fields()
 {
@@ -7192,9 +7172,6 @@ static void recover_published_star_fields()
             star = match->second;
             if ((hip && star->HIP != hip) || (hd && star->HD != hd)) continue;
         }
-        const auto extended = extended_catalog_ids(row).first;
-        const auto id = extended.empty() ? trim(row.substr(0, 14)) : std::string(extended);
-        if (star->alienorumid.empty() && valid_alienorum_id(id)) star->alienorumid = id;
         const auto gaia = std::strtoull(row.substr(513, 20).c_str(), nullptr, 10);
         if (gaia && (!star->gaia_source_id || star->gaia_source_id == gaia))
         {
@@ -7222,69 +7199,37 @@ static void recover_published_star_fields()
     }
 }
 
+// Number the complete output before resolving any links, including forward references.
+static std::vector<Star*> numbered_catalog_rows()
+{
+    std::vector<Star*> rows;
+    for (int index = 0; cels[index]; ++index)
+    {
+        auto* object = cels[index];
+        if (object->deleted || object->typeclass() != class_star || static_cast<Star*>(object)->fictional_origin.is_object()) continue;
+        auto* star = static_cast<Star*>(object);
+        rows.push_back(star);
+        star->catalog_number = std::to_string(rows.size());
+    }
+    return rows;
+}
+
 int alienorum::CatalogReader::write_condensed_star_cat(ConsBins cb)
 {
     load_brown_dwarf_supplement();
     finalize_brown_catalog();
     reconcile_catalog_star_copies();
     recover_published_star_fields();
-    restore_catalog_component_ids();
-    int i, n, written = 0;
-    char c;
+    const auto rows = numbered_catalog_rows();
     std::string path = get_condensed_starcat_name();
     FILE *fp = fopen(path.c_str(), "w");
     if (fp)
     {
         fprintf(fp, "# ORBITS1 %s\n", star_orbits_signature().c_str());
-        fprintf(fp, "# IDRANK1\n");
+        fprintf(fp, "# ROWS1\n");
         const auto brown_signature = brown_dwarf_catalog_signature();
         if (!brown_signature.empty()) fprintf(fp, "# BROWN20PC1 %s\n", brown_signature.c_str());
-        std::unordered_set<Star*> recorded;
-        const auto record = [&](Star* object)
-        {
-            if (!object || object->deleted || object->fictional_origin.is_object() || !recorded.insert(object).second) return;
-            write_condensed_star_cat_line(fp, object);
-            ++written;
-        };
-        record(static_cast<Star*>(cels[0]));
-
-        for (const auto& [cs, val1] : cb)
-        {
-            for (const auto& [m, val2] : val1)
-            {
-                for (const auto& [cc, val3] : val2)
-                {
-                    n = val3.size();
-                    for (i=0; i<n; i++)
-                    {
-                        if (val3[i]->multisys)
-                        {
-                            for (c = 'A'; c <= 'Z'; c++)
-                            {
-                                Star *B = val3[i]->multisys->get_member(c);
-                                if (B && B->get_component() == c) record(B);
-                            }
-                        }
-                        else record(val3[i]);
-
-                        if (frand(0,1) < 0.1)
-                        {
-                            std::stringstream lmss;
-                            lmss << "Saving " << val3[i]->alienorumid << " to condensed star catalog...";
-                            mtx.lock();
-                            loading_msg = lmss.str();
-                            mtx.unlock();
-                        }
-                    }
-                }
-            }
-        }
-
-        // Keep stars outside the numbered bins or the current component slots too.
-        for (int index = 0; cels[index]; ++index)
-        {
-            if (cels[index]->typeclass() == class_star) record(static_cast<Star*>(cels[index]));
-        }
+        for (auto* star : rows) write_condensed_star_cat_line(fp, star);
         fclose(fp);
 
         #ifndef _WIN32
@@ -7294,7 +7239,42 @@ int alienorum::CatalogReader::write_condensed_star_cat(ConsBins cb)
         #endif
     }
 
-    return written;
+    return fp ? static_cast<int>(rows.size()) : 0;
+}
+
+// With unchanged orbital sources, migrate only the link fields. Re-serializing
+// runtime estimates here would turn default rotation periods into observations.
+static bool migrate_catalog_row(std::istream& input, FILE* output, const Star& star)
+{
+    std::string line;
+    while (std::getline(input, line) && !line.empty() && line.front() == '#') {}
+    if (line.size() < 655 || trim(line.substr(15, 39)) != star.name) return false;
+    erase_extended_catalog_ids(line);
+    std::string number = star.catalog_number;
+    number.resize(14, ' ');
+    line.replace(0, 14, number);
+    std::string parent;
+    if (star.orbit && star.orbit->center && star.orbit->center->typeclass() == class_star)
+        parent = static_cast<Star*>(star.orbit->center)->catalog_number;
+    parent.resize(14, ' ');
+    line.replace(286, 14, parent);
+    const auto orbit = line.find(" ORB1 ", 655);
+    if (orbit != std::string::npos)
+    {
+        std::istringstream in(line.substr(orbit + 6));
+        std::string encoded;
+        if (!(in >> std::quoted(encoded))) return false;
+        auto state = json::parse(encoded);
+        if (state.size() > 16 && state.at(1) != "")
+        {
+            state[16] = "";
+            std::ostringstream out;
+            out << std::quoted(state.dump());
+            line.replace(orbit + 6, static_cast<size_t>(in.tellg()), out.str());
+        }
+    }
+    if (*star.constellation) line.insert(655, " CON1 " + std::string(star.constellation));
+    return fprintf(output, "%s\n", line.c_str()) >= 0;
 }
 
 bool alienorum::CatalogReader::bake_condensed_star_orbits()
@@ -7308,14 +7288,21 @@ bool alienorum::CatalogReader::bake_condensed_star_orbits()
     try
     {
         fprintf(fp, "# ORBITS1 %s\n", signature.c_str());
-        fprintf(fp, "# IDRANK1\n");
+        fprintf(fp, "# ROWS1\n");
         if (condensed_brown_dwarfs_loaded)
             fprintf(fp, "# BROWN20PC1 %s\n", brown_dwarf_catalog_signature().c_str());
-        for (int i = 0; cels[i]; ++i)
+        std::ifstream previous(path);
+        std::string header;
+        const bool migrate = std::getline(previous, header) &&
+            header == "# ORBITS1 systems7-" + signature.substr(signature.find('-') + 1);
+        for (auto* star : numbered_catalog_rows())
         {
-            if (!cels[i]->deleted && cels[i]->typeclass() == class_star)
-                write_condensed_star_cat_line(fp, static_cast<Star*>(cels[i]));
+            if (!migrate) write_condensed_star_cat_line(fp, star);
+            else if (!migrate_catalog_row(previous, fp, *star))
+                throw std::runtime_error("Catalog row mismatch at " + star->catalog_number);
         }
+        if (migrate && std::getline(previous, header))
+            throw std::runtime_error("Unmatched rows in previous catalog");
     }
     catch (...)
     {
@@ -7997,7 +7984,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
     condensed_brown_dwarfs_loaded = false;
     std::map<Star*, json> orbit_states;
     std::unordered_map<std::string, Star*> saved_stars;
-    std::unordered_map<std::string, Star*> legacy_ids;
+    std::unordered_map<std::string, Star*> id_to_star;
     std::vector<Star*> catalog_stars;
     int num_read = 0, i, j;
     char buffer[16384];
@@ -8060,7 +8047,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         read_field_onebased(buffer, 1, 14, field);
         const auto [extended_id, extended_parent] = extended_catalog_ids(std::string_view(buffer, record_length));
         const std::string record_id = extended_id.empty() ? trim(field) : std::string(extended_id);
-        if (valid_alienorum_id(record_id)) s->alienorumid = record_id;
+        s->catalog_number = std::to_string(catalog_stars.size() + 1);
 
         read_field_onebased(buffer, 16, 54, field);
 
@@ -8232,9 +8219,13 @@ int alienorum::CatalogReader::read_condensed_star_cat()
                     saved_stars.emplace(baked_star_link_key(state.at(0)), s);
                     orbit_states.emplace(s, std::move(state));
                 }
+                else if (version == "CON1" && quoted(value) && value.size() == 3)
+                {
+                    strcpy(s->constellation, value.c_str());
+                }
                 else if (version == "SID1" && quoted(value))
                 {
-                    saved_stars.emplace(baked_star_identity_key(value), s);
+                    saved_stars.emplace(value, s);
                 }
                 else if (version == "AST1" && quoted(value))
                 {
@@ -8347,7 +8338,21 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         Constellation *mycons = nullptr;
         if (strlen(s->Bayer) || (s->FlamsteedNo > 0) || (s->GouldNo > 0))
         {
-            strcpy(s->constellation, cons_from_alienorumid(s->alienorumid).c_str());
+            if (!*s->constellation)
+            {
+                // Older catalogs stored the constellation in the second field of the designation.
+                std::istringstream legacy(record_id);
+                std::string first, abbreviation;
+                if (legacy >> first >> abbreviation && abbreviation.size() == 3)
+                    strcpy(s->constellation, abbreviation.c_str());
+            }
+            if (!*s->constellation && *s->Bayer)
+            {
+                const std::string designation = s->Bayer;
+                const auto space = designation.rfind(' ');
+                if (space != std::string::npos && designation.size() == space + 4)
+                    strcpy(s->constellation, designation.c_str() + space + 1);
+            }
             j = constellations.size();
             for (i = 0; i < j && !mycons; i++)
             {
@@ -8532,11 +8537,10 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         }
         catalog_stars.push_back(s);
         append_cel(s);
-        if (record_id == "-26" && is_catalog_sun(*s)) s->alienorumid = record_id;
-        if (s->alienorumid.empty() && !record_id.empty()) legacy_ids.emplace(record_id, s);
+        if (!record_id.empty()) id_to_star.emplace(record_id, s);
         num_read++;
 
-        if (!(num_read & 0x1fff)) loading_msg = std::string("Loading star catalog (") + std::string(s->alienorumid) + std::string(")...");
+        if (!(num_read & 0x1fff)) loading_msg = std::string("Loading star catalog (") + std::string(s->catalog_number) + std::string(")...");
     }
 
     fclose(fp);
@@ -8562,10 +8566,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
 
     loading_msg = std::string("Verifying star orbits...");
 
-    std::unordered_map<std::string, Star*> id_to_star;
-    id_to_star.reserve(num_read + 100);
-    for (const auto& [id, star] : legacy_ids) id_to_star.emplace(id, star);
-
     std::vector<Star*> orbiting_stars;
     orbiting_stars.reserve(16384);
 
@@ -8574,10 +8574,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         if (cels[i]->type == star)
         {
             Star *s = (Star*)cels[i];
-            if (!s->alienorumid.empty())
-            {
-                id_to_star.emplace(catalog_id_key(s->alienorumid), s);
-            }
             if (s->orbit && !s->orbit->center_name.empty())
             {
                 orbiting_stars.push_back(s);
@@ -8590,7 +8586,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         Star *s = orbiting_stars[k];
         auto saved = orbit_states.find(s);
         if (saved != orbit_states.end() && find_saved_star(saved->second.at(1))) continue;
-        auto it = id_to_star.find(catalog_id_key(s->orbit->center_name));
+        auto it = id_to_star.find(s->orbit->center_name);
         if (it != id_to_star.end() && it->second != s)
         {
             Star *A = it->second;
@@ -8604,7 +8600,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
                     A->multisys->add_member(A, 'A');
                 }
                 char component = 0;
-                const std::string identity = s->alienorumid.empty() ? s->name : s->alienorumid;
+                const std::string identity = s->name;
                 if (identity.size() >= 2 && identity[identity.size() - 2] == ' ' &&
                     identity.back() >= 'B' && identity.back() <= 'Z') component = identity.back();
                 if (!component || (A->multisys->get_member(component) && A->multisys->get_member(component) != s))
@@ -8648,7 +8644,7 @@ int alienorum::CatalogReader::read_condensed_star_cat()
 
         if (!(k & 0xff))
         {
-            loading_msg = std::string("Verifying ") + s->alienorumid + std::string("...");
+            loading_msg = std::string("Verifying ") + s->catalog_number + std::string("...");
         }
     }
 
@@ -8697,12 +8693,12 @@ int alienorum::CatalogReader::read_condensed_star_cat()
             {
                 if (!s->orbit) s->orbit = new Orbit();
                 s->orbit->center = saved_center;
-                s->orbit->center_name = saved_center->alienorumid;
+                s->orbit->center_name = saved_center->catalog_number;
                 s->origcenname = saved_center->name;
                 char component = state.at(2).get<int>();
                 if (!component)
                 {
-                    const std::string identity = s->alienorumid.empty() ? s->name : s->alienorumid;
+                    const std::string identity = s->name;
                     if (identity.size() >= 2 && identity[identity.size() - 2] == ' ' &&
                         identity.back() >= 'B' && identity.back() <= 'Z') component = identity.back();
                     else component = saved_center->multisys ? saved_center->multisys->next_available() : 'B';
@@ -8769,19 +8765,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         Star* primary = nullptr;
         char slot = state.at(2).get<int>();
         if (state.size() > 17) primary = find_saved_star(state.at(17));
-        else if (star->stellar_parameters.is_object() &&
-            star->stellar_parameters.contains("catalog_primary"))
-        {
-            const auto& id = star->alienorumid;
-            if (id.size() < 3 || id.back() < 'B' || id.back() > 'Z' || id[id.size() - 2] != ' ') continue;
-            const auto match = id_to_star.find(catalog_id_key(std::string_view(id).substr(0, id.size() - 2)));
-            if (match != id_to_star.end() && stellar_alias_key(match->second->name) ==
-                stellar_alias_key(star->stellar_parameters.value("catalog_primary", "")))
-            {
-                primary = match->second;
-                slot = id.back();
-            }
-        }
         if (!primary || primary == star || primary->deleted || slot < 'B' || slot > 'Z' ||
             catalog_id_primary(*primary) != primary) continue;
         if (!primary->multisys) (new StarMulti())->add_member(primary, 'A');
@@ -8813,7 +8796,6 @@ int alienorum::CatalogReader::read_condensed_star_cat()
         reconcile_catalog_companion_photometry(*star);
     }
     const int nearby_components = load_nearby_catalog_components(catalog_stars);
-    restore_catalog_component_ids();
     read_stellar_exonames();
     return num_read + nearby_components;
 }
@@ -9519,10 +9501,11 @@ static Star* match_exoplanet_host_astrometry(const ExoRow& row, uint32_t hd, uin
     ExactStarSearchIndex* lookup)
 {
     if (!std::isfinite(row.ra) || !std::isfinite(row.dec) || std::abs(row.dec) > 90
-        || !std::isfinite(row.sy_dist) || row.sy_dist <= 0 || !std::isfinite(row.sy_vmag)
-        || row.sy_vmag <= -30 || row.sy_vmag >= 60) return nullptr;
+        || !std::isfinite(row.sy_dist) || row.sy_dist <= 0) return nullptr;
 
-    constexpr double radius = 8.0 / 3600 * fiftyseventh;
+    // Without V photometry require a unique, close match in both sky position and distance.
+    const bool photometry = std::isfinite(row.sy_vmag) && row.sy_vmag > -30 && row.sy_vmag < 60;
+    const double radius = (photometry ? 8.0 : 2.0) / 3600 * fiftyseventh;
     const double ra = row.ra * fiftyseventh, dec = row.dec * fiftyseventh;
     const auto position = Point::from_ra_dec(ra, dec, 1);
     const double distance = row.sy_dist * parsec;
@@ -9543,7 +9526,8 @@ static Star* match_exoplanet_host_astrometry(const ExoRow& row, uint32_t hd, uin
         const bool variable_match = star->variability_period > 0 && star->minmag != star->maxmag
             && magnitude >= std::min(star->minmag, star->maxmag) - .25
             && magnitude <= std::max(star->minmag, star->maxmag) + .25;
-        if (!variable_match && !(std::abs(star->apparent_magnitude - magnitude) <= .25)) continue;
+        if (!photometry && std::abs(star->distance - distance) > .01 * distance) continue;
+        if (photometry && !variable_match && !(std::abs(star->apparent_magnitude - magnitude) <= .25)) continue;
         const double separation = (Point::from_ra_dec(star->right_ascension, star->declination, 1) - position).magnitude();
         if (!(separation <= radius)) continue;
         if (match) return nullptr;

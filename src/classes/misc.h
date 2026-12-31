@@ -293,7 +293,6 @@ void enforce_y_pan_limit();
 
 std::string elapsed_time(time_t start, time_t end);
 
-std::string cons_from_alienorumid(const std::string alienorumid);
 int grkno_from_abbrev(const char *abbrev);
 
 std::string radians_to_hms(double r);

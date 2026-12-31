@@ -1,5 +1,5 @@
 #include "../debris_disks.h"
-#include "alienorumid.h"
+#include "catalog_sun.h"
 #include <deque>
 #include <sstream>
 #include <unordered_map>

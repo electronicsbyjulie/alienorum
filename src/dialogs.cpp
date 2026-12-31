@@ -23,7 +23,7 @@
 #include "classes/surfacenavigation.h"
 #include "classes/planetinference.h"
 #include "classes/planetobservations.h"
-#include "classes/alienorumid.h"
+#include "classes/catalog_sun.h"
 #include "classes/displayunits.h"
 #include "universe_save_progress.h"
 #include "inputs.h"
@@ -1800,8 +1800,6 @@ void draw_objinf_window(ImGuiIO& io, PanelFields* fields)                // the 
             if (cels[i]->type == star)
             {
                 Star* s = (Star*)cels[i];
-                const auto id = shown_alienorum_id(*s);
-                if (!id.empty()) ImGui::TextUnformatted(id.data(), id.data() + id.size());
                 if (strlen(s->Bayer) && strlen(s->Flamsteed))
                 {
                     int Fl = atoi(s->Flamsteed);

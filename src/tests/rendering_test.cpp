@@ -17819,3 +17819,25 @@ TEST_F(RenderingRegressionTest, InterstellarRingZoomLeavesSkyOutsideTheEllipseUn
     EXPECT_GT(lit, 300);
     EXPECT_EQ(leaked, 0);
 }
+
+TEST_F(RenderingRegressionTest, ObjectPanelOmitsInternalCatalogRow)
+{
+    auto* target = make_star("Catalog target");
+    make_star("Other star");
+    target->HIP = 1728;
+    target->catalog_number = "137427";
+    surface_magnitudes.assign(ncelobjs, 4.83);
+    set(vmag_cache, surface_magnitudes.data());
+    set(here, CelestialLocation{});
+    set(whereami, -1);
+    set(view_mode, vm_spaceship);
+    set(is_an_obj_under_cursor, target->seqno);
+    set(is_a_locale_under_cursor, static_cast<Locale*>(nullptr));
+    set(trackidx, -1);
+    set(selected, -1);
+    set(objinfwnd, true);
+    set(is_mouse_over_window, false);
+    const auto text = panel_text([]() { draw_objinf_window(ImGui::GetIO()); });
+    EXPECT_NE(text.find("1728"), std::string::npos) << text;
+    EXPECT_EQ(text.find(target->catalog_number), std::string::npos) << text;
+}

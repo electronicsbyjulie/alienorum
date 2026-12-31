@@ -54,7 +54,7 @@ namespace alienorum
                     key == "reference" || key == "catalog_aliases" || key == "n" || key == "on" ||
                     key == "oc" || key == "cen_name" || key == "hash" || key == "generation" ||
                     key == "file" || key == "parts" || key == "aliases" || key == "Bayer" ||
-                    key == "Flamsteed" || key == "Gliese" || key == "alienorumid" ||
+                    key == "Flamsteed" || key == "Gliese" ||
                     key == "constellation" || key == "Gouldcons" || key == "spectral_type" || key == "sptyp") continue;
                 normalize_uncertain_numbers(item.value());
             }

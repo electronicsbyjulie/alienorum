@@ -5,7 +5,6 @@
 #include <sstream>
 #include <fstream>
 #include <mutex>
-#include "alienorumid.h"
 #include "cat.h"
 #include "cons.h"
 #include "serial.h"
@@ -294,7 +293,7 @@ Constellation* identify_designated_cons_of_star(const Star* star)
     {
         if (Constellation* cons = match(star->constellation)) return cons;
     }
-    if (Constellation* cons = designation(star->alienorumid)) return cons;
+    if (Constellation* cons = match(star->constellation)) return cons;
     return match(star->Gouldcons);
 }
 
@@ -379,19 +378,6 @@ char get_color_code_from_temp(double tempK)
     return 'r';
 }
 
-void assign_catalog_component_ids(Star& primary)
-{
-    if (!primary.multisys || primary.get_component() != 'A') return;
-    for (char slot = 'B'; slot <= 'Z'; ++slot)
-    {
-        auto* member = primary.multisys->get_member(slot);
-        if (!member || member->deleted || member->multisys != primary.multisys) continue;
-        if (has_catalog_hash(member->alienorumid) && valid_alienorum_id(member->alienorumid) &&
-            member->alienorumid[member->alienorumid.find_last_of(' ') + 1] == 'x') continue;
-        member->alienorumid = primary.alienorumid.empty() ? "" : primary.alienorumid + " " + slot;
-    }
-}
-
 Star* catalog_id_primary(Star& star)
 {
     if (star.get_component() > 'A')
@@ -400,20 +386,6 @@ Star* catalog_id_primary(Star& star)
         if (primary && !primary->deleted) return primary;
     }
     return &star;
-}
-
-void restore_catalog_component_ids()
-{
-    if (cels[0] && cels[0]->typeclass() == class_star)
-    {
-        auto* sun = static_cast<Star*>(cels[0]);
-        if (is_catalog_sun(*sun)) sun->alienorumid = "-26";
-    }
-    for (int index = 0; cels[index]; ++index)
-    {
-        if (!cels[index]->deleted && cels[index]->typeclass() == class_star)
-            assign_catalog_component_ids(*static_cast<Star*>(cels[index]));
-    }
 }
 
 bool is_reference_vantage(const std::string& name)

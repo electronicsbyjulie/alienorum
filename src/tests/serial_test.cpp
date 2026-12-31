@@ -2827,7 +2827,7 @@ TEST_F(FindObjectTest, IndexedExactSearchMatchesReferenceAndTracksAddedAndRename
     first->local_name = "Orbit Alias";
     strcpy(first->Gliese, "GJ 234.5");
     strcpy(first->Bayer, "Alias Bayer");
-    first->alienorumid = "SA123456";
+    first->add_catalog_alias("SA123456");
     first->FlamsteedNo = 42;
     first->GouldNo = 57;
     strcpy(first->constellation, "Ori");

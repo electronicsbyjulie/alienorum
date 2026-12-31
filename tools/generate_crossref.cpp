@@ -734,6 +734,11 @@ int main(int argc, char** argv)
     }
     while (std::getline(soles_in, line))
     {
+        if (line.rfind("# ROWS1", 0) == 0)
+        {
+            std::cerr << "This legacy generator cannot rewrite a sequentially numbered catalog.\n";
+            return 1;
+        }
         soles_lines.push_back(line);
     }
     soles_in.close();

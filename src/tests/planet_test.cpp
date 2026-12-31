@@ -2715,11 +2715,11 @@ TEST_F(PlanetClassificationEvidenceTest, FictionalMoonsRepeatFromParentSeedAfter
 TEST_F(PlanetClassificationEvidenceTest, SolarMetadataPreservesStellarIdentifiersAndValidText)
 {
     auto* sun = make_star("Sun");
-    sun->alienorumid = "-26";
+    sun->catalog_number = "1";
     strcpy(sun->Gliese, "Sun");
     CatalogReader reader;
     EXPECT_EQ(reader.read_local_planets(cels, MAX_CELOBJS, nullptr, sun), 0);
-    EXPECT_EQ(sun->alienorumid, "-26");
+    EXPECT_EQ(sun->catalog_number, "1");
     EXPECT_STREQ(sun->Gliese, "Sun");
     EXPECT_STREQ(sun->Bayer, "");
     EXPECT_STREQ(sun->Flamsteed, "");

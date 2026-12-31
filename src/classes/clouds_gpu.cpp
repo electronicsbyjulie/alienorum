@@ -418,7 +418,9 @@ void main()
                 float column = floor((search_lon + PI) / lon_step);
                 for (int col = -1; col <= 1; ++col)
                 {
-                    float clon = -PI + (mod(column + float(col), cells) + 0.5) * lon_step;
+                    // Wrap integer cell indices exactly at the longitude seam.
+                    int wrapped = (int(column) + col + int(cells)) % int(cells);
+                    float clon = -PI + (float(wrapped) + 0.5) * lon_step;
                     vec3 center = shell * vec3(cos(clat) * cos(clon), cos(clat) * sin(clon), sin(clat));
                     vec3 eye_offset = center - up * observer;
                     if (dot(eye_offset, eye_offset) > max_cumulus_distance * max_cumulus_distance)

@@ -174,15 +174,6 @@ namespace alienorum
 
     constexpr double alienorum_magnitude_limit = 10.0;
 
-    inline bool purple_catalog_id(const std::string& id)
-    {
-        const auto space = id.find(' ');
-        if (space == std::string::npos || space <= 1 || id[space - 1] != 'p') return false;
-        const auto first = id.begin() + (id.front() == '-' ? 1 : 0);
-        const auto last = id.begin() + space - 1;
-        return first < last && std::all_of(first, last, [](unsigned char c) { return std::isdigit(c); });
-    }
-
     inline void finalize_brown_catalog()
     {
         std::unordered_map<std::string, Star*> primaries;
@@ -192,8 +183,6 @@ namespace alienorum
             auto* object = cels[index];
             if (object->deleted || object->typeclass() != class_star) continue;
             auto* star = static_cast<Star*>(object);
-            if (star->alienorumid.rfind("p-", 0) == 0)
-                star->alienorumid.clear();
             if (star->user_added || star->user_edited || !brown_catalog_candidate(*star)) continue;
             const std::string name = star->name;
             if (brown_catalog_component(*star) && !star->multisys && !star->orbit)
@@ -244,8 +233,6 @@ namespace alienorum
             if (primary->multisys->get_member(component)) continue;
             primary->multisys->add_member(star, component);
             star->stellar_parameters["catalog_primary"] = primary->name;
-            if (star->alienorumid.empty() && !primary->alienorumid.empty())
-                star->alienorumid = trim(primary->alienorumid) + " " + component;
         }
     }
 

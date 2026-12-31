@@ -76,7 +76,7 @@ namespace alienorum
         int BayerGrkno = -1;
         int FlamsteedNo = -1;
         int GouldNo = -1;
-        std::string alienorumid = "";
+        std::string catalog_number = "";
         char constellation[4] = {0,0,0,0};
         char Gouldcons[4] = {0,0,0,0};
         std::string CCDM, WD;

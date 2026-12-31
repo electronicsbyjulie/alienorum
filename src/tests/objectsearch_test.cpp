@@ -75,29 +75,6 @@ TEST_F(ObjectSearchTest, TrappistShorthandResolvesHostAndPreservesPlanetSuffixes
     EXPECT_EQ(result.matches[0].address, planet);
 }
 
-TEST_F(ObjectSearchTest, AlienorumHashPaddingResolvesTheSamePrimaryAndCompanion)
-{
-    auto* primary = make_star("Fixture primary");
-    primary->alienorumid = "8o Aur x0f2";
-    auto* companion = make_star("Fixture companion");
-    companion->alienorumid = "8o Aur xf2 D";
-    ExactStarSearchIndex index;
-    for (const auto& [query, expected] : {
-        std::pair{"8o Aur xf2", primary}, std::pair{"8O AUR X000F2", primary},
-        std::pair{"8o Aur x0f2 D", companion}, std::pair{"8o Aur xf2 D", companion}})
-    {
-        SCOPED_TRACE(query);
-        const auto result = search_objects(query);
-        ASSERT_TRUE(result.exact);
-        ASSERT_EQ(result.matches.size(), 1u);
-        EXPECT_EQ(result.matches.front().address, expected);
-        EXPECT_EQ(find_object(query, true), expected->seqno);
-        EXPECT_EQ(find_object(query, true, 9e29, 1, &index), expected->seqno);
-        submit(query);
-        EXPECT_EQ(selected, expected->seqno);
-    }
-}
-
 TEST_F(ObjectSearchTest, LegacyWhiteDwarfDesignationTakesPriorityOverAnOverlappingGaiaAlias)
 {
     auto* legacy = make_star("WD1330+643");
@@ -149,7 +126,7 @@ TEST_F(ObjectSearchTest, AdoptedPlanetLettersTakePriorityOverSourceLettersForEve
     host->HD = 20794;
     host->HIP = 15510;
     host->HR = 1008;
-    host->alienorumid = "4y Eri";
+    host->add_catalog_alias("82 Eri");
     strcpy(host->Gliese, "GJ 139");
     strcpy(host->Bonn_survey, "CP");
     host->Bonn_survey_declination = -43;
@@ -162,7 +139,7 @@ TEST_F(ObjectSearchTest, AdoptedPlanetLettersTakePriorityOverSourceLettersForEve
     outer->display_designation = outer->name;
     outer->catalog_designation = "HD 20794 f";
 
-    for (const char* host_name : {"82 Eridani", "GJ 139", "HD 20794", "HIP15510", "4y eri", "HR 1008", "CP-43 354"})
+    for (const char* host_name : {"82 Eridani", "GJ 139", "HD 20794", "HIP15510", "82 eri", "HR 1008", "CP-43 354"})
     {
         const std::string query = std::string(host_name) + " d";
         SCOPED_TRACE(query);

@@ -858,14 +858,6 @@ TEST(GreekTest, BayerComponentsAndShortNamesAreSafe)
     EXPECT_EQ(grkno_from_abbrev("Alp Oph"), 0);
 }
 
-TEST(ConsFromAlienorumIdTest, ExtractsTheConstellation)
-{
-    // An alienorumid is a sequence number followed by the IAU constellation abbreviation.
-    EXPECT_EQ(cons_from_alienorumid("1 Ori"), "Ori");
-    EXPECT_EQ(cons_from_alienorumid("437 Ser"), "Ser");
-    EXPECT_EQ(cons_from_alienorumid("12 Ori B"), "Ori");        // a component letter may follow
-}
-
 // =====================================================================
 // Numbers
 // =====================================================================

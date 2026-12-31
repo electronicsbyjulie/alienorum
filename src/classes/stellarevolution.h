@@ -88,7 +88,9 @@ namespace alienorum
         }
 
         public:
-        explicit StellarEvolutionGrid(const std::string& path = "catalogs/stellar_evolution.dat")
+        static constexpr const char* default_path = "catalogs/stellar_evolution.dat";
+
+        explicit StellarEvolutionGrid(const std::string& path = default_path)
         {
             std::ifstream input(path);
             std::string line;
@@ -139,8 +141,12 @@ namespace alienorum
         public:
         static const StellarEvolutionGrid& instance()
         {
-            static const StellarEvolutionGrid grid;
-            return grid;
+            // An early lookup can precede the availability of the runtime catalog.
+            // Keep published references valid even after the data becomes available.
+            static const StellarEvolutionGrid initial;
+            if (!initial.samples.empty() || !std::ifstream(default_path)) return initial;
+            static const StellarEvolutionGrid loaded;
+            return loaded;
         }
 
         double main_sequence_lifetime_gyr(double initial_mass, double metallicity = 0) const

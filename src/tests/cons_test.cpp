@@ -94,7 +94,7 @@ TEST_F(ConstellationTest, DesignationsChooseConstellationInPriorityOrder)
     Star star;
     strcpy(star.Flamsteed, "12  Cet");
     strcpy(star.Bayer, "Kap For A");
-    star.alienorumid = "5y Eri 123 B";
+    strcpy(star.constellation, "Eri");
     strcpy(star.Gouldcons, "Phe");
     ASSERT_NE(identify_designated_cons_of_star(&star), nullptr);
     EXPECT_EQ(identify_designated_cons_of_star(&star)->abbrev, "Cet");
@@ -104,7 +104,7 @@ TEST_F(ConstellationTest, DesignationsChooseConstellationInPriorityOrder)
     EXPECT_EQ(identify_designated_cons_of_star(&star)->abbrev, "For");
     star.Bayer[0] = 0;
     EXPECT_EQ(identify_designated_cons_of_star(&star)->abbrev, "Eri");
-    star.alienorumid.clear();
+    star.constellation[0] = 0;
     EXPECT_EQ(identify_designated_cons_of_star(&star)->abbrev, "Phe");
     star.Gouldcons[0] = 0;
     EXPECT_EQ(identify_designated_cons_of_star(&star), nullptr);
@@ -134,7 +134,6 @@ TEST_F(ConstellationTest, DesignationsHandleCatalogFieldsAndIgnoreOtherVantages)
     EXPECT_EQ(identify_designated_cons_of_star(&star), &constellations[1]);
     star.FlamsteedNo = -1;
     strcpy(star.Bayer, "Kap Invalid");
-    star.alienorumid = "5y For 1";
     EXPECT_EQ(identify_designated_cons_of_star(&star), &constellations[1]);
 }
 
@@ -168,7 +167,7 @@ TEST_F(ConstellationTest, ControlThreeUsesHostDesignationBeforeSkyPosition)
 
     Star* star = new Star;
     strcpy(star->Bayer, "Kap For");
-    star->alienorumid = "5y Cet 1";
+    strcpy(star->constellation, "Cet");
     append_cel(star);
     Planet* planet = new Planet;
     planet->orbit = new Orbit;
@@ -182,7 +181,7 @@ TEST_F(ConstellationTest, ControlThreeUsesHostDesignationBeforeSkyPosition)
     process_key_cmd_ctrl_char('3');
     EXPECT_EQ(themes_selected_idx, fornax_theme);
     star->Bayer[0] = 0;
-    star->alienorumid.clear();
+    star->constellation[0] = 0;
     process_key_cmd_ctrl_char('3');
     EXPECT_EQ(themes_selected_idx, cetus_theme);
 
@@ -368,57 +367,6 @@ TEST_F(ConstellationTest, IdentifyCons_PointInPolygon)
     // The outside star should miss the polygon and hit the polar fallback
     // Since we didn't add UMi/Oct to the global vector, it will return nullptr
     EXPECT_EQ(found_outside, nullptr);
-}
-
-// =====================================================================
-// Alienorum ID Generation Tests
-// =====================================================================
-
-TEST_F(ConstellationTest, CatalogIdRestorationLeavesUnrankedStarsBlank)
-{
-    append_cel(new Star());
-    auto* unranked = new Star();
-    std::snprintf(unranked->name, sizeof(unranked->name), "%s", "Unranked star");
-    unranked->apparent_magnitude = 2.4;
-    append_cel(unranked);
-
-    restore_catalog_component_ids();
-    EXPECT_TRUE(unranked->alienorumid.empty());
-}
-
-TEST_F(ConstellationTest, BrownCatalogFinalizationPreservesPublishedHashes)
-{
-    Constellation vela;
-    vela.name = "Vela";
-    vela.abbrev = "Vel";
-    vela.bounds.emplace_back();
-    constellations.push_back(vela);
-    append_cel(new Star());
-    const auto dwarf = [](const char* name, double magnitude)
-    {
-        auto* star = new Star();
-        std::snprintf(star->name, sizeof(star->name), "%s", name);
-        std::snprintf(star->spectral_type, sizeof(star->spectral_type), "%s", "T4");
-        std::snprintf(star->constellation, sizeof(star->constellation), "%s", "Vel");
-        star->apparent_magnitude = magnitude;
-        star->mass = .04 * solar_mass;
-        append_cel(star);
-        return star;
-    };
-    auto* fainter = dwarf("Fainter test dwarf", 9.4);
-    auto* brighter = dwarf("Brighter test dwarf", 9.1);
-    auto* cutoff = dwarf("Test dwarf at the cutoff", 10);
-    auto* gaia_only = dwarf("Test dwarf with Gaia photometry", 8);
-    gaia_only->stellar_parameters["magnitude_band"] = "Gaia G";
-
-    brighter->alienorumid = "9p Vel x92a";
-    finalize_brown_catalog();
-    restore_catalog_component_ids();
-    finalize_brown_catalog();
-    EXPECT_EQ(brighter->alienorumid, "9p Vel x92a");
-    EXPECT_TRUE(fainter->alienorumid.empty());
-    EXPECT_TRUE(cutoff->alienorumid.empty());
-    EXPECT_TRUE(gaia_only->alienorumid.empty());
 }
 
 // =====================================================================

@@ -262,65 +262,6 @@ TEST_F(StellarRotationTest, DurchmusterungZeroZonesHaveDistinctKeysAndRoundTrip)
     EXPECT_EQ(static_cast<Star*>(cels[1])->Bonn_survey_sign, '-');
 }
 
-TEST_F(StellarRotationTest, LongHashedCatalogIdsRoundTripWithTheirCompanion)
-{
-    auto* primary = target(12345);
-    primary->alienorumid = "5r Hya x4123456789";
-    primary->add_catalog_alias("Hashed primary alias");
-    auto* companion = target(12346);
-    companion->alienorumid = primary->alienorumid + " B";
-    companion->orbit = new Orbit();
-    companion->orbit->center = primary;
-    companion->orbit->period = 100 * oneday;
-    companion->orbit->semimajor_axis = AU;
-
-    std::ofstream file("catalogs/soles_alienorum.dat");
-    file << CatalogReader::format_condensed_star_line(static_cast<Star*>(cels[0]));
-    file << CatalogReader::format_condensed_star_line(primary);
-    file << CatalogReader::format_condensed_star_line(companion);
-    file.close();
-    delete_the_universe();
-
-    CatalogReader reader;
-    ASSERT_EQ(reader.read_condensed_star_cat(), 3);
-    const auto* restored = static_cast<const Star*>(cels[1]);
-    const auto* secondary = static_cast<const Star*>(cels[2]);
-    EXPECT_EQ(restored->alienorumid, "5r Hya x4123456789");
-    EXPECT_EQ(secondary->alienorumid, "5r Hya x4123456789 B");
-    EXPECT_EQ(find_object(restored->alienorumid.c_str(), true), restored->seqno);
-    ASSERT_TRUE(secondary->orbit);
-    EXPECT_EQ(secondary->orbit->center, restored);
-    EXPECT_EQ(restored->catalog_aliases, (std::vector<std::string>{"Hashed primary alias"}));
-}
-
-TEST_F(StellarRotationTest, CondensedOrbitLinksAcceptEquivalentHexPadding)
-{
-    auto* primary = target(12345);
-    primary->alienorumid = "8o Aur x0f2";
-    auto* companion = target(12346);
-    companion->alienorumid = "8o Aur xf2 D";
-    companion->orbit = new Orbit();
-    companion->orbit->center = primary;
-    companion->orbit->period = 100 * oneday;
-    companion->orbit->semimajor_axis = AU;
-
-    auto companion_row = CatalogReader::format_condensed_star_line(companion, false);
-    companion_row.replace(286, 14, "8o Aur xf2    ");
-    std::ofstream file("catalogs/soles_alienorum.dat");
-    file << CatalogReader::format_condensed_star_line(static_cast<Star*>(cels[0]));
-    file << CatalogReader::format_condensed_star_line(primary);
-    file << companion_row;
-    file.close();
-    delete_the_universe();
-
-    CatalogReader reader;
-    ASSERT_EQ(reader.read_condensed_star_cat(), 3);
-    auto* secondary = static_cast<Star*>(cels[2]);
-    ASSERT_TRUE(secondary->orbit);
-    EXPECT_EQ(secondary->orbit->center, cels[1]);
-    EXPECT_EQ(secondary->get_component(), 'D');
-}
-
 TEST_F(StellarRotationTest, PastelUsesPublishedMeasurementsForTheMatchedComponent)
 {
     std::filesystem::create_directory("catalogs/PASTEL");
@@ -1614,7 +1555,7 @@ TEST_F(CatalogParsingTest, PublishedColorTargetsImportWithoutDownloadedAstrometr
     for (int i = 1; cels[i]; ++i)
     {
         Star *star = static_cast<Star*>(cels[i]);
-        star->alienorumid = "WD" + std::to_string(i);
+        star->catalog_number = std::to_string(i + 1);
         original_ids[star->gaia_source_id] = star->gaia_wd_name;
         EXPECT_TRUE(star->WD.empty());
         writer.write_condensed_star_cat_line(cache, star);
@@ -1897,12 +1838,12 @@ TEST_F(CatalogParsingTest, WhiteDwarfsMergeMeasurementsAndSurviveReload)
     std::string model_source;
     ASSERT_TRUE(added->resolve_wd_color(model_before, &model_source));
     EXPECT_NE(model_source.find("approx"), std::string::npos);
-    added->alienorumid = "WD fixture";
+    added->catalog_number = "1";
     const double radius = added->volumetric_mean_radius;
     FILE *cache = fopen("catalogs/soles_alienorum.dat", "w");
     ASSERT_NE(cache, nullptr);
     writer.write_condensed_star_cat_line(cache, added);
-    gaia_star->alienorumid = "Gaia fixture";
+    gaia_star->catalog_number = "2";
     const uint64_t color_revision = wd_color_data_revision();
     gaia_star->wd_color_revision = color_revision;
     writer.write_condensed_star_cat_line(cache, gaia_star);
@@ -1974,7 +1915,7 @@ TEST_F(CatalogParsingTest, MissingCompanionMagnitudesSurviveLoadingAndBrightness
     Star primary;
     strcpy(primary.name, "Catalog primary");
     strcpy(primary.spectral_type, "G2V");
-    primary.alienorumid = "Fixture A";
+    primary.catalog_number = "1";
     primary.HD = 99990;
     primary.distance = 20 * parsec;
     primary.apparent_magnitude = 5;
@@ -1990,7 +1931,7 @@ TEST_F(CatalogParsingTest, MissingCompanionMagnitudesSurviveLoadingAndBrightness
         Star companion;
         strcpy(companion.name, name);
         strcpy(companion.spectral_type, "M3V");
-        companion.alienorumid = id;
+        companion.catalog_number = id;
         companion.HD = hd;
         companion.distance = 200 * parsec;
         companion.right_ascension = 1;
@@ -2003,13 +1944,13 @@ TEST_F(CatalogParsingTest, MissingCompanionMagnitudesSurviveLoadingAndBrightness
         companion.orbit->semimajor_axis = AU;
         reader.write_condensed_star_cat_line(file, &companion);
     };
-    write_companion("Fixture B", "Unknown magnitude B", 99991, 1e29, 12);
-    write_companion("Fixture C", "Unknown magnitude C", 99992, 1e29, 15);
-    write_companion("Fixture D", "Measured zero D", 99993, 0, 12);
-    write_companion("Fixture E", "Unknown photometry E", 99994, 1e29, 1e29);
-    write_companion("Fixture F", "Measured absolute zero F", 99995, 1e29, 0);
-    write_companion("Fixture G", "Estimated absolute G", 99996, 1e29, 10.5);
-    write_companion("Fixture H", "Legacy unknown absolute H", 99997, 1e29, 1e29);
+    write_companion("2", "Unknown magnitude B", 99991, 1e29, 12);
+    write_companion("3", "Unknown magnitude C", 99992, 1e29, 15);
+    write_companion("4", "Measured zero D", 99993, 0, 12);
+    write_companion("5", "Unknown photometry E", 99994, 1e29, 1e29);
+    write_companion("6", "Measured absolute zero F", 99995, 1e29, 0);
+    write_companion("7", "Estimated absolute G", 99996, 1e29, 10.5);
+    write_companion("8", "Legacy unknown absolute H", 99997, 1e29, 1e29);
     fclose(file);
     std::vector<std::string> rows;
     std::ifstream input("catalogs/soles_alienorum.dat");
@@ -2517,7 +2458,7 @@ TEST_F(CatalogParsingTest, CondensedFieldsAndWhiteDwarfMetadataUseStaticColumns)
     std::filesystem::create_directories(restore.temporary / "catalogs");
     std::filesystem::current_path(restore.temporary);
     Star *primary = static_cast<Star*>(cels[0]);
-    primary->alienorumid = "primary";
+    primary->catalog_number = "1";
     primary->HD = 98231;
     primary->HIP = 55203;
     primary->HR = 4374;
@@ -2529,7 +2470,7 @@ TEST_F(CatalogParsingTest, CondensedFieldsAndWhiteDwarfMetadataUseStaticColumns)
     primary->absolute_magnitude = 5.09;
     primary->has_custom_name = true;
     Star *companion = make_star("Metadata companion");
-    companion->alienorumid = "companion";
+    companion->catalog_number = "2";
     companion->make_companion_of(primary, 'B');
     companion->orbit->period = 12.3456 * oneday;
     companion->orbit->semimajor_axis = 2.34567 * AU;
@@ -2626,7 +2567,7 @@ TEST_F(CatalogParsingTest, CondensedFieldsAndWhiteDwarfMetadataUseStaticColumns)
     EXPECT_EQ(companion->wd_color_revision, 18446744073709551615ULL);
     file = tmpfile();
     ASSERT_NE(file, nullptr);
-    primary->alienorumid.assign(15, 'x');
+    primary->catalog_number.assign(15, 'x');
     EXPECT_THROW(writer.write_condensed_star_cat_line(file, primary), std::runtime_error);
     EXPECT_EQ(ftell(file), 0);
     fclose(file);
@@ -2732,7 +2673,7 @@ TEST_F(CatalogParsingTest, BakedStarOrbitsPreservePlanesAndBlankIdentifierLinks)
     std::filesystem::current_path(restore.temporary);
     Star* primary = make_star("Baked primary");
     primary->HD = 99990;
-    primary->alienorumid = "Fixture A";
+    primary->catalog_number = "1";
     primary->right_ascension = 1;
     primary->declination = 0.3;
     primary->update_location(simnow);
@@ -2771,8 +2712,6 @@ TEST_F(CatalogParsingTest, BakedStarOrbitsPreservePlanesAndBlankIdentifierLinks)
     ASSERT_EQ(ncelobjs, 4);
     Star* nested = static_cast<Star*>(cels[3]);
     companion->add_catalog_alias("Baked alias");
-    EXPECT_TRUE(companion->alienorumid.empty());
-    EXPECT_TRUE(nested->alienorumid.empty());
     const Rotation system_plane = primary->location.local_system_plane;
     const Rotation equatorial_plane = primary->location.equatorial_plane;
     const double rotation = primary->sidereal_rotational_period;
@@ -5564,7 +5503,6 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
     star_82eri->HD = 20794;
     star_82eri->HIP = 15510;
     star_82eri->HR = 1008;
-    star_82eri->alienorumid = "4y Eri";
     strcpy(star_82eri->Gliese, "GJ 139");
     strcpy(star_82eri->Bonn_survey, "CP");
     star_82eri->Bonn_survey_declination = -43;
@@ -5771,7 +5709,7 @@ TEST_F(CatalogParsingTest, TestLoadExoplanetsFromTap)
     for (const auto& [letter, planet] : published_planets)
     {
         ASSERT_GE(planet, 0);
-        for (const char* alias : {"82 Eri", "82 Eridani", "HD 20794", "GJ 139", "4y eri",
+        for (const char* alias : {"82 Eri", "82 Eridani", "HD 20794", "GJ 139",
             "HIP15510", "HR 1008", "CP-43 354", "CP-43 00354"})
         {
             const std::string query = std::string(alias) + " " + letter;
@@ -6042,27 +5980,12 @@ static bool has_catalog_gaia_photometry(const Star& star)
         star.gaia_g_magnitude != 0 && star.gaia_g_magnitude < 99;
 }
 
-static bool has_bright_gaia_companion(const Star& star)
-{
-    if (!star.multisys) return false;
-    for (char slot = 'B'; slot <= 'Z'; ++slot)
-    {
-        const auto* member = star.multisys->get_member(slot);
-        if (member && !member->deleted && has_catalog_gaia_photometry(*member) &&
-            member->gaia_g_magnitude < 10)
-            return true;
-    }
-    return false;
-}
-
-TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
+TEST_F(CatalogParsingTest, CondensedCatalogPreservesGaiaPhotometryAndAtlasOrbit)
 {
     CatalogReader cr;
     int num_loaded = cr.read_condensed_star_cat();
     EXPECT_GT(num_loaded, 100000);
 
-    int blank_count = 0;
-    int populated_count = 0;
     int brighter_in_gaia = 0;
     int fainter_in_gaia = 0;
 
@@ -6078,22 +6001,15 @@ TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
                 EXPECT_TRUE(std::isfinite(s->absolute_magnitude)) << s->name;
                 continue;
             }
-            if (s->alienorumid.empty()) blank_count++;
-            else populated_count++;
             if (!s->orbit && catalog_id_primary(*s) == s && !s->variability_period &&
                 has_catalog_gaia_photometry(*s))
             {
                 const bool within_gaia_cutoff = s->gaia_g_magnitude < 10;
-                const bool supports_companion = has_bright_gaia_companion(*s);
-                EXPECT_EQ(!s->alienorumid.empty(), within_gaia_cutoff || supports_companion)
-                    << s->name << " G=" << s->gaia_g_magnitude;
                 brighter_in_gaia += within_gaia_cutoff && s->apparent_magnitude >= 10;
                 fainter_in_gaia += !within_gaia_cutoff && s->apparent_magnitude < 10;
             }
         }
     }
-    EXPECT_GT(blank_count, 1000);
-    EXPECT_GT(populated_count, 100000);
     EXPECT_GT(brighter_in_gaia, 0);
     EXPECT_GT(fainter_in_gaia, 0);
 
@@ -6105,11 +6021,11 @@ TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
         if (cels[i]->type == star)
         {
             Star* s = (Star*)cels[i];
-            if (s->alienorumid == "3b Tau x4")
+            if (s->HIP == 17847 && !s->orbit)
             {
                 atlas = s;
             }
-            if (s->alienorumid == "3b Tau x4 B")
+            if (std::string(s->name) == "27    Tau B")
             {
                 atlas_b = s;
             }
@@ -6178,12 +6094,10 @@ TEST_F(CatalogParsingTest, CondensedStarCatalogLoadsWithBlankAlienorumIds)
     delete_the_universe();
 }
 
-TEST_F(UniverseFixture, CondensedCatalogNumbersBrightPrimariesAndLinksComponents)
+TEST_F(UniverseFixture, CondensedCatalogLinksComponents)
 {
     CatalogReader reader;
     ASSERT_GT(reader.read_condensed_star_cat(), 100000);
-    EXPECT_EQ(static_cast<Star*>(cels[0])->alienorumid, "-26");
-    std::set<std::string> ids;
     const std::map<std::string, std::string> known_siblings
     {
         {"GJ   499 C", "GJ 499 A"},
@@ -6197,7 +6111,6 @@ TEST_F(UniverseFixture, CondensedCatalogNumbersBrightPrimariesAndLinksComponents
         if (cels[i]->deleted || cels[i]->typeclass() != class_star) continue;
         auto* star = static_cast<Star*>(cels[i]);
         SCOPED_TRACE(std::string(star->name) + " HIP " + std::to_string(star->HIP));
-        if (!star->alienorumid.empty()) EXPECT_TRUE(ids.insert(star->alienorumid).second) << star->alienorumid;
         const char slot = star->get_component();
         if (const auto expected = known_siblings.find(star->name); expected != known_siblings.end())
         {
@@ -6216,11 +6129,6 @@ TEST_F(UniverseFixture, CondensedCatalogNumbersBrightPrimariesAndLinksComponents
             EXPECT_EQ(primary->multisys, star->multisys);
             if (star->orbit && star->orbit->center && star->orbit->center->typeclass() == class_star)
                 EXPECT_EQ(static_cast<Star*>(star->orbit->center)->multisys, primary->multisys);
-            EXPECT_EQ(star->alienorumid, primary->alienorumid.empty() ? "" : primary->alienorumid + " " + slot);
-        }
-        else if (has_catalog_gaia_photometry(*star) && star->gaia_g_magnitude < 10)
-        {
-            EXPECT_FALSE(star->alienorumid.empty()) << star->gaia_g_magnitude;
         }
     }
     EXPECT_EQ(seen_siblings.size(), known_siblings.size());
@@ -6356,39 +6264,6 @@ TEST_F(CatalogParsingTest, SourceCatalogWritesUnbinnedStarsExactlyOnce)
     EXPECT_EQ(names["Writer Unbinned"], 1);
     EXPECT_EQ(names.count("Writer Fictional"), 0u);
     delete_the_universe();
-}
-
-TEST_F(StellarRotationTest, CondensedWriterPreservesPublishedHashesAndLeavesUnrankedStarsBlank)
-{
-    auto* primary = make_star("Published brown dwarf");
-    std::snprintf(primary->spectral_type, sizeof(primary->spectral_type), "%s", "T4");
-    primary->mass = .04 * solar_mass;
-    primary->apparent_magnitude = 9.2;
-    primary->alienorumid = "9p Vel x123456789abcdef";
-    primary->set_component('A', primary);
-    auto* companion = make_star("Published brown dwarf B");
-    companion->make_companion_of(primary, 'B');
-    auto* unranked = make_star("Unranked brown dwarf");
-    std::snprintf(unranked->spectral_type, sizeof(unranked->spectral_type), "%s", "T4");
-    unranked->mass = .04 * solar_mass;
-    unranked->apparent_magnitude = 9.3;
-
-    CatalogReader reader;
-    ASSERT_EQ(reader.write_condensed_star_cat({}), 4);
-    ASSERT_EQ(primary->alienorumid, "9p Vel x123456789abcdef");
-    ASSERT_EQ(companion->alienorumid, "9p Vel x123456789abcdef B");
-    ASSERT_TRUE(unranked->alienorumid.empty());
-    delete_the_universe();
-    ASSERT_EQ(reader.read_condensed_star_cat(), 4);
-    const int primary_index = find_object("Published brown dwarf", true, 9e29, 0);
-    const int companion_index = find_object("Published brown dwarf B", true, 9e29, 0);
-    const int unranked_index = find_object("Unranked brown dwarf", true, 9e29, 0);
-    ASSERT_GE(primary_index, 0);
-    ASSERT_GE(companion_index, 0);
-    ASSERT_GE(unranked_index, 0);
-    EXPECT_EQ(static_cast<Star*>(cels[primary_index])->alienorumid, "9p Vel x123456789abcdef");
-    EXPECT_EQ(static_cast<Star*>(cels[companion_index])->alienorumid, "9p Vel x123456789abcdef B");
-    EXPECT_TRUE(static_cast<Star*>(cels[unranked_index])->alienorumid.empty());
 }
 
 TEST_F(CatalogParsingTest, HipparcosOrbitPreservesMeasuredAndUnknownPhotometry)
@@ -7753,7 +7628,7 @@ TEST_F(StellarDownloadTest, BrownDwarfsAreFoldedIntoTheWriterAndReloadWithoutASu
     EXPECT_NE(text.find(" AST1 "), std::string::npos);
     Star* reference = nullptr;
     for (int i = 0; cels[i]; ++i)
-        if (i > 0 && static_cast<Star*>(cels[i])->alienorumid.empty()) { reference = static_cast<Star*>(cels[i]); break; }
+        if (i > 0) { reference = static_cast<Star*>(cels[i]); break; }
     ASSERT_NE(reference, nullptr);
     const std::string name = reference->name;
     const double ra = reference->right_ascension, dec = reference->declination, epoch = reference->epoch;
@@ -7795,16 +7670,6 @@ TEST_F(CatalogParsingTest, UltracoolSheetAddsDistantObjectsWithShortSearchableCo
     const int count = ncelobjs;
     EXPECT_EQ(load_brown_dwarf_supplement(), 0u);
     EXPECT_EQ(ncelobjs, count);
-}
-
-TEST_F(CatalogParsingTest, ImportedBrownDwarfsDoNotReceiveInventedAlienorumIds)
-{
-    load_brown_dwarf_supplement();
-    for (int i = 1; i < ncelobjs; ++i)
-    {
-        Star* object = static_cast<Star*>(cels[i]);
-        EXPECT_TRUE(object->alienorumid.empty()) << object->name;
-    }
 }
 
 TEST_F(CatalogParsingTest, BrownDwarfPhotometryPreservesTheSourceBand)
@@ -8361,12 +8226,11 @@ TEST_F(StellarRotationTest, RelativeOrbitRequiresIndependentSeparationForDynamic
     EXPECT_LT(secondary->absolute_magnitude, 99);
 }
 
-TEST_F(StellarRotationTest, RebuildRestoresPublishedIdentityWithoutRevivingOldCompanion)
+TEST_F(StellarRotationTest, RebuildRestoresGaiaPhotometryWithoutRevivingOldCompanion)
 {
     CatalogReader reader;
     auto* host = target(143761);
     host->HIP = 78459;
-    host->alienorumid = "5y CrB x1";
     host->gaia_source_id = 1323427759184545536ULL;
     host->gaia_g_magnitude = 5.2328;
     auto* old = make_star("Rejected companion");
@@ -8378,20 +8242,68 @@ TEST_F(StellarRotationTest, RebuildRestoresPublishedIdentityWithoutRevivingOldCo
     auto* replacement = make_star("Rho Coronae Borealis");
     replacement->HIP = 78459;
     ASSERT_EQ(reader.write_condensed_star_cat({}), 2);
-    EXPECT_EQ(replacement->alienorumid, "5y CrB x1");
     EXPECT_EQ(replacement->gaia_source_id, 1323427759184545536ULL);
     EXPECT_DOUBLE_EQ(replacement->gaia_g_magnitude, 5.2328);
     EXPECT_EQ(replacement->multisys, nullptr);
 }
 
-TEST_F(StellarRotationTest, NestedOrbitUsesOnePublishedComponentLetter)
+TEST_F(StellarRotationTest, SequentialCatalogRowsLinkForwardAndNestedOrbits)
 {
-    auto* primary = make_star("Component C");
-    primary->alienorumid = "6y Cnc x38 C";
-    primary->set_component('A', primary);
-    auto* secondary = make_star("Component B");
-    secondary->make_companion_of(primary, 'B');
-    restore_catalog_component_ids();
-    EXPECT_EQ(secondary->alienorumid, "6y Cnc x38 B");
-    EXPECT_EQ(secondary->orbit->center, primary);
+    auto* inner = make_star("Inner");
+    auto* outer = make_star("Outer");
+    auto* root = make_star("Root");
+    root->set_component('A', root);
+    outer->make_companion_of(root, 'C');
+    inner->make_companion_of(outer, 'D');
+    strcpy(root->constellation, "Cnc");
+    root->FlamsteedNo = 42;
+
+    CatalogReader reader;
+    ASSERT_EQ(reader.write_condensed_star_cat({}), 4);
+    std::ifstream input("catalogs/soles_alienorum.dat");
+    std::vector<std::string> parents;
+    for (std::string row; std::getline(input, row);)
+    {
+        if (row.empty() || row.front() == '#') continue;
+        ASSERT_GE(row.size(), 300u);
+        EXPECT_EQ(trim(row.substr(0, 14)), std::to_string(parents.size() + 1));
+        parents.push_back(trim(row.substr(286, 14)));
+    }
+    EXPECT_EQ(parents, (std::vector<std::string>{"", "3", "4", ""}));
+    delete_the_universe();
+    ASSERT_EQ(reader.read_condensed_star_cat(), 4);
+    ASSERT_NE(cels[1]->orbit, nullptr);
+    ASSERT_NE(cels[2]->orbit, nullptr);
+    EXPECT_EQ(cels[1]->orbit->center, cels[2]);
+    EXPECT_EQ(cels[2]->orbit->center, cels[3]);
+    EXPECT_STREQ(static_cast<Star*>(cels[3])->constellation, "Cnc");
+    EXPECT_EQ(find_object("42 Cnc", true, 9e29, 0), 3);
+}
+
+TEST_F(CatalogParsingTest, MissingVisualMagnitudeRequiresUniqueCloseAstrometry)
+{
+    auto* star = make_star("GJ 3618");
+    star->right_ascension = 161.088333 * fiftyseventh;
+    star->declination = -61.21 * fiftyseventh;
+    star->distance = 4.831 * parsec;
+    ExoRow row;
+    row.hostname = "L 143-23";
+    row.ra = 161.0884583;
+    row.dec = -61.20979722;
+    row.sy_dist = 4.832;
+    TestCatalogReader reader;
+    bool fresh = true;
+    ExactStarSearchIndex lookup;
+    EXPECT_EQ(reader.resolve_or_create_exostar(row, false, &fresh, &lookup), star);
+    EXPECT_FALSE(fresh);
+    auto* second = make_star("Close neighbor");
+    second->right_ascension = star->right_ascension;
+    second->declination = star->declination;
+    second->distance = star->distance;
+    row.hostname = "Unidentified system";
+    Star* separate = reader.resolve_or_create_exostar(row, false, &fresh);
+    EXPECT_NE(separate, star);
+    EXPECT_NE(separate, second);
+    EXPECT_TRUE(fresh);
+    delete_the_universe();
 }

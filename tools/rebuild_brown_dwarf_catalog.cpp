@@ -51,7 +51,7 @@ int main(int argc, char** argv)
     append_cel(anchor);
     std::map<size_t, Star*> existing;
     std::map<Star*, std::set<std::string>> original_aliases;
-    std::unordered_set<std::string> ids;
+    size_t catalog_rows = 0;
     std::ifstream input(argv[1]);
     if (!input) return 2;
     std::string line;
@@ -64,7 +64,8 @@ int main(int argc, char** argv)
     {
         ++row;
         if (line.empty() || line[0] == '#' || line.size() < 274) continue;
-        ids.insert(field(line, 0, 14));
+        if (field(line, 0, 14) != std::to_string(++catalog_rows))
+            throw std::runtime_error("Expected a sequentially numbered app catalog");
         const std::string name = field(line, 15, 39), gliese = field(line, 153, 15);
         const double mass = atof(field(line, 244, 11).c_str());
         const double temperature = atof(field(line, 268, 6).c_str());
@@ -84,7 +85,7 @@ int main(int argc, char** argv)
         snprintf(star->name, sizeof(star->name), "%s", name.c_str());
         snprintf(star->Gliese, sizeof(star->Gliese), "%s", gliese.c_str());
         snprintf(star->spectral_type, sizeof(star->spectral_type), "%s", field(line, 83, 15).c_str());
-        star->alienorumid = field(line, 0, 14);
+        star->catalog_number = field(line, 0, 14);
         star->HD = atoi(field(line, 113, 6).c_str());
         star->HIP = atoi(field(line, 120, 6).c_str());
         star->WD = field(line, 455, 12);
@@ -164,16 +165,9 @@ int main(int argc, char** argv)
         ++retained;
     }
     for (int i = first_new; i < ncelobjs; ++i)
-    {
-        Star* star = static_cast<Star*>(cels[i]);
-        if (!star->alienorumid.empty() && !ids.insert(star->alienorumid).second)
-            throw std::runtime_error("Duplicate catalog identifier");
-        // Incremental output uses name identities, independent of this tool's compact array.
-        const int sequence = star->seqno;
-        star->seqno = -1;
-        output << CatalogReader::format_condensed_star_line(star);
-        star->seqno = sequence;
-    }
+        static_cast<Star*>(cels[i])->catalog_number = std::to_string(++catalog_rows);
+    for (int i = first_new; i < ncelobjs; ++i)
+        output << CatalogReader::format_condensed_star_line(static_cast<Star*>(cels[i]));
     output.close();
     if (!output) return 1;
     std::cout << "Preserved " << retained << " existing lines; added " << added

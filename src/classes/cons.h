@@ -49,8 +49,6 @@ Constellation* identify_designated_cons_of_star(const Star* star);
 Constellation* identify_cons_of_star(Star* s);
 char get_color_code_from_temp(double tempK);
 Star* catalog_id_primary(Star& star);
-void assign_catalog_component_ids(Star& primary);
-void restore_catalog_component_ids();
 extern Constellation *cons4lbl;
 
 #endif
