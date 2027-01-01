@@ -12,6 +12,7 @@ namespace alienorum
         using json = nlohmann::json;
         constexpr size_t sample_count = 131;
         using Spectrum = std::array<double, sample_count>;
+        constexpr auto grid_path = "catalogs/giant_reflectance.json";
         struct Grid
         {
             bool valid = false;
@@ -22,7 +23,7 @@ namespace alienorum
             {
                 try
                 {
-                    std::ifstream stream("catalogs/giant_reflectance.json");
+                    std::ifstream stream(grid_path);
                     json data;
                     stream >> data;
                     if (data.at("format") != 1 || data.at("models").size() != 16) return;
@@ -67,6 +68,9 @@ namespace alienorum
 
         const Grid& grid()
         {
+            // A first lookup can precede the availability of the spectral catalog.
+            static const Grid initial;
+            if (initial.valid || !std::ifstream(grid_path)) return initial;
             static const Grid result;
             return result;
         }

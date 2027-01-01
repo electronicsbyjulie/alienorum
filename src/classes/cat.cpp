@@ -11117,7 +11117,7 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
 
     ExoplanetRejections rejections;
     json eu_candidates = json::array();
-    const char* confirmations = "catalogs/exoplanet_confirmations_eu.json";
+    const char* eu_status = "catalogs/exoplanet_rejections_eu.json";
     json confirmed_rows = json::array();
     const auto add_rejection_links = [&](const json& rows, const std::string& provider = std::string())
     {
@@ -11125,9 +11125,8 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
     };
     for (const auto& source : std::vector<std::pair<std::string, std::string>>
         {
-            {confirmations, "https://exoplanet.eu/catalog/csv/"},
             {"catalogs/exoplanet_rejections_nasa.json", "https://exoplanetarchive.ipac.caltech.edu/docs/removed_targets.html"},
-            {"catalogs/exoplanet_rejections_eu.json", "https://exoplanet.eu/catalog/csv/?query_f=planet_status%3D%22retracted%22+or+planet_status%3D%22false+positive%22+or+planet_status%3D%22candidate%22+or+planet_status%3D%22unconfirmed%22+or+planet_status%3D%22controversial%22"}
+            {eu_status, "https://exoplanet.eu/catalog/csv/?query_f=planet_status%3D%22retracted%22+or+planet_status%3D%22false+positive%22+or+planet_status%3D%22candidate%22+or+planet_status%3D%22unconfirmed%22+or+planet_status%3D%22controversial%22+or+planet_status%3D%22confirmed%22"}
         })
     {
         std::ifstream input(source.first);
@@ -11162,12 +11161,15 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
                 std::cerr << "Planet status refresh failed; retaining saved classifications: " << source.second << std::endl;
         }
         add_rejection_links(statuses);
-        if (source.first == confirmations && valid_statuses(statuses))
-            confirmed_rows = std::move(statuses);
-        if (source.first == "catalogs/exoplanet_rejections_eu.json" && valid_statuses(statuses))
+        if (source.first == eu_status && valid_statuses(statuses))
         {
             for (auto& row : statuses)
             {
+                if (exoplanet_status_key(row.at("planet_status").get<std::string>()) == "confirmed")
+                {
+                    confirmed_rows.push_back(std::move(row));
+                    continue;
+                }
                 bool valid = false;
                 if (tentative_exoplanet_status(row))
                     exorow_from_json(row, &valid);
@@ -11184,8 +11186,8 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
 
     // Derived caches also expire when the host positions change.
     bool derived_cache_valid = file_exists(derived_cache) &&
-                               (!file_exists(confirmations) ||
-                                fs::last_write_time(derived_cache) >= fs::last_write_time(confirmations)) &&
+                               (confirmed_rows.empty() ||
+                                fs::last_write_time(derived_cache) >= fs::last_write_time(eu_status)) &&
                                (!file_exists(exocache) || file_age(derived_cache) <= file_age(exocache) + 60) &&
                                (!file_exists(position_catalog) ||
                                 fs::last_write_time(derived_cache) >= fs::last_write_time(position_catalog));
@@ -11831,7 +11833,6 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
         for (const auto& row : planets_array) remember(row);
         for (auto& row : confirmed_rows)
         {
-            if (exoplanet_status_key(row.at("planet_status").get<std::string>()) != "confirmed") continue;
             const auto keys = exoplanet_alias_keys(row);
             if (std::any_of(keys.begin(), keys.end(), [&](const auto& key) { return known.count(key); })) continue;
             bool valid = false;

@@ -140,7 +140,8 @@ bool CatalogReader::fetch_stellar_catalog_json(const std::string& url, const std
     if (!curl) return false;
     std::string response;
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 90L);
+    const bool eu_csv = url.find("exoplanet.eu/catalog/csv/") != std::string::npos;
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, eu_csv ? 180L : 90L);
     if (!form.empty()) curl_easy_setopt(curl, CURLOPT_POSTFIELDS, form.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t size, size_t count, void* context) -> size_t
@@ -159,7 +160,7 @@ bool CatalogReader::fetch_stellar_catalog_json(const std::string& url, const std
             << " (" << curl_easy_strerror(status) << ")" << std::endl;
         return false;
     }
-    if (url.find("exoplanet.eu/catalog/csv/") != std::string::npos)
+    if (eu_csv)
         result = parse_eu_planet_status(response);
     else if (url.find("exoplanetarchive.ipac.caltech.edu/docs/removed_targets.html") != std::string::npos)
         result = parse_nasa_planet_status(response);
