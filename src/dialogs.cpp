@@ -725,29 +725,9 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
     status.text({"brightness", "Brghtns (B):"}, "%.6f", global_brightness);
     status.text({"gamma", "Gamma (`):"}, "%.6f", get_gamma());
 
-    /* flagstr = (std::string)"Gamma (`): " + std::to_string(get_gamma());
-    ImGui::Text("%s", flagstr.c_str()); */
-
     ImGui::Separator();
 
-    /*flagstr = (std::string)"Redlgt (Sh+R): "
-        + std::string(redlight_mode ? "ON" : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
-
-
-    flagstr = (std::string)"RA/Decl (G): "
-        + std::string(show_grid ? "ON" : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
-
-    flagstr = (std::string)"Cons ln (C): "
-        + std::string(show_consln ? (draw_actual_conslines ? "ON" : "(hidden)") : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
-
-    flagstr = (std::string)"Orbits (Sh+O): "
-        + std::string(show_orbits ? (show_localsys ? "ON" : "(hidden)") : "OFF");
-    ImGui::Text("%s", flagstr.c_str());
-
-    if (nsatobjs)
+    /*if (nsatobjs)
     {
         flagstr = (std::string)"Satellites (J): "
             + std::string(show_sats ? "ON" : "OFF");
@@ -757,10 +737,10 @@ void draw_status_window(ImGuiIO& io, PanelFields* fields)            // the S pa
     ImGui::Separator();*/
 
     status.text({"labels", "Labels (L):"}, "%s", show_labels ? (shortnames ? "SHORT" : "ON") : "OFF");
-    status.text({"labels", "Orbits (Sh+O):"}, "%s", show_orbits ? (show_localsys ? "ON" : "(hidden)") : "OFF");
-    status.text({"labels", "RA/Decl (G):"}, "%s", show_grid ? "ON" : "OFF");
-    status.text({"labels", "Cons ln (C):"}, "%s", show_consln ? (draw_actual_conslines ? "ON" : "(hidden)") : "OFF");
-    status.text({"labels", "Redlight (Sh+R):"}, "%s", redlight_mode ? "ON" : "OFF");
+    status.text({"orbits", "Orbits (Sh+O):"}, "%s", show_orbits ? (show_localsys ? "ON" : "(hidden)") : "OFF");
+    status.text({"radecl", "RA/Decl (G):"}, "%s", show_grid ? "ON" : "OFF");
+    status.text({"consln", "Cons ln (C):"}, "%s", show_consln ? (draw_actual_conslines ? "ON" : "(hidden)") : "OFF");
+    status.text({"redlgt", "Redlight (Sh+R):"}, "%s", redlight_mode ? "ON" : "OFF");
 
     // Pass in the preview value visible before opening the combo (it could technically be different contents or not pulled from items[])
     ImGuiComboFlags cbolbls_flags = 0;

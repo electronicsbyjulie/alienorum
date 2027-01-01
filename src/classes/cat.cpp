@@ -9517,6 +9517,7 @@ static Star* match_exoplanet_host_astrometry(const ExoRow& row, uint32_t hd, uin
         const int index = lookup ? candidates[offset] : offset;
         if (index == 0 || cels[index]->deleted || cels[index]->typeclass() != class_star) continue;
         auto* star = static_cast<Star*>(cels[index]);
+        if (!photometry && ((hd && hd != star->HD) || (hip && hip != star->HIP))) continue;
         if (!star->distance_known || !(std::abs(star->distance - distance) <= .15 * distance)
             || !(std::abs(star->declination - dec) <= radius)
             || (hd && star->HD && hd != star->HD) || (hip && star->HIP && hip != star->HIP)) continue;
@@ -9633,6 +9634,7 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
         if (existing >= 0 && cels[existing]->typeclass() == class_star)
             host_star = static_cast<Star*>(cels[existing]);
     }
+    bool conflicting_aliases = false;
     if (!host_star && !row.companion_aliases.empty())
     {
         // A second designation for a lettered planet also identifies its host.
@@ -9642,7 +9644,6 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
             && planet.back() >= 'b' && planet.back() <= 'z')
         {
             int match = -1;
-            bool conflicting = false;
             std::istringstream aliases(row.companion_aliases);
             for (std::string alias; std::getline(aliases, alias, '#');)
             {
@@ -9654,12 +9655,12 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
                 if (candidate < 0) continue;
                 if (match >= 0 && match != candidate)
                 {
-                    conflicting = true;
+                    conflicting_aliases = true;
                     break;
                 }
                 match = candidate;
             }
-            if (!conflicting && match >= 0) host_star = static_cast<Star*>(cels[match]);
+            if (!conflicting_aliases && match >= 0) host_star = static_cast<Star*>(cels[match]);
         }
     }
     if (!host_star)
@@ -9705,7 +9706,7 @@ Star* CatalogReader::resolve_or_create_exostar(const ExoRow& source, bool loaded
         }
     }
 
-    if (!host_star) host_star = match_exoplanet_host_astrometry(row, HD, HIP, component, lookup);
+    if (!host_star && !conflicting_aliases) host_star = match_exoplanet_host_astrometry(row, HD, HIP, component, lookup);
 
     // If the star doesn't exist, instantiate it
     if (!host_star)
@@ -11116,12 +11117,15 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
 
     ExoplanetRejections rejections;
     json eu_candidates = json::array();
+    const char* confirmations = "catalogs/exoplanet_confirmations_eu.json";
+    json confirmed_rows = json::array();
     const auto add_rejection_links = [&](const json& rows, const std::string& provider = std::string())
     {
         if (rows.is_array()) for (const auto& row : rows) rejections.add(row, provider);
     };
     for (const auto& source : std::vector<std::pair<std::string, std::string>>
         {
+            {confirmations, "https://exoplanet.eu/catalog/csv/"},
             {"catalogs/exoplanet_rejections_nasa.json", "https://exoplanetarchive.ipac.caltech.edu/docs/removed_targets.html"},
             {"catalogs/exoplanet_rejections_eu.json", "https://exoplanet.eu/catalog/csv/?query_f=planet_status%3D%22retracted%22+or+planet_status%3D%22false+positive%22+or+planet_status%3D%22candidate%22+or+planet_status%3D%22unconfirmed%22+or+planet_status%3D%22controversial%22"}
         })
@@ -11158,6 +11162,8 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
                 std::cerr << "Planet status refresh failed; retaining saved classifications: " << source.second << std::endl;
         }
         add_rejection_links(statuses);
+        if (source.first == confirmations && valid_statuses(statuses))
+            confirmed_rows = std::move(statuses);
         if (source.first == "catalogs/exoplanet_rejections_eu.json" && valid_statuses(statuses))
         {
             for (auto& row : statuses)
@@ -11178,6 +11184,8 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
 
     // Derived caches also expire when the host positions change.
     bool derived_cache_valid = file_exists(derived_cache) &&
+                               (!file_exists(confirmations) ||
+                                fs::last_write_time(derived_cache) >= fs::last_write_time(confirmations)) &&
                                (!file_exists(exocache) || file_age(derived_cache) <= file_age(exocache) + 60) &&
                                (!file_exists(position_catalog) ||
                                 fs::last_write_time(derived_cache) >= fs::last_write_time(position_catalog));
@@ -11808,6 +11816,29 @@ unsigned int CatalogReader::load_exoplanets_from_tap(bool stars_only)
                 write_catalog_json(out_fs, planets_array, 4);
                 out_fs.close();
             }
+        }
+    }
+
+    // The refereed TAP selection can lag the EU confirmation list. Prefer
+    // the merged measurements whenever the planet already has an entry.
+    if (!confirmed_rows.empty())
+    {
+        std::set<std::string> known;
+        const auto remember = [&](const json& row)
+        {
+            for (const auto& key : exoplanet_alias_keys(row)) known.insert(key);
+        };
+        for (const auto& row : planets_array) remember(row);
+        for (auto& row : confirmed_rows)
+        {
+            if (exoplanet_status_key(row.at("planet_status").get<std::string>()) != "confirmed") continue;
+            const auto keys = exoplanet_alias_keys(row);
+            if (std::any_of(keys.begin(), keys.end(), [&](const auto& key) { return known.count(key); })) continue;
+            bool valid = false;
+            exorow_from_json(row, &valid);
+            if (!valid || !accept_exoplanet_source(row, false)) continue;
+            remember(row);
+            planets_array.push_back(std::move(row));
         }
     }
 

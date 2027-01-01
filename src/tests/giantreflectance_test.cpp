@@ -80,6 +80,16 @@ protected:
         delete_the_universe();
         UniverseFixture::TearDown();
     }
+    Star* neutral_source()
+    {
+        auto* source = make_star();
+        strcpy(source->spectral_type, "DA");
+        source->wd_color_valid = true;
+        source->wd_color_source = "Neutral test light";
+        source->wd_color_red = source->wd_color_green = source->wd_color_blue = 255;
+        return source;
+    }
+
     Planet* giant(Star* host, cel_obj_type type = gas_giant)
     {
         host->BV_color = -bv_correction;
@@ -429,7 +439,7 @@ TEST_F(GiantReflectancePlanetTest, SpectralGiantTexturesRetainProvenanceAcrossRe
     {
         for (double axis : {2.0, 5.0})
         {
-            Planet* body = giant(make_star(), type);
+            Planet* body = giant(neutral_source(), type);
             body->orbit->semimajor_axis = axis * AU;
             body->set_color_from_type(false);
             ASSERT_TRUE(body->has_spectral_giant_color());
@@ -586,7 +596,7 @@ TEST_F(GiantReflectancePlanetTest, GeneratedHotAndClearSkiesUseTheirTextureRgbFo
     {
         for (double input : {.3, .9})
         {
-            Planet* body = giant(make_star(), type);
+            Planet* body = giant(neutral_source(), type);
             body->BV_color = input;
             body->preserve_loaded_parameters = true;
             body->has_water = 0;
@@ -635,7 +645,7 @@ TEST_F(GiantReflectancePlanetTest, GeneratedHotAndClearSkiesUseTheirTextureRgbFo
 TEST_F(GiantReflectancePlanetTest, PaleIcyRockStoresMeasuredBvAndRetainsItsFullTextureColor)
 {
     bv_correction = -.6244;
-    Planet* body = giant(make_star(), icy);
+    Planet* body = giant(neutral_source(), icy);
     body->BV_color = 1.204;
     body->preserve_loaded_parameters = true;
     body->surf_map = new PhotometryTestMap(RGB3(224, 240, 250), RGB3(224, 240, 250), 1, true);
@@ -676,15 +686,17 @@ TEST_F(GiantReflectancePlanetTest, RedDwarfIlluminationWarmsTheGlareAsItWarmsThe
 {
     bv_correction = -.6244;
     Star* host = make_star("Red dwarf");
+    strcpy(host->spectral_type, "M5V");
+    host->temperature = 3000;
     host->BV_color = 1.74;
     Planet* body = make_planet(host);
     body->type = rocky;
     body->surf_map = new PhotometryTestMap(RGB3(180, 120, 80), RGB3(180, 120, 80));
     body->update_texture_color();
     const Color glare = Color::color_from_planet(0, body);
-    const double tint = pow(magnbase, (1.74 - .6244) / 3);
-    EXPECT_NEAR(glare.red / glare.green, 1.5 * tint, 1e-12);
-    EXPECT_NEAR(glare.blue / glare.green, (80.0 / 120) / tint, 1e-12);
+    const Color source = Color::color_from_star(0, host, host->BV_color, false);
+    EXPECT_NEAR(glare.red / glare.green, 1.5 * std::cbrt(source.red / source.green), 1e-12);
+    EXPECT_NEAR(glare.blue / glare.green, (80.0 / 120) * std::cbrt(source.blue / source.green), 1e-12);
     EXPECT_GT(glare.red / glare.green, 1.5);
     EXPECT_LT(glare.blue / glare.green, 80.0 / 120);
     EXPECT_DOUBLE_EQ(body->BV_color, body->surf_map->texture_bv(body));

@@ -16,8 +16,6 @@
 #include <cstdint>
 #include <tuple>
 #include <unordered_set>
-#include "../src/classes/alienorumid.h"
-#include "../src/classes/catalog_id_fields.h"
 #include "../src/classes/cat.h"
 #include "../src/classes/star.h"
 #include "../src/include/nlohmann/json.hpp"
@@ -213,25 +211,23 @@ struct StarRecord
     double bv = std::numeric_limits<double>::quiet_NaN();
     double gaia_g = std::numeric_limits<double>::quiet_NaN();
     bool red_giant = false;
-    bool variable = false;
     char color = 'w';
     double ra_deg = 0.0;
     double dec_deg = 0.0;
     std::string cons = "";
-    std::string orig_id = "";
-    std::string orig_host_id = "";
-    std::string assigned_id = "";
+    std::string catalog_row = "";
+    std::string parent_row = "";
     int soles_index = -1;
     bool is_soles = false;
     bool separate_substellar = false;
-    bool ranked_purple = false;
+    bool include = false;
     bool duplicate_gaia = false;
     bool baked_gaia = false;
     bool supporting_primary = false;
     char spectral_class = 0;
     std::string bayer;
     std::optional<alienorum::CatalogReader::PastelEstimate> pastel_temperature;
-    char component = 0;
+    bool companion = false;
     int host_idx = -1;
     int gaia_host_idx = -1;
     int primary_idx = -1;
@@ -406,69 +402,6 @@ static void collect_aliases(StarRecord& record)
             (record.gould_cons.empty() ? record.cons : record.gould_cons));
 }
 
-static std::string hash_key(const StarRecord& record)
-{
-    std::string key;
-    if (record.gaia_id) key = "Gaia:" + std::to_string(record.gaia_id) + '\n';
-    for (const auto& alias : record.aliases)
-        key += std::to_string(alias.size()) + ':' + alias + '\n';
-    if (key.empty())
-    {
-        std::ostringstream position;
-        position << std::setprecision(17) << record.ra_deg << ',' << record.dec_deg;
-        key = position.str();
-    }
-    return key;
-}
-
-static std::string hash_digits(const std::string& key, uint64_t attempt)
-{
-    uint64_t hash = 14695981039346656037ULL ^ attempt;
-    for (unsigned char byte : key)
-        hash = (hash ^ byte) * 1099511628211ULL;
-    // Mix all input bits into the leading hexadecimal digits.
-    hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebULL;
-    hash ^= hash >> 31;
-    std::ostringstream result;
-    result << std::hex << std::setfill('0') << std::setw(16) << hash;
-    return result.str();
-}
-
-static bool permanent_primary_id(const std::string& id)
-{
-    const auto first_space = id.find(' ');
-    if (first_space == std::string::npos || first_space < 2 || id.size() < first_space + 4 ||
-        std::string_view("bcwyorp").find(id[first_space - 1]) == std::string_view::npos)
-        return false;
-    const std::string_view suffix(id.data() + first_space + 4, id.size() - first_space - 4);
-    return suffix.size() > 2 && suffix.substr(0, 2) == " x" &&
-        suffix.find_first_not_of("0123456789abcdef", 2) == std::string_view::npos;
-}
-
-static std::string allocate_hash_id(const std::string& prefix, const std::string& key,
-    std::unordered_set<std::string>& taken_ids)
-{
-    for (uint64_t attempt = 0;; ++attempt)
-    {
-        std::string id = prefix + " x";
-        bool nonzero = false;
-        for (const char digit : hash_digits(key, attempt))
-        {
-            id += digit;
-            nonzero = nonzero || digit != '0';
-            if (nonzero && taken_ids.insert(alienorum::catalog_id_key(id)).second) return id;
-        }
-    }
-}
-
-static bool existing_companion_id(const StarRecord& record)
-{
-    const auto& id = record.orig_id;
-    return record.component && id.size() > 2 && id[id.size() - 2] == ' ' &&
-        id.back() == record.component;
-}
-
 static void bake_pastel_temperature(std::string& row, const alienorum::CatalogReader::PastelEstimate& measurement)
 {
     std::string kelvin = std::to_string(measurement.representative.kelvin);
@@ -500,37 +433,6 @@ static void bake_pastel_temperature(std::string& row, const alienorum::CatalogRe
     row.replace(position == std::string::npos ? 655 : position, length, extension.str());
 }
 
-static auto catalog_bin_order(std::string_view id)
-{
-    std::string_view constellation, hash, component;
-    int magnitude = std::numeric_limits<int>::max();
-    size_t color = std::string_view::npos;
-    const int section = id == "-26" ? 0 : id.empty() ? 2 : 1;
-    const auto first_space = id.find(' ');
-    if (first_space != std::string_view::npos && first_space >= 2)
-    {
-        constellation = id.substr(first_space + 1, 3);
-        color = std::string_view("bcwyorp").find(id[first_space - 1]);
-        if (id.front() != 'V')
-            std::from_chars(id.data(), id.data() + first_space - 1, magnitude);
-        if (id.size() > first_space + 4)
-        {
-            auto suffix = id.substr(first_space + 5);
-            if (!suffix.empty() && suffix.front() == 'x')
-            {
-                const auto separator = suffix.find(' ');
-                hash = suffix.substr(1, separator == std::string_view::npos ? separator : separator - 1);
-                if (separator != std::string_view::npos) component = suffix.substr(separator + 1);
-            }
-            else component = suffix;
-        }
-    }
-    const auto nonzero = hash.find_first_not_of('0');
-    const auto significant = nonzero == std::string_view::npos ? std::string_view() : hash.substr(nonzero);
-    return std::make_tuple(section, constellation, magnitude, color, !hash.empty(),
-        significant.size(), significant, component);
-}
-
 static void write_cross_ref_cell(std::ostream& stream, std::string_view cell, size_t width, bool numeric)
 {
     const std::string padding(width > cell.size() ? width - cell.size() : 0, ' ');
@@ -541,55 +443,6 @@ static void write_cross_ref_cell(std::ostream& stream, std::string_view cell, si
         for (const char ch : cell) stream.put(ch == '\t' ? ' ' : ch);
     if (!numeric) stream << padding;
     stream.put(' ');
-}
-
-static constexpr const char* reservations_path = "catalogs/alienorum_id_reservations.tsv";
-
-static bool reserve_permanent_ids(const std::map<std::string, uint64_t>& reservations,
-    std::unordered_set<std::string>& taken_ids, std::unordered_map<std::string, std::string>& spellings)
-{
-    for (const auto& [id, source] : reservations)
-    {
-        const auto hash_start = id.find(" x") + 2;
-        if (id.find_first_not_of('0', hash_start) == std::string::npos)
-        {
-            std::cerr << "Zero permanent primary ID: " << id << '\n';
-            return false;
-        }
-        auto key = alienorum::catalog_id_key(id);
-        if (!taken_ids.insert(key).second)
-        {
-            std::cerr << "Numerically colliding permanent primary ID: " << id << '\n';
-            return false;
-        }
-        spellings.emplace(std::move(key), id);
-    }
-    return true;
-}
-
-static bool read_reservations(std::map<std::string, uint64_t>& reservations)
-{
-    std::ifstream input(reservations_path);
-    for (std::string line; std::getline(input, line);)
-    {
-        if (line.empty() || line.front() == '#') continue;
-        std::istringstream entry(line);
-        std::string id;
-        uint64_t source = 0;
-        if (!(entry >> std::quoted(id) >> source) || !permanent_primary_id(id) ||
-            !reservations.emplace(id, source).second) return false;
-    }
-    return !input.bad();
-}
-
-static bool write_reservations(const std::map<std::string, uint64_t>& reservations)
-{
-    const std::string temporary = std::string(reservations_path) + ".tmp";
-    std::ofstream output(temporary);
-    output << "# Alienorum_ID\tGaia_Source_ID\n";
-    for (const auto& [id, source] : reservations) output << std::quoted(id) << '\t' << source << '\n';
-    output.close();
-    return output && std::rename(temporary.c_str(), reservations_path) == 0;
 }
 
 int main(int argc, char** argv)
@@ -615,13 +468,6 @@ int main(int argc, char** argv)
     }
     std::cout << "Loaded " << bright_gaia.size() << " Gaia sources with G < 10." << std::endl;
     std::cout << "Starting Alienorum cross-reference and catalog generator (magnitude < 10.0)..." << std::endl;
-    std::map<std::string, uint64_t> reservations;
-    if (!read_reservations(reservations))
-    {
-        std::cerr << "Invalid permanent ID table: " << reservations_path << '\n';
-        return 1;
-    }
-
     // 1. Initialize blackbody BV correction
     bv_correction = std::log(blackbody_flux(sun_temp, V_band) / blackbody_flux(sun_temp, B_band)) * invlogmagnbase - 0.65;
 
@@ -734,11 +580,6 @@ int main(int argc, char** argv)
     }
     while (std::getline(soles_in, line))
     {
-        if (line.rfind("# ROWS1", 0) == 0)
-        {
-            std::cerr << "This legacy generator cannot rewrite a sequentially numbered catalog.\n";
-            return 1;
-        }
         soles_lines.push_back(line);
     }
     soles_in.close();
@@ -759,37 +600,14 @@ int main(int argc, char** argv)
         rec.soles_index = (int)i;
         rec.is_soles = true;
 
-        const auto [extended_id, extended_parent] = alienorum::extended_catalog_ids(l);
-        std::string orig_id = extended_id.empty() ? trim(l.substr(0, 14)) : std::string(extended_id);
-        rec.orig_id = orig_id;
-
-        // Parse words of orig_id
-        std::stringstream ss(orig_id);
-        std::vector<std::string> words;
-        std::string w;
-        while (ss >> w) words.push_back(w);
-
-        if (words.size() >= 2 && words.back().size() == 1 && words.back()[0] >= 'B' && words.back()[0] <= 'Z' && words.back()[0] != 'T')
+        rec.catalog_row = trim(l.substr(0, 14));
+        if (rec.catalog_row != std::to_string(all_stars.size() + 1))
         {
-            rec.component = words.back()[0];
-            std::string h_id = "";
-            for (size_t wi = 0; wi < words.size() - 1; wi++)
-            {
-                if (wi > 0)
-                {
-                    h_id += " ";
-                }
-                h_id += words[wi];
-            }
-            rec.orig_host_id = h_id;
+            std::cerr << "Rebuild the numbered star catalog in the app first.\n";
+            return 1;
         }
-
-        std::string prim_col = !extended_parent.empty() ? std::string(extended_parent)
-            : l.size() >= 300 ? trim(l.substr(286, 14)) : "";
-        if (!prim_col.empty() && rec.orig_host_id.empty())
-        {
-            rec.orig_host_id = prim_col;
-        }
+        rec.parent_row = l.size() >= 300 ? trim(l.substr(286, 14)) : "";
+        rec.companion = !rec.parent_row.empty();
 
         std::string star_name = (l.size() >= 54) ? trim(l.substr(15, 39)) : "";
         add_alias(rec, "name", star_name);
@@ -810,33 +628,6 @@ int main(int argc, char** argv)
                 add_alias(rec, "alias", alias);
             }
         }
-        if (rec.component == 0 && !star_name.empty())
-        {
-            if (star_name.size() >= 2 && star_name[star_name.size() - 2] == ' ' && star_name.back() >= 'B' && star_name.back() <= 'Z' && star_name.back() != 'T')
-            {
-                rec.component = star_name.back();
-            }
-            else
-            {
-                std::stringstream nss(star_name);
-                std::vector<std::string> nwords;
-                std::string nw;
-                while (nss >> nw)
-                {
-                    nwords.push_back(nw);
-                }
-                if (!nwords.empty() && nwords.back().size() == 1 && nwords.back()[0] >= 'B' && nwords.back()[0] <= 'Z' && nwords.back()[0] != 'T')
-                {
-                    rec.component = nwords.back()[0];
-                }
-            }
-        }
-        if (rec.component == 0 && !prim_col.empty())
-        {
-            rec.component = 'B';
-        }
-        if (permanent_primary_id(rec.orig_id)) rec.component = 0;
-
         double ra_deg = safe_stod(l.substr(55, 2)) * 15.0 + safe_stod(l.substr(58, 2)) * (15.0 / 60.0) + safe_stod(l.substr(61, 4)) * (15.0 / 3600.0);
         int sgndecl = (l[66] == '-') ? -1 : 1;
         double dec_deg = sgndecl * (safe_stod(l.substr(67, 2)) + safe_stod(l.substr(70, 2)) / 60.0 + safe_stod(l.substr(73, 2)) / 3600.0);
@@ -849,15 +640,9 @@ int main(int argc, char** argv)
         rec.spectral_class = spectrum;
         rec.bayer = trim(l.substr(145, 7));
         rec.red_giant = spectrum == 'M' && l.substr(83, 15).find("III") != std::string::npos;
-        rec.variable = !rec.orig_id.empty() && rec.orig_id.front() == 'V';
         const double mass = l.size() > 244 ? safe_stod(l.substr(244, 11), 0.0) : 0.0;
-        const auto magnitude_end = rec.orig_id.find(' ');
-        const bool purple = magnitude_end != std::string::npos && magnitude_end > 1
-            && rec.orig_id[magnitude_end - 1] == 'p';
-        rec.ranked_purple = purple && safe_stod(rec.orig_id.substr(0, magnitude_end - 1), 99) < 10;
-        rec.separate_substellar = purple || rec.orig_id.rfind("p-", 0) == 0 ||
-            alienorum::CatalogReader::spectral_catalog_color(spectrum) == 'p' ||
-            (rec.orig_id.empty() && mass > 0 && mass < .075);
+        rec.separate_substellar = alienorum::CatalogReader::spectral_catalog_color(spectrum) == 'p' ||
+            (mass > 0 && mass < .075);
 
         rec.bv = read_photometry(l.substr(99, 6));
         double bv = std::isfinite(rec.bv) ? rec.bv : 0.65;
@@ -888,14 +673,15 @@ int main(int argc, char** argv)
         std::string bayer_s = (l.size() >= 152) ? trim(l.substr(145, 7)) : "";
 
         // Constellation: preserve existing abbreviation if present
-        if (words.size() >= 2 && words[0] != "-26" && words[1].size() == 3)
+        const auto abbreviation = l.find(" CON1 ", 655);
+        if (abbreviation != std::string::npos)
         {
-            rec.cons = standard_cons_abbrev(words[1]);
+            std::istringstream fields(l.substr(abbreviation + 6));
+            std::string code;
+            if (fields >> std::quoted(code)) rec.cons = standard_cons_abbrev(code);
         }
-        else
-        {
+        if (rec.cons.empty())
             rec.cons = identify_constellation(rec.ra_deg * deg_to_rad, rec.dec_deg * deg_to_rad);
-        }
 
         // Format Bayer_Flamsteed
         if (flam_no > 0 && !bayer_s.empty())
@@ -934,9 +720,9 @@ int main(int argc, char** argv)
 
         if (rec.hip > 0) hip_to_record_idx[rec.hip] = idx;
         if (rec.hd > 0) hd_to_record_idx[rec.hd] = idx;
-        if (!rec.orig_id.empty())
+        if (!rec.catalog_row.empty())
         {
-            orig_host_to_star_idx[alienorum::catalog_id_key(rec.orig_id)] = idx;
+            orig_host_to_star_idx[rec.catalog_row] = idx;
         }
     }
     std::cout << "Parsed " << all_stars.size() << " stars from soles_alienorum.dat." << std::endl;
@@ -1079,8 +865,7 @@ int main(int argc, char** argv)
     std::unordered_map<std::string, int> alias_records;
     const auto quality = [](const StarRecord& record)
     {
-        return std::make_tuple(record.is_soles && permanent_primary_id(record.orig_id),
-            record.baked_gaia, record.is_soles, !record.component);
+        return std::make_tuple(record.baked_gaia, record.is_soles, !record.companion);
     };
     for (int index = 0; index < static_cast<int>(all_stars.size()); ++index)
     {
@@ -1166,7 +951,7 @@ int main(int argc, char** argv)
         if (pastel_count && (!record.aliases.empty() || !record.bayer.empty()))
         {
             std::vector<std::string> aliases;
-            if (!record.component)
+            if (!record.companion)
             {
                 aliases.push_back(record.bayer);
                 if (!record.gliese.empty()) aliases.push_back("GJ " + record.gliese);
@@ -1174,7 +959,7 @@ int main(int argc, char** argv)
             for (const auto& alias : record.aliases)
             {
                 if (alias.compare(0, 5, "name:") == 0) aliases.push_back(alias.substr(5));
-                else if (!record.component)
+                else if (!record.companion)
                 {
                     if (alias.compare(0, 6, "alias:") == 0) aliases.push_back(alias.substr(6));
                     else if (alias.compare(0, 3, "HD:") == 0 || alias.compare(0, 3, "HR:") == 0 ||
@@ -1193,87 +978,25 @@ int main(int argc, char** argv)
     }
     std::cout << "Matched PASTEL temperatures to " << pastel_matches << " records.\n";
 
-    std::unordered_set<std::string> taken_ids, active_permanent_ids, permanent_bins;
-    std::unordered_map<std::string, std::string> reserved_spellings;
-    if (!reserve_permanent_ids(reservations, taken_ids, reserved_spellings)) return 1;
-    for (auto& record : all_stars)
-    {
-        if (record.duplicate_gaia || record.component || !record.is_soles ||
-            !permanent_primary_id(record.orig_id)) continue;
-        const auto key = alienorum::catalog_id_key(record.orig_id);
-        if (!active_permanent_ids.insert(key).second)
-        {
-            std::cerr << "Duplicate permanent primary ID: " << record.orig_id << '\n';
-            return 1;
-        }
-        const auto spelling = reserved_spellings.find(key);
-        if (spelling == reserved_spellings.end())
-        {
-            const auto hash_start = record.orig_id.find(" x") + 2;
-            if (record.orig_id.find_first_not_of('0', hash_start) == std::string::npos)
-            {
-                std::cerr << "Zero permanent primary ID: " << record.orig_id << '\n';
-                return 1;
-            }
-            taken_ids.insert(key);
-        }
-        else
-        {
-            auto reserved = reservations.find(spelling->second);
-            if (reserved->second && record.gaia_id && reserved->second != record.gaia_id)
-            {
-                std::cerr << "Permanent ID belongs to another Gaia source: " << record.orig_id << '\n';
-                return 1;
-            }
-            if (reserved->first != record.orig_id)
-            {
-                auto entry = reservations.extract(reserved);
-                entry.key() = record.orig_id;
-                reservations.insert(std::move(entry));
-            }
-        }
-        record.assigned_id = record.orig_id;
-        permanent_bins.insert(record.orig_id.substr(0, record.orig_id.find(" x")));
-    }
-    for (const auto& [id, source] : reservations)
-    {
-        if (!source || active_permanent_ids.count(alienorum::catalog_id_key(id))) continue;
-        const auto existing = gaia_records.find(source);
-        if (existing == gaia_records.end()) continue;
-        auto& record = all_stars[existing->second];
-        if (!record.assigned_id.empty()) continue;
-        record.component = 0;
-        record.assigned_id = id;
-        permanent_bins.insert(id.substr(0, id.find(" x")));
-    }
     for (const auto& [id, source] : bright_gaia)
     {
         const auto parent = gaia_records.find(source.primary);
         if (!source.component || source.primary == id || parent == gaia_records.end()) continue;
         auto& record = all_stars[gaia_records.at(id)];
-        if (!record.assigned_id.empty()) continue;
         record.gaia_host_idx = parent->second;
-        record.component = source.component;
+        record.companion = true;
     }
     for (int index = 0; index < static_cast<int>(all_stars.size()); ++index)
     {
         auto& record = all_stars[index];
-        if (!record.component || record.duplicate_gaia) continue;
+        if (!record.companion || record.duplicate_gaia) continue;
         record.host_idx = record.gaia_host_idx;
         if (record.host_idx >= 0 || !record.is_soles) continue;
-        const auto parent = orig_host_to_star_idx.find(alienorum::catalog_id_key(record.orig_host_id));
+        const auto parent = orig_host_to_star_idx.find(record.parent_row);
         if (parent != orig_host_to_star_idx.end() && parent->second != index)
         {
             record.host_idx = parent->second;
             continue;
-        }
-        if (!record.orig_host_id.empty()) continue;
-        // Older rows can encode membership by listing a component after its primary.
-        for (int previous = index - 1; previous >= 0 && previous >= index - 15; --previous)
-        {
-            if (!all_stars[previous].is_soles || all_stars[previous].component) continue;
-            record.host_idx = previous;
-            break;
         }
     }
 
@@ -1282,7 +1005,7 @@ int main(int argc, char** argv)
         if (record.host_idx < 0) continue;
         int primary = record.host_idx;
         std::unordered_set<int> ancestors;
-        while (primary >= 0 && all_stars[primary].component)
+        while (primary >= 0 && all_stars[primary].companion)
         {
             if (!ancestors.insert(primary).second)
             {
@@ -1296,89 +1019,14 @@ int main(int argc, char** argv)
             all_stars[primary].supporting_primary = true;
     }
 
-    // 8. Group eligible stars by constellation, magnitude and color.
-    std::cout << "Total distinct stars considered: " << all_stars.size() << std::endl;
-
-    std::map<std::string, std::map<int, std::map<char, std::vector<int>>>> bins;
-    constexpr int variable_bin = -31;
-
-    for (size_t i = 0; i < all_stars.size(); i++)
-    {
-        StarRecord& r = all_stars[i];
-        if (r.duplicate_gaia) continue;
-        const double magnitude = r.ranking_magnitude();
-        if (r.separate_substellar)
-        {
-            if (!r.ranked_purple && !bright_gaia.count(r.gaia_id)) continue;
-            r.color = 'p';
-        }
-        if (magnitude >= 10.0 && (!r.supporting_primary || magnitude >= 99)) continue;
-        if (r.component > 0) continue;
-
-        if (magnitude < -20.0)
-        {
-            if (r.assigned_id.empty()) r.assigned_id = "-26";
-            continue;
-        }
-
-        const int m = r.variable && r.color != 'p' ? variable_bin : static_cast<int>(std::floor(magnitude));
-        if (!r.assigned_id.empty())
-        {
-            permanent_bins.insert((m == variable_bin ? "V" : std::to_string(m)) +
-                std::string(1, r.color) + " " + r.cons);
-            continue;
-        }
-        bins[r.cons][m][r.color].push_back((int)i);
-    }
-
-    size_t total_binned = 0;
-    for (auto& [cons, mag_map] : bins)
-    {
-        for (auto& [m, color_map] : mag_map)
-        {
-            for (auto& [color, star_indices] : color_map)
-            {
-                std::vector<std::pair<std::string, int>> ordered;
-                for (const int index : star_indices) ordered.emplace_back(hash_key(all_stars[index]), index);
-                std::sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b)
-                {
-                    const auto& first = all_stars[a.second];
-                    const auto& second = all_stars[b.second];
-                    return std::tie(a.first, first.ra_deg, first.dec_deg) <
-                        std::tie(b.first, second.ra_deg, second.dec_deg);
-                });
-
-                // AlienorumID generation algorithm
-                const std::string prefix = (m == variable_bin ? "V" : std::to_string(m)) +
-                    std::string(1, color) + " " + cons;
-                const bool bare = ordered.size() == 1 && !permanent_bins.count(prefix);
-                for (const auto& [key, index] : ordered)
-                {
-                    all_stars[index].assigned_id = bare ? prefix : allocate_hash_id(prefix, key, taken_ids);
-                    total_binned++;
-                }
-            }
-        }
-    }
-    std::cout << "Successfully binned and assigned IDs to " << total_binned << " primary stars." << std::endl;
-
-    // Assign companion IDs
-    size_t companions_assigned = 0;
+    // External Gaia and Tycho sources have no row in the app catalog.
     for (auto& record : all_stars)
     {
-        if (record.duplicate_gaia || !record.component || record.primary_idx < 0) continue;
-        if (record.separate_substellar && !record.ranked_purple && !existing_companion_id(record) &&
-            !bright_gaia.count(record.gaia_id))
-            continue;
-        const int primary = record.primary_idx;
-        if (all_stars[primary].assigned_id.empty()) continue;
-        const auto id = all_stars[primary].assigned_id + " " + std::string(1, record.component);
-        if (!taken_ids.insert(id).second) continue;
-        record.assigned_id = id;
-        record.cons = all_stars[primary].cons;
-        companions_assigned++;
+        if (record.duplicate_gaia) continue;
+        if (record.ranking_magnitude() >= 10 && !record.supporting_primary &&
+            !bright_gaia.count(record.gaia_id)) continue;
+        record.include = true;
     }
-    std::cout << "Assigned companion IDs to " << companions_assigned << " companion stars." << std::endl;
 
     // 9. Create catalogs/cross_ref directory and write 88 constellation files
     mkdir("catalogs/cross_ref", 0775);
@@ -1387,14 +1035,9 @@ int main(int argc, char** argv)
     std::unordered_set<uint64_t> written_gaia;
     for (const auto& r : all_stars)
     {
-        if (!r.assigned_id.empty() && !r.cons.empty() &&
-            (!r.separate_substellar || r.supporting_primary || existing_companion_id(r) ||
-                bright_gaia.count(r.gaia_id)))
+        if (r.include && !r.cons.empty())
         {
-            const size_t constellation = r.assigned_id.find(' ');
-            const std::string file_cons = constellation == std::string::npos ? r.cons
-                : r.assigned_id.substr(constellation + 1, 3);
-            cons_records[file_cons].push_back(&r);
+            cons_records[r.cons].push_back(&r);
             if (r.gaia_id && !written_gaia.insert(r.gaia_id).second && bright_gaia.count(r.gaia_id))
             {
                 std::cerr << "Duplicate bright Gaia source in cross-reference: " << r.gaia_id << '\n';
@@ -1411,7 +1054,7 @@ int main(int argc, char** argv)
 
     constexpr std::array<std::string_view, 13> labels =
     {
-        "#Alienorum_ID", "Gaia_Source_ID", "TYC", "HIP", "HD", "Gliese", "Bayer_Flamsteed",
+        "#Catalog_row", "Gaia_Source_ID", "TYC", "HIP", "HD", "Gliese", "Bayer_Flamsteed",
         "Gould", "G_Cons", "Vmag", "C", "Gaia_Gmag", "G_source"
     };
     std::array<size_t, labels.size()> widths = {15, 20, 14, 10, 10, 16, 20, 6, 6, 7, 1, 9, 8};
@@ -1419,7 +1062,7 @@ int main(int argc, char** argv)
     {
         for (const auto* record : records)
         {
-            widths[0] = std::max(widths[0], record->assigned_id.size());
+            widths[0] = std::max(widths[0], record->catalog_row.size());
             widths[2] = std::max(widths[2], record->tyc.size());
             widths[5] = std::max(widths[5], record->gliese.size());
             widths[6] = std::max(widths[6], record->bayer_flam.size());
@@ -1432,7 +1075,7 @@ int main(int argc, char** argv)
     {
         std::stable_sort(recs.begin(), recs.end(), [](const StarRecord* a, const StarRecord* b)
         {
-            return catalog_bin_order(a->assigned_id) < catalog_bin_order(b->assigned_id);
+            return std::tie(a->soles_index, a->gaia_id) < std::tie(b->soles_index, b->gaia_id);
         });
 
         std::string filename = "catalogs/cross_ref/" + cons + ".dat";
@@ -1462,7 +1105,7 @@ int main(int argc, char** argv)
                 snprintf(gaia_g, sizeof(gaia_g), "%+.4f", measured ? r.gaia_g : estimate);
             const std::array<std::string_view, labels.size()> cells =
             {
-                r.assigned_id, gaia_s, r.tyc, hip_s, hd_s, r.gliese, r.bayer_flam, r.gould, r.gould_cons,
+                r.catalog_row, gaia_s, r.tyc, hip_s, hd_s, r.gliese, r.bayer_flam, r.gould, r.gould_cons,
                 visual, std::string_view(&r.color, 1), gaia_g,
                 measured ? "Gaia" : (std::isfinite(estimate) ? "estimate" : "V")
             };
@@ -1484,61 +1127,14 @@ int main(int argc, char** argv)
     }
     std::cout << "Written cross-reference files for " << cons_records.size() << " constellations into catalogs/cross_ref/." << std::endl;
 
-    // 10. Update soles_alienorum.dat
-    size_t updated_soles_under10 = 0;
-    size_t blanked_soles_over10 = 0;
-
-    std::ofstream soles_out("catalogs/soles_alienorum.dat");
-    if (!soles_out.is_open())
+    // Export updated measurements separately. Preserve app row order and orbit links.
+    std::ofstream soles_out("catalogs/cross_ref/stellar_measurements.txt");
+    if (!soles_out) return 1;
+    for (const auto& r : all_stars)
     {
-        std::cerr << "Failed to open catalogs/soles_alienorum.dat for writing" << std::endl;
-        return 1;
-    }
-
-    for (const auto& record : soles_lines)
-    {
-        if (!record.empty() && record[0] == '#') soles_out << record << '\n';
-    }
-    using BakedRow = std::pair<decltype(catalog_bin_order({})), const StarRecord*>;
-    std::vector<BakedRow> baked_rows;
-    for (const auto& record : all_stars)
-    {
-        if (record.is_soles && record.soles_index >= 0)
-            baked_rows.emplace_back(catalog_bin_order(record.assigned_id), &record);
-    }
-    std::stable_sort(baked_rows.begin(), baked_rows.end(), [](const BakedRow& a, const BakedRow& b)
-    {
-        return a.first < b.first;
-    });
-    for (const auto& [order, record] : baked_rows)
-    {
-        const auto& r = *record;
+        if (!r.is_soles || r.soles_index < 0) continue;
         std::string l = soles_lines[r.soles_index];
-
-        std::string final_id = "";
-        if (!r.assigned_id.empty())
-        {
-            final_id = r.assigned_id;
-            updated_soles_under10++;
-        }
-        else
-        {
-            blanked_soles_over10++;
-        }
-
-        alienorum::erase_extended_catalog_ids(l);
         if (r.pastel_temperature) bake_pastel_temperature(l, *r.pastel_temperature);
-        std::string id_col = final_id.size() <= 14 ? final_id : "";
-        id_col.resize(14, ' ');
-        if (l.size() >= 14)
-        {
-            l.replace(0, 14, id_col);
-        }
-        if (!r.component && permanent_primary_id(final_id))
-        {
-            auto& source = reservations[final_id];
-            if (r.gaia_id) source = r.gaia_id;
-        }
         if (r.gaia_id && &all_stars[gaia_records.at(r.gaia_id)] == &r &&
             l.size() >= 552 && l.compare(468, 3, "SC2") == 0)
         {
@@ -1553,30 +1149,9 @@ int main(int argc, char** argv)
             }
         }
 
-        std::string parent_id;
-        if (r.component > 0 && r.host_idx >= 0 && !all_stars[r.host_idx].assigned_id.empty())
-        {
-            parent_id = all_stars[r.host_idx].assigned_id;
-            std::string host_id = parent_id.size() <= 14 ? parent_id : "";
-            host_id.resize(14, ' ');
-            if (l.size() >= 300)
-            {
-                l.replace(286, 14, host_id);
-            }
-        }
-
-        alienorum::append_extended_catalog_ids(l, final_id, parent_id);
         soles_out << l << "\n";
     }
     soles_out.close();
-    if (!soles_out || !write_reservations(reservations))
-    {
-        std::cerr << "Could not save the condensed catalog or permanent ID table.\n";
-        return 1;
-    }
-
-    std::cout << "Updated soles_alienorum.dat: " << updated_soles_under10 << " stars with true Alienorum IDs, "
-              << blanked_soles_over10 << " stars with omitted or blank IDs." << std::endl;
-
+    if (!soles_out) return 1;
     return 0;
 }

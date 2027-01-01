@@ -6921,7 +6921,12 @@ TEST_F(CatalogParsingTest, CancriTextureColorsReachNamedPlanets)
         {
             if (body->type == gas_giant) EXPECT_TRUE(body->has_spectral_giant_color());
             const Color actual = Color::color_from_planet(0, body);
-            const Color expected = map->mean_texture_color(body);
+            Color expected = map->mean_texture_color(body);
+            auto* source = static_cast<Star*>(body->get_light_center());
+            ASSERT_NE(source, nullptr);
+            const Color spectrum = Color::color_from_star(0, source, source->BV_color, false);
+            expected.red *= std::cbrt(spectrum.red / spectrum.green);
+            expected.blue *= std::cbrt(spectrum.blue / spectrum.green);
             EXPECT_NEAR(actual.blue / actual.green, expected.blue / expected.green, 1e-12);
             EXPECT_NEAR(actual.red / actual.green, expected.red / expected.green, 1e-12);
         }
@@ -8306,4 +8311,40 @@ TEST_F(CatalogParsingTest, MissingVisualMagnitudeRequiresUniqueCloseAstrometry)
     EXPECT_NE(separate, second);
     EXPECT_TRUE(fresh);
     delete_the_universe();
+}
+
+TEST_F(StellarRotationTest, HistoricalProximaCandidateKeepsBenedictMcArthurPlane)
+{
+    // Benedict & McArthur (2020), table 1, doi:10.3847/2515-5172/ab9ca9.
+    std::ofstream("exoname.dat") << "Proxima Centauri c                      Proxima Centauri c                                              133?        331?\n";
+    auto* host = make_star("Proxima Centauri");
+    host->distance = 1.295 * parsec;
+    ExoRow row;
+    row.hostname = "Proxima Centauri";
+    row.pl_name = "Proxima Centauri c";
+    row.pl_orbper = 1900;
+    row.pl_bmasse = 5.8;
+    row.catalog_candidate = true;
+    TestCatalogReader reader;
+    std::map<int, std::vector<int>> planets;
+    unsigned int count = 0;
+    ASSERT_TRUE(reader.add_exoplanet_from_row(row, host, planets, count));
+    reader.apply_exoplanet_names(planets);
+    auto* planet = static_cast<Planet*>(cels[planets.at(host->seqno).front()]);
+    EXPECT_TRUE(planet->catalog_candidate);
+    ASSERT_NE(planet->orbit, nullptr);
+    EXPECT_NEAR(planet->orbit->heliocentric_inclination * fiftyseven, 133, 1e-6);
+    EXPECT_NEAR(planet->orbit->heliocentric_node * fiftyseven, 331, 1e-6);
+}
+
+TEST(ExoplanetStatusRegression, ConfirmedCsvPreservesOrbitWithoutRefereedPublication)
+{
+    const auto rows = parse_eu_planet_status(
+        "name,planet_status,star_name,orbital_period,inclination,publication\n"
+        "Example c,Confirmed,Example,2106,73.1,Announced on a website\n");
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_FALSE(tentative_exoplanet_status(rows.front()));
+    EXPECT_EQ(rows.front().at("hostname"), "Example");
+    EXPECT_EQ(rows.front().at("pl_orbper"), 2106);
+    EXPECT_EQ(rows.front().at("pl_orbincl"), 73.1);
 }

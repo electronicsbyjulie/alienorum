@@ -319,7 +319,7 @@ namespace alienorum
             if (values.size() != header.size()) return nullptr;
             nlohmann::json row = {{"pl_name", values[name]}, {"planet_status", values[status]},
                 {"alt_target_name", aliases < values.size() ? values[aliases] : ""}, {"source_catalog", "EU"}};
-            if (tentative_exoplanet_status(row))
+            if (tentative_exoplanet_status(row) || exoplanet_status_key(values[status]) == "confirmed")
             {
                 for (const auto& [column, key] : numeric_fields)
                 {

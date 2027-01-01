@@ -219,8 +219,8 @@ namespace
         // Kervella et al. 2017, relative ICRS state vectors, and Klein et al. 2021.
         {"Proxima Centauri", Plane::Orbit, 69.604, 14.449, 0.15},
         {"Proxima Centauri", Plane::Equator, 47, NAN, 7},
-        // Benedict & McArthur 2020, provisional combined fit.
-        {"Proxima Centauri c", Plane::Orbit, 133, 331, 1.2},
+        // Exoplanet.eu, 2026-12-29. No measured node in this solution.
+        {"Proxima Centauri c", Plane::Orbit, 73.1, NAN, 1.2},
         // Resolved disks. The adopted planetary alignment is checked separately.
         {"Tau Ceti", Plane::Orbit, 35, 105, 6, true},                 // Lawler et al., stu1641.
         {"82 Eridani", Plane::Orbit, 50, 4, 8, true},               // Kennedy et al., stv511.
@@ -393,17 +393,25 @@ TEST(CatalogPlaneRegression, PublishedPlanesMatchMotionAndReadoutInEverySystem)
             selected.insert(index);
         }
     }
+    auto* c = find_target("Proxima Centauri c");
+    ASSERT_NE(c, nullptr);
+    ASSERT_NE(c->orbit, nullptr);
+    EXPECT_FALSE(static_cast<Planet*>(c)->catalog_candidate);
+    EXPECT_EQ(c->orbit->center, proxima);
+    EXPECT_FALSE(c->orbit->heliocentric_inclination_assumed);
+    EXPECT_NEAR(c->orbit->heliocentric_inclination * fiftyseven, 73.1, 1e-6);
+    // Neither inner planet has a published inclination. The confirmed
+    // planetary plane takes precedence over the stellar rotation estimate.
     for (const char* name : {"Proxima Centauri b", "Proxima Centauri d"})
     {
+        SCOPED_TRACE(name);
         auto* planet = find_target(name);
         ASSERT_NE(planet, nullptr);
         EXPECT_EQ(planet->orbit->center, proxima);
-        EXPECT_LE(angle_between(pole(planet->location.orbital_plane), pole(proxima->location.equatorial_plane)), 0.12);
+        EXPECT_TRUE(planet->orbit->heliocentric_inclination_assumed);
+        update(*planet, J2000_TIME_T);
+        EXPECT_LE(angle_between(pole(planet->location.orbital_plane), pole(c->location.orbital_plane)), 0.12);
     }
-    auto* c = find_target("Proxima Centauri c");
-    ASSERT_NE(c, nullptr);
-    EXPECT_TRUE(static_cast<Planet*>(c)->catalog_candidate);
-    EXPECT_GT(angle_between(pole(c->location.orbital_plane), pole(proxima->location.equatorial_plane)), 85);
 
     // Winn et al. 2026 (2609.19277) challenge the reported spin–orbit angle of HD 3167 b.
     for (const auto& [planet_name, angle] : {std::pair{"HD 3167 c", 107.7},
